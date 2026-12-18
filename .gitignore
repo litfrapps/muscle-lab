@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+
+# Expo & native CNG builds (never hand-edit or commit)
+.expo/
+dist/
+web-build/
+/android
+/ios
+*.orig.*
+
+# Secrets & signing keys (never commit)
+.env*
+!.env.example
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Logs & caches
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+.metro-health-check*
+*.tsbuildinfo
+
+# Local tooling
+graphify-out/
+.DS_Store
+Thumbs.db
