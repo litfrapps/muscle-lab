@@ -100,6 +100,7 @@ export interface Session {
 }
 
 export interface StartSessionInput {
+  routine?: import('./routines.ts').Routine;
   routineName?: string | null;
   startedAt?: string;
 }

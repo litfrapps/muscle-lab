@@ -17,6 +17,17 @@ import {
 } from '@/theme/tokens';
 
 export const ui = StyleSheet.create({
+  input: {
+    ...typography.body,
+    color: colors.inkPrimary,
+    fontVariant: ['tabular-nums'],
+    borderRadius: radii.input,
+    paddingHorizontal: spacing.md,
+    minHeight: touchTargets.minimum,
+    backgroundColor: colors.surfaceRecessed,
+    borderWidth: 1,
+    borderColor: colors.inkMuted,
+  },
   stack: { gap: spacing.md },
   line: {
     flexDirection: 'row',

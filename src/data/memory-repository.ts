@@ -1,3 +1,8 @@
+import {
+  routineEntries,
+  validateRoutine,
+  type Routine,
+} from '../domain/routines.ts';
 import { validateRest, type RestTimer } from '../domain/rest.ts';
 import { validateCustomExerciseInput } from '../domain/exercises.ts';
 import { validateSetState } from '../domain/sessions.ts';
@@ -98,6 +103,11 @@ function validateSettingsUpdate(
 export function createMemoryRepository(
   seed: MemoryRepositorySeed = {}
 ): MuscleLabRepository {
+  const routines = new Map<string, Routine>();
+  const copyRoutine = (r: Routine) => ({
+    ...r,
+    items: r.items.map((item) => ({ ...item })),
+  });
   let timer: RestTimer | null = null;
   const durations = new Map<string, number>();
   let settings: AppSettings = {
@@ -264,6 +274,22 @@ export function createMemoryRepository(
       return null;
     },
 
+    async listRoutines() {
+      return Array.from(routines.values(), copyRoutine);
+    },
+    async saveRoutine(r) {
+      const saved = {
+        ...copyRoutine(r),
+        name: r.name.trim(),
+        id: r.id || nextMemoryId('routine'),
+      };
+      validateRoutine(saved);
+      routines.set(saved.id, saved);
+      return copyRoutine(saved);
+    },
+    async deleteRoutine(id) {
+      routines.delete(id);
+    },
     async getRestTimer() {
       return timer && { ...timer };
     },
@@ -311,9 +337,17 @@ export function createMemoryRepository(
         completedAt: null,
         durationSeconds: null,
         note: '',
-        routineName: input.routineName?.trim() || null,
+        routineName:
+          input.routine?.name.trim() || input.routineName?.trim() || null,
         entries: [],
       };
+      if (input.routine)
+        created.entries = routineEntries(
+          input.routine,
+          created.id,
+          settings.preferredUnit,
+          nextMemoryId
+        );
       sessions.set(created.id, created);
       return cloneSession(created);
     },

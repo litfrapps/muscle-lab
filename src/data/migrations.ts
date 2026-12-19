@@ -104,6 +104,14 @@ CREATE TABLE rest_timer(id INTEGER PRIMARY KEY CHECK(id=1),entry_id TEXT NOT NUL
 `);
     },
   },
+  {
+    version: 4,
+    name: 'routines',
+    async up(txn) {
+      await txn.exec(`CREATE TABLE routines(id TEXT PRIMARY KEY,name TEXT NOT NULL);
+CREATE TABLE routine_items(routine_id TEXT NOT NULL REFERENCES routines(id) ON DELETE CASCADE,position INTEGER NOT NULL,exercise_id TEXT NOT NULL,exercise_name TEXT NOT NULL,target INTEGER NOT NULL CHECK(target>0),PRIMARY KEY(routine_id,position));`);
+    },
+  },
 ];
 
 export async function runMigrations(executor: SqlExecutor): Promise<void> {

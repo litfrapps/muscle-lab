@@ -56,6 +56,36 @@ function repositoryContract(
   createRepository: (context: TestContext) => MuscleLabRepository
 ) {
   describe(name, () => {
+    test('Routine order and targets survive edits, deletion and atomic Session launch', async (context) => {
+      const repo = createRepository(context);
+      const r = await repo.saveRoutine({
+        id: '',
+        name: 'Upper',
+        items: [
+          { ...benchPress, target: 4 },
+          { ...squat, target: 2 },
+        ],
+      });
+      r.items.reverse();
+      assert.equal((await repo.listRoutines())[0].items[0].target, 4);
+      await repo.saveRoutine(r);
+      assert.deepEqual(await repo.listRoutines(), [r]);
+      await assert.rejects(
+        repo.startActiveSession({ routine: { ...r, items: [] } })
+      );
+      assert.equal(await repo.getActiveSession(), null);
+      const s = await repo.startActiveSession({ routine: r });
+      await assert.rejects(repo.startActiveSession({ routine: r }));
+      assert.equal(s.routineName, r.name);
+      assert.deepEqual(
+        s.entries.map((e) => e.sets.length),
+        [2, 4]
+      );
+      await repo.deleteRoutine(r.id);
+      assert.deepEqual(await repo.listRoutines(), []);
+      assert.deepEqual(await repo.getActiveSession(), s);
+    });
+
     test('Rest Timer persists, remembers base duration and clears on finish or discard', async (context) => {
       const repo = createRepository(context);
       for (const finish of [true, false]) {

@@ -1,3 +1,8 @@
+import {
+  routineEntries,
+  validateRoutine,
+  type Routine,
+} from '../domain/routines.ts';
 import { validateRest, type RestTimer } from '../domain/rest.ts';
 import { validateCustomExerciseInput } from '../domain/exercises.ts';
 import { validateSetState } from '../domain/sessions.ts';
@@ -257,6 +262,45 @@ async function readEntryById(
   };
 }
 
+async function writeRoutine(txn: SqlQueryExecutor, r: Routine) {
+  validateRoutine(r);
+  await txn.run(
+    'INSERT INTO routines(id,name) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name',
+    [r.id, r.name]
+  );
+  await txn.run('DELETE FROM routine_items WHERE routine_id=?', [r.id]);
+  for (const [i, item] of r.items.entries())
+    await txn.run('INSERT INTO routine_items VALUES(?,?,?,?,?)', [
+      r.id,
+      i,
+      item.exerciseId,
+      item.exerciseName,
+      item.target,
+    ]);
+}
+
+async function insertEntries(txn: SqlQueryExecutor, entries: ExerciseEntry[]) {
+  for (const e of entries) {
+    await txn.run('INSERT INTO exercise_entries VALUES(?,?,?,?,?,?)', [
+      e.id,
+      e.sessionId,
+      e.exerciseId,
+      e.exerciseName,
+      e.unit,
+      e.entryOrder,
+    ]);
+    for (const s of e.sets)
+      await txn.run('INSERT INTO session_sets VALUES(?,?,?,?,?,?,?)', [
+        s.id,
+        e.id,
+        s.setOrder,
+        s.weight,
+        s.reps,
+        s.category,
+        Number(s.completed),
+      ]);
+  }
+}
 export function createSqliteRepository(
   executor: SqlExecutor
 ): MuscleLabRepository {
@@ -478,6 +522,44 @@ export function createSqliteRepository(
       return hydrated ?? null;
     },
 
+    async listRoutines() {
+      await ensureInit();
+      const rows = await executor.getAll<{ id: string; name: string }>(
+        'SELECT id,name FROM routines ORDER BY rowid'
+      );
+      const items = await executor.getAll<
+        Routine['items'][number] & { routineId: string }
+      >(
+        'SELECT routine_id AS routineId,exercise_id AS exerciseId,exercise_name AS exerciseName,target FROM routine_items ORDER BY position'
+      );
+      return rows.map((r) => ({
+        ...r,
+        items: items
+          .filter((i) => i.routineId === r.id)
+          .map(({ exerciseId, exerciseName, target }) => ({
+            exerciseId,
+            exerciseName,
+            target,
+          })),
+      }));
+    },
+    async saveRoutine(r) {
+      await ensureInit();
+      const saved = {
+        ...r,
+        id: r.id || nextId('routine'),
+        name: r.name.trim(),
+      };
+      await executor.withTransaction((txn) => writeRoutine(txn, saved));
+      return saved;
+    },
+    async deleteRoutine(id) {
+      await ensureInit();
+      await executor.withTransaction(async (txn) => {
+        await txn.run('DELETE FROM routine_items WHERE routine_id=?', [id]);
+        await txn.run('DELETE FROM routines WHERE id=?', [id]);
+      });
+    },
     async getRestTimer() {
       await ensureInit();
       const timer = await executor.getFirst<RestTimer>(
@@ -541,7 +623,8 @@ export function createSqliteRepository(
 
         const id = nextId('session');
         const startedAt = input.startedAt ?? new Date().toISOString();
-        const routineName = input.routineName?.trim() || null;
+        const routineName =
+          input.routine?.name.trim() || input.routineName?.trim() || null;
 
         await txn.run(
           `INSERT INTO sessions (id, status, started_at, completed_at, duration_seconds, note, routine_name)
@@ -549,6 +632,15 @@ export function createSqliteRepository(
           [id, startedAt, routineName]
         );
 
+        const entries = input.routine
+          ? routineEntries(
+              input.routine,
+              id,
+              (await readSettings(txn)).preferredUnit,
+              nextId
+            )
+          : [];
+        await insertEntries(txn, entries);
         return {
           id,
           status: 'in_progress',
@@ -557,7 +649,7 @@ export function createSqliteRepository(
           durationSeconds: null,
           note: '',
           routineName,
-          entries: [],
+          entries,
         };
       });
     },

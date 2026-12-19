@@ -1,3 +1,4 @@
+import type { Routine } from '../domain/routines.ts';
 import type { RestTimer } from '../domain/rest.ts';
 import type {
   AddExerciseEntryInput,
@@ -51,6 +52,9 @@ export interface MuscleLabRepository {
   toggleFavoriteExercise(exerciseId: string): Promise<boolean>;
 
   // Sessions, Exercise Entries & Sets
+  listRoutines(): Promise<Routine[]>;
+  saveRoutine(routine: Routine): Promise<Routine>;
+  deleteRoutine(id: string): Promise<void>;
   getRestTimer(): Promise<RestTimer | null>;
   setRestTimer(timer: RestTimer | null, remember?: boolean): Promise<void>;
   restDurations(): Promise<Record<string, number>>;

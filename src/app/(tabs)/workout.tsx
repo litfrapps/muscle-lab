@@ -1,3 +1,4 @@
+import { Routines, SaveRoutine } from '@/components/Routines';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -535,12 +536,10 @@ export default function WorkoutScreen() {
             <Text style={styles.primaryCtaText}>START EMPTY SESSION</Text>
           </Pressable>
 
-          <SurfaceCard label="Routines & Starter Templates">
-            <Text style={styles.helperText}>
-              12 Starter Templates and custom Routines with saved target Set
-              counts unlock in Ticket 06.
-            </Text>
-          </SurfaceCard>
+          <Routines
+            customExercises={customExercises}
+            favoriteIds={favoriteIds}
+          />
         </ScrollView>
       </SafeAreaView>
     );
@@ -755,6 +754,7 @@ export default function WorkoutScreen() {
             <Plus color={colors.inkPrimary} size={18} strokeWidth={2.5} />
             <Text style={styles.primaryCtaText}>ADD EXERCISE</Text>
           </Pressable>
+          <SaveRoutine key={activeSession.id} session={activeSession} />
         </ScrollView>
       </KeyboardAvoidingView>
 
