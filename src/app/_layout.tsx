@@ -9,6 +9,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
 import { appFontAssets } from '@/theme/fonts';
 import { colors, typography } from '@/theme/tokens';
+import { RepositoryProvider } from '@/data/RepositoryProvider';
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -41,32 +42,34 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={styles.root}>
       <SafeAreaProvider>
-        <ThemeProvider value={navigationTheme}>
-          <StatusBar style="light" />
-          <Stack
-            screenOptions={{
-              headerShown: false,
-              contentStyle: { backgroundColor: colors.obsidianGround },
-              animation: 'fade_from_bottom',
-            }}
-          >
-            <Stack.Screen name="(tabs)" />
-            <Stack.Screen
-              name="settings"
-              options={{
-                headerShown: true,
-                title: 'Settings',
-                headerStyle: { backgroundColor: colors.surfaceRecessed },
-                headerTintColor: colors.inkPrimary,
-                headerShadowVisible: false,
-                headerTitleStyle: {
-                  fontFamily: typography.screenTitle.fontFamily,
-                  fontSize: typography.screenTitle.fontSize,
-                },
+        <RepositoryProvider>
+          <ThemeProvider value={navigationTheme}>
+            <StatusBar style="light" />
+            <Stack
+              screenOptions={{
+                headerShown: false,
+                contentStyle: { backgroundColor: colors.obsidianGround },
+                animation: 'fade_from_bottom',
               }}
-            />
-          </Stack>
-        </ThemeProvider>
+            >
+              <Stack.Screen name="(tabs)" />
+              <Stack.Screen
+                name="settings"
+                options={{
+                  headerShown: true,
+                  title: 'Settings',
+                  headerStyle: { backgroundColor: colors.surfaceRecessed },
+                  headerTintColor: colors.inkPrimary,
+                  headerShadowVisible: false,
+                  headerTitleStyle: {
+                    fontFamily: typography.screenTitle.fontFamily,
+                    fontSize: typography.screenTitle.fontSize,
+                  },
+                }}
+              />
+            </Stack>
+          </ThemeProvider>
+        </RepositoryProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
