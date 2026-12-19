@@ -21,7 +21,6 @@ import { useRepository } from './RepositoryProvider';
 interface ActiveSessionContextValue {
   activeSession: Session | null;
   lastCompletedSession: Session | null;
-  completedSessionCount: number;
   completedSessions: Session[];
   settings: AppSettings;
   rest: ReturnType<typeof useRest>;
@@ -142,7 +141,6 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
       value={{
         activeSession,
         lastCompletedSession,
-        completedSessionCount: completedSessions.length,
         completedSessions,
         rest,
         settings,

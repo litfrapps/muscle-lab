@@ -642,6 +642,36 @@ export function createSeededWebRepository(): MuscleLabRepository {
     ],
     sessions: [
       {
+        id: 'seed-earlier',
+        status: 'completed',
+        startedAt: new Date(now - 9 * 86400000).toISOString(),
+        completedAt: new Date(now - 9 * 86400000 + 1200000).toISOString(),
+        durationSeconds: 1200,
+        note: '',
+        routineName: null,
+        entries: [
+          {
+            id: 'earlier-bench',
+            sessionId: 'seed-earlier',
+            exerciseId: 'flat-barbell-bench-press',
+            exerciseName: 'Flat Barbell Bench Press',
+            unit: 'kg',
+            entryOrder: 0,
+            sets: [
+              {
+                id: 'earlier-set',
+                exerciseEntryId: 'earlier-bench',
+                setOrder: 1,
+                weight: 80,
+                reps: 8,
+                completed: true,
+                category: 'working',
+              },
+            ],
+          },
+        ],
+      },
+      {
         id: 'seed-session-push-1',
         status: 'completed',
         startedAt: twoDaysAgoStart,
