@@ -1,0 +1,172 @@
+import { z } from 'zod';
+import { MUSCLE_GROUPS, SET_CATEGORIES, type Session } from './types.ts';
+import { BUILTIN_EXERCISES } from './exercises.ts';
+import { uniqueIds } from './history.ts';
+import { validateSetState } from './sessions.ts';
+
+const id = z.string().refine((v) => !!v.trim());
+const date = z.iso.datetime({ offset: true });
+const unit = z.enum(['kg', 'lbs']);
+const positive = z.int().positive();
+const muscle = z.enum(MUSCLE_GROUPS);
+const set = z.strictObject({
+  id,
+  exerciseEntryId: id,
+  setOrder: positive,
+  weight: z.number().nonnegative().nullable(),
+  reps: positive.nullable(),
+  category: z.enum(SET_CATEGORIES),
+  completed: z.boolean(),
+});
+const entry = z.strictObject({
+  id,
+  sessionId: id,
+  exerciseId: id,
+  exerciseName: id,
+  unit,
+  entryOrder: z.int().nonnegative(),
+  sets: z.array(set),
+});
+const session = z.strictObject({
+  id,
+  status: z.enum(['completed', 'in_progress']),
+  startedAt: date,
+  completedAt: date.nullable(),
+  durationSeconds: z.int().nonnegative().nullable(),
+  note: z.string(),
+  routineName: id.nullable(),
+  entries: z.array(entry),
+});
+const exercise = z.strictObject({
+  id,
+  name: id,
+  primaryMuscle: muscle,
+  secondaryMuscles: z.array(muscle),
+  equipment: id,
+  isBodyweight: z.boolean(),
+  archivedAt: date.nullable(),
+  isCustom: z.literal(true),
+});
+const routine = z.strictObject({
+  id,
+  name: id,
+  items: z
+    .array(
+      z.strictObject({
+        exerciseId: id,
+        exerciseName: id,
+        target: positive.max(1000),
+      })
+    )
+    .min(1),
+});
+const schema = z.strictObject({
+  app: z.literal('Muscle Lab'),
+  version: z.literal(2),
+  exportedAt: date,
+  settings: z.strictObject({
+    preferredUnit: unit,
+    defaultRestSeconds: positive,
+    soundEnabled: z.boolean(),
+    hapticsEnabled: z.boolean(),
+  }),
+  favoriteExerciseIds: z.array(id),
+  restDurations: z.record(id, positive),
+  sessions: z.array(session),
+  routines: z.array(routine),
+  customExercises: z.array(exercise),
+  importKeys: z.array(z.tuple([id, id])).default([]),
+});
+export type Backup = z.infer<typeof schema>;
+function distinct(ids: string[]) {
+  if (new Set(ids).size !== ids.length)
+    throw Error('Duplicate IDs in Native Backup.');
+}
+
+export function validateBackup(raw: unknown): Backup {
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success)
+    throw Error(
+      'Invalid Native Backup v2 field — ' +
+        parsed.error.issues[0].path.join('.')
+    );
+  const data = parsed.data;
+  if (data.sessions.filter((s) => s.status === 'in_progress').length > 1)
+    throw Error('Only one Active Session is allowed.');
+  distinct(data.sessions.map((s) => s.id));
+  distinct(data.routines.map((r) => r.id));
+  distinct(data.favoriteExerciseIds);
+  distinct([...BUILTIN_EXERCISES, ...data.customExercises].map((e) => e.id));
+  for (const ex of data.customExercises)
+    distinct([ex.primaryMuscle, ...ex.secondaryMuscles]);
+  distinct(data.importKeys.map(([key]) => key));
+  const completed = new Set(
+    data.sessions.filter((s) => s.status === 'completed').map((s) => s.id)
+  );
+  if (
+    data.importKeys.some(
+      ([key, s]) => !completed.has(s) || !/^(csv|v1-json):/.test(key)
+    )
+  )
+    throw Error('Invalid import history.');
+  uniqueIds(data.sessions);
+  for (const s of data.sessions) {
+    const done = s.status === 'completed';
+    if (done !== !!s.completedAt || (done && !s.entries.length))
+      throw Error('Invalid Session status.');
+    s.entries.forEach((e, i) => {
+      if (
+        s.id !== e.sessionId ||
+        e.entryOrder !== i ||
+        (done && !e.sets.length)
+      )
+        throw Error('Invalid Exercise Entry.');
+      e.sets.forEach((set, j) => {
+        if (
+          set.exerciseEntryId !== e.id ||
+          set.setOrder !== j + 1 ||
+          (done && !set.completed)
+        )
+          throw Error('Invalid Set.');
+        validateSetState(set);
+      });
+    });
+  }
+  return data;
+}
+
+export function csvExport(sessions: Session[]) {
+  const rows = [
+    'Date,Session ID,Duration (Seconds),Exercise ID,Exercise Name,Set Order,Weight,Unit,Reps,Category,Notes',
+  ];
+  for (const s of sessions) {
+    if (s.status !== 'completed') continue;
+    for (const e of s.entries)
+      for (const set of e.sets) {
+        if (!set.completed) continue;
+        rows.push(
+          [
+            s.startedAt,
+            s.id,
+            s.durationSeconds,
+            e.exerciseId,
+            e.exerciseName,
+            set.setOrder,
+            set.weight,
+            e.unit,
+            set.reps,
+            set.category,
+            s.note,
+          ]
+            .map((value) => {
+              const field = String(value ?? '');
+              return /[",\r\n]/.test(field)
+                ? '"' + field.replaceAll('"', '""') + '"'
+                : field;
+            })
+            .join(',')
+        );
+      }
+  }
+  return rows.join('\r\n');
+}

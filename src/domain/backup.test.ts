@@ -1,0 +1,75 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { csvExport, validateBackup } from './backup.ts';
+import { csvRows, planLegacy } from './legacy.ts';
+import { DEFAULT_SETTINGS } from './types.ts';
+
+const empty = { customExercises: [], importKeys: [], routines: [] };
+const date = '2025-03-01T10:00:00.000Z';
+test('V2 requires the version, valid settings and a single Active Session', () => {
+  const data = {
+    ...empty,
+    app: 'Muscle Lab',
+    version: 2,
+    exportedAt: date,
+    settings: DEFAULT_SETTINGS,
+    sessions: [],
+    favoriteExerciseIds: [],
+    restDurations: {},
+  };
+  assert.deepEqual(validateBackup(JSON.parse(JSON.stringify(data))), data);
+  for (const bad of [
+    { version: 1 },
+    { settings: { ...DEFAULT_SETTINGS, hapticsEnabled: 1 } },
+    { restDurations: { x: -1 } },
+    { sessions: [{}] },
+  ])
+    assert.throws(() => validateBackup({ ...data, ...bad }));
+});
+
+test('Hevy and Strong headers, alias matching, RFC 4180 quoting and scoped duplicates', () => {
+  const hevy =
+    'title,start_time,exercise_title,set_type,weight_kg,reps,description\r\nPush,' +
+    date +
+    ',Bench Press (Barbell),normal,60,10,"note, ""A""\nB"';
+  const a = planLegacy(hevy, empty);
+  const entry = a.sessions[0].entries[0];
+  assert.equal(entry.exerciseId, 'flat-barbell-bench-press');
+  assert.equal(csvRows(csvExport(a.sessions))[1][10], 'note, "A"\nB');
+  const strong =
+    'Date,Workout Name,Exercise Name,Set Order,Weight,Reps,Duration\n' +
+    date +
+    ',Push,Bench Press,1,60,10,1h 5m';
+  assert.equal(planLegacy(strong, a).duplicates, 1);
+  assert.equal(planLegacy(strong, empty).sessions[0].durationSeconds, 3900);
+  const json = JSON.stringify({
+    version: 1,
+    sessions: [
+      {
+        id: 'A',
+        date,
+        logs: [
+          { exerciseName: 'Bench Press', sets: [{ weight: 60, reps: 10 }] },
+        ],
+      },
+    ],
+    routines: [{ name: 'Push', exerciseIds: [entry.exerciseId] }],
+  });
+  const b = planLegacy(json, a);
+  assert.equal(b.sessions.length, 1);
+  assert.equal(b.routines[0].items[0].target, 3);
+  assert.equal(planLegacy(json.replace('"A"', '"B"'), b).duplicates, 1);
+  assert.equal(planLegacy(json.replace('60', '90'), b).duplicates, 1);
+  assert.throws(() => csvRows('"bad'));
+});
+test('Unmapped names reuse normalized Custom Exercises', () => {
+  const csv =
+    'Date,Exercise Name,Weight,Reps\n' + date + ',Unusual Press,80,10';
+  const a = planLegacy(csv, empty);
+  const b = planLegacy(
+    csv.replace('Unusual Press', 'UNUSUAL   press').replace('80', '85'),
+    a
+  );
+  assert.equal(b.customExercises.length, 0);
+  assert.equal(b.sessions[0].entries[0].exerciseId, a.customExercises[0].id);
+});

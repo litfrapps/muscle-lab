@@ -1,3 +1,5 @@
+import { validateBackup } from '../domain/backup.ts';
+import { planLegacy } from '../domain/legacy.ts';
 import { editHistory } from '../domain/history.ts';
 import {
   routineEntries,
@@ -263,6 +265,86 @@ async function readEntryById(
   };
 }
 
+async function readRoutines(query: SqlQueryExecutor) {
+  const rows = await query.getAll<{ id: string; name: string }>(
+    'SELECT id,name FROM routines ORDER BY rowid'
+  );
+  const items = await query.getAll<
+    Routine['items'][number] & { routineId: string }
+  >(
+    'SELECT routine_id AS routineId,exercise_id AS exerciseId,exercise_name AS exerciseName,target FROM routine_items ORDER BY position'
+  );
+  return rows.map((r) => ({
+    ...r,
+    items: items
+      .filter((i) => i.routineId === r.id)
+      .map(({ exerciseId, exerciseName, target }) => ({
+        exerciseId,
+        exerciseName,
+        target,
+      })),
+  }));
+}
+async function importContext(query: SqlQueryExecutor) {
+  const custom = await query.getAll<CustomExerciseRow>(
+    'SELECT * FROM custom_exercises ORDER BY created_at DESC,id ASC'
+  );
+  const keys = await query.getAll<{ source_key: string; session_id: string }>(
+    'SELECT * FROM import_keys ORDER BY rowid'
+  );
+  return {
+    customExercises: custom.map(mapCustomExerciseRow),
+    importKeys: keys.map((k): [string, string] => [k.source_key, k.session_id]),
+    routines: await readRoutines(query),
+  };
+}
+
+async function insertData(
+  txn: SqlQueryExecutor,
+  data: Omit<import('../domain/legacy.ts').ImportPlan, 'duplicates'>
+) {
+  const now = Date.now();
+  for (const [i, e] of data.customExercises.entries()) {
+    const created = new Date(now - i).toISOString();
+    await txn.run('INSERT INTO custom_exercises VALUES(?,?,?,?,?,?,?,?,?)', [
+      e.id,
+      e.name,
+      e.primaryMuscle,
+      JSON.stringify(e.secondaryMuscles),
+      e.equipment,
+      Number(e.isBodyweight),
+      created,
+      created,
+      e.archivedAt,
+    ]);
+  }
+  for (const r of data.routines) await writeRoutine(txn, r);
+  for (const s of data.sessions) {
+    await txn.run('INSERT INTO sessions VALUES(?,?,?,?,?,?,?)', [
+      s.id,
+      s.status,
+      s.startedAt,
+      s.completedAt,
+      s.durationSeconds,
+      s.note,
+      s.routineName,
+    ]);
+    await insertEntries(txn, s.entries);
+  }
+  for (const key of data.importKeys)
+    await txn.run('INSERT INTO import_keys VALUES(?,?)', key);
+}
+async function writeSettings(txn: SqlQueryExecutor, s: AppSettings) {
+  await txn.run(
+    'UPDATE settings SET preferred_unit=?,default_rest_seconds=?,sound_enabled=?,haptics_enabled=? WHERE id=1',
+    [
+      s.preferredUnit,
+      s.defaultRestSeconds,
+      Number(s.soundEnabled),
+      Number(s.hapticsEnabled),
+    ]
+  );
+}
 async function writeRoutine(txn: SqlQueryExecutor, r: Routine) {
   validateRoutine(r);
   await txn.run(
@@ -361,6 +443,60 @@ export function createSqliteRepository(
       await ensureInit();
     },
 
+    async exportBackup() {
+      await ensureInit();
+      return executor.withTransaction(async (txn) => {
+        const rows = await txn.getAll<SessionRow>(
+          'SELECT * FROM sessions ORDER BY rowid'
+        );
+        const favorites = await txn.getAll<{ exercise_id: string }>(
+          'SELECT exercise_id FROM favorite_exercises ORDER BY created_at,exercise_id'
+        );
+        const durations = await txn.getAll<{
+          exercise_id: string;
+          seconds: number;
+        }>('SELECT * FROM rest_durations');
+        return validateBackup({
+          app: 'Muscle Lab',
+          version: 2,
+          exportedAt: new Date().toISOString(),
+          settings: await readSettings(txn),
+          favoriteExerciseIds: favorites.map((f) => f.exercise_id),
+          restDurations: Object.fromEntries(
+            durations.map((d) => [d.exercise_id, d.seconds])
+          ),
+          sessions: await hydrateSessions(txn, rows),
+          ...(await importContext(txn)),
+        });
+      });
+    },
+    async restoreBackup(raw) {
+      const data = validateBackup(raw);
+      await ensureInit();
+      await executor.withTransaction(async (txn) => {
+        await txn.exec(
+          'DELETE FROM rest_timer; DELETE FROM rest_durations; DELETE FROM import_keys; DELETE FROM session_sets; DELETE FROM exercise_entries; DELETE FROM sessions; DELETE FROM routine_items; DELETE FROM routines; DELETE FROM custom_exercises; DELETE FROM favorite_exercises;'
+        );
+        await writeSettings(txn, data.settings);
+        await insertData(txn, data);
+        const now = Date.now();
+        for (const [i, id] of data.favoriteExerciseIds.entries())
+          await txn.run('INSERT INTO favorite_exercises VALUES(?,?)', [
+            id,
+            new Date(now + i).toISOString(),
+          ]);
+        for (const pair of Object.entries(data.restDurations))
+          await txn.run('INSERT INTO rest_durations VALUES(?,?)', pair);
+      });
+    },
+    async legacyImport(text, commit = false) {
+      await ensureInit();
+      return executor.withTransaction(async (txn) => {
+        const plan = planLegacy(text, await importContext(txn));
+        if (commit) await insertData(txn, plan);
+        return plan;
+      });
+    },
     getSettings,
 
     async updateSettings(patch) {
@@ -368,17 +504,7 @@ export function createSqliteRepository(
       return executor.withTransaction(async (txn) => {
         const current = await readSettings(txn);
         const next = validateSettingsUpdate(current, patch);
-        await txn.run(
-          `UPDATE settings
-           SET preferred_unit = ?, default_rest_seconds = ?, sound_enabled = ?, haptics_enabled = ?
-           WHERE id = 1;`,
-          [
-            next.preferredUnit,
-            next.defaultRestSeconds,
-            next.soundEnabled ? 1 : 0,
-            next.hapticsEnabled ? 1 : 0,
-          ]
-        );
+        await writeSettings(txn, next);
         return next;
       });
     },
@@ -533,24 +659,7 @@ export function createSqliteRepository(
 
     async listRoutines() {
       await ensureInit();
-      const rows = await executor.getAll<{ id: string; name: string }>(
-        'SELECT id,name FROM routines ORDER BY rowid'
-      );
-      const items = await executor.getAll<
-        Routine['items'][number] & { routineId: string }
-      >(
-        'SELECT routine_id AS routineId,exercise_id AS exerciseId,exercise_name AS exerciseName,target FROM routine_items ORDER BY position'
-      );
-      return rows.map((r) => ({
-        ...r,
-        items: items
-          .filter((i) => i.routineId === r.id)
-          .map(({ exerciseId, exerciseName, target }) => ({
-            exerciseId,
-            exerciseName,
-            target,
-          })),
-      }));
+      return readRoutines(executor);
     },
     async saveRoutine(r) {
       await ensureInit();
@@ -630,6 +739,7 @@ export function createSqliteRepository(
       await executor.withTransaction(async (txn) => {
         if ((await readSessionById(txn, id))?.status !== 'completed')
           throw Error('Completed Session required.');
+        await txn.run('DELETE FROM import_keys WHERE session_id=?', [id]);
         await removeEntries(txn, id);
         await txn.run('DELETE FROM sessions WHERE id=?', [id]);
       });

@@ -1,3 +1,5 @@
+import { validateBackup } from '../domain/backup.ts';
+import { planLegacy } from '../domain/legacy.ts';
 import { editHistory, uniqueIds } from '../domain/history.ts';
 import {
   routineEntries,
@@ -125,6 +127,7 @@ export function createMemoryRepository(
 
   const favorites: string[] = [...new Set(seed.favoriteExerciseIds ?? [])];
 
+  let importKeys: [string, string][] = [];
   const sessions = new Map<string, Session>();
   let seededActiveCount = 0;
   for (const session of seed.sessions ?? []) {
@@ -171,6 +174,60 @@ export function createMemoryRepository(
       // No-op for in-memory adapter.
     },
 
+    async exportBackup() {
+      return validateBackup({
+        app: 'Muscle Lab',
+        version: 2,
+        exportedAt: new Date().toISOString(),
+        settings,
+        customExercises: customOrder.map((id) => customExercises.get(id)),
+        favoriteExerciseIds: favorites,
+        restDurations: Object.fromEntries(durations),
+        routines: [...routines.values()],
+        sessions: [...sessions.values()],
+        importKeys,
+      });
+    },
+    async restoreBackup(raw) {
+      const data = validateBackup(raw);
+      settings = data.settings;
+      timer = null;
+      customExercises.clear();
+      customOrder.length = 0;
+      for (const ex of data.customExercises) {
+        customExercises.set(ex.id, ex);
+        customOrder.push(ex.id);
+      }
+      favorites.length = 0;
+      for (const id of data.favoriteExerciseIds) favorites.push(id);
+      durations.clear();
+      for (const [id, n] of Object.entries(data.restDurations))
+        durations.set(id, n);
+      sessions.clear();
+      for (const s of data.sessions) sessions.set(s.id, s);
+      routines.clear();
+      for (const r of data.routines) routines.set(r.id, r);
+      importKeys = data.importKeys;
+    },
+    async legacyImport(text, commit = false) {
+      const plan = planLegacy(text, {
+        customExercises: customOrder.map((id) => customExercises.get(id)!),
+        routines: [...routines.values()],
+        importKeys,
+      });
+      if (commit) {
+        customOrder.unshift(...plan.customExercises.map((e) => e.id));
+        for (const e of plan.customExercises) {
+          customExercises.set(e.id, cloneExercise(e));
+        }
+        for (const r of plan.routines) routines.set(r.id, copyRoutine(r));
+        for (const s of plan.sessions) sessions.set(s.id, cloneSession(s));
+        importKeys = importKeys.concat(
+          plan.importKeys.map(([key, id]) => [key, id])
+        );
+      }
+      return plan;
+    },
     async getSettings() {
       return { ...settings };
     },
@@ -321,6 +378,7 @@ export function createMemoryRepository(
     async deleteCompletedSession(id) {
       if (sessions.get(id)?.status !== 'completed')
         throw Error('Completed Session required.');
+      importKeys = importKeys.filter(([, sessionId]) => sessionId !== id);
       sessions.delete(id);
     },
     async listCompletedSessions() {

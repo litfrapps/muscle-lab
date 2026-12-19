@@ -112,6 +112,15 @@ CREATE TABLE rest_timer(id INTEGER PRIMARY KEY CHECK(id=1),entry_id TEXT NOT NUL
 CREATE TABLE routine_items(routine_id TEXT NOT NULL REFERENCES routines(id) ON DELETE CASCADE,position INTEGER NOT NULL,exercise_id TEXT NOT NULL,exercise_name TEXT NOT NULL,target INTEGER NOT NULL CHECK(target>0),PRIMARY KEY(routine_id,position));`);
     },
   },
+  {
+    version: 5,
+    name: 'legacy-import-keys',
+    async up(txn) {
+      await txn.exec(
+        `CREATE TABLE import_keys(source_key TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE);`
+      );
+    },
+  },
 ];
 
 export async function runMigrations(executor: SqlExecutor): Promise<void> {

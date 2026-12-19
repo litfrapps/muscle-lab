@@ -1,3 +1,5 @@
+import type { Backup } from '../domain/backup.ts';
+import type { ImportPlan } from '../domain/legacy.ts';
 import type { Routine } from '../domain/routines.ts';
 import type { RestTimer } from '../domain/rest.ts';
 import type {
@@ -36,6 +38,9 @@ export interface ListCustomExercisesOptions {
 
 export interface MuscleLabRepository {
   init(): Promise<void>;
+  exportBackup(): Promise<Backup>;
+  restoreBackup(raw: unknown): Promise<void>;
+  legacyImport(text: string, commit?: boolean): Promise<ImportPlan>;
   getSettings(): Promise<AppSettings>;
   updateSettings(patch: Partial<AppSettings>): Promise<AppSettings>;
   listCustomExercises(

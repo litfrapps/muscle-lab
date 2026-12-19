@@ -216,7 +216,8 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   primaryCtaPressed: {
-    backgroundColor: colors.crimsonPressed,
+    borderColor: colors.inkPrimary,
+    borderWidth: 1,
   },
   primaryCtaText: {
     ...typography.ctaLabel,

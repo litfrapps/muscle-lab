@@ -1,3 +1,4 @@
+import { useFocusEffect } from 'expo-router';
 import { Routines, SaveRoutine } from '@/components/Routines';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -78,23 +79,25 @@ export default function WorkoutScreen() {
   const activeSessionStartedAt = activeSession?.startedAt ?? null;
   const activeSessionNote = activeSession?.note ?? '';
 
-  useEffect(() => {
-    if (!ready) return;
-    let mounted = true;
-    Promise.all([
-      repository.listCustomExercises(),
-      repository.getFavoriteExerciseIds(),
-    ])
-      .then(([customs, favs]) => {
-        if (!mounted) return;
-        setCustomExercises(customs);
-        setFavoriteIds(favs);
-      })
-      .catch(() => {});
-    return () => {
-      mounted = false;
-    };
-  }, [ready, repository, pickerVisible]);
+  useFocusEffect(
+    useCallback(() => {
+      if (!ready) return;
+      let mounted = true;
+      Promise.all([
+        repository.listCustomExercises(),
+        repository.getFavoriteExerciseIds(),
+      ])
+        .then(([customs, favs]) => {
+          if (!mounted) return;
+          setCustomExercises(customs);
+          setFavoriteIds(favs);
+        })
+        .catch(() => {});
+      return () => {
+        mounted = false;
+      };
+    }, [ready, repository])
+  );
 
   useEffect(() => {
     if (!activeSessionStartedAt) return;
@@ -532,7 +535,7 @@ export default function WorkoutScreen() {
               pressed && styles.primaryCtaPressed,
             ]}
           >
-            <Play color={colors.inkPrimary} size={18} strokeWidth={2.4} />
+            <Play color={colors.obsidianGround} size={18} strokeWidth={2.4} />
             <Text style={styles.primaryCtaText}>START EMPTY SESSION</Text>
           </Pressable>
 
@@ -751,7 +754,7 @@ export default function WorkoutScreen() {
               finalizing && styles.disabledControl,
             ]}
           >
-            <Plus color={colors.inkPrimary} size={18} strokeWidth={2.5} />
+            <Plus color={colors.obsidianGround} size={18} strokeWidth={2.5} />
             <Text style={styles.primaryCtaText}>ADD EXERCISE</Text>
           </Pressable>
           <SaveRoutine key={activeSession.id} session={activeSession} />
@@ -870,7 +873,7 @@ const styles = StyleSheet.create({
   },
   finishButtonText: {
     ...typography.ctaLabel,
-    color: colors.inkPrimary,
+    color: colors.obsidianGround,
   },
   disabledControl: {
     opacity: 0.5,
@@ -896,11 +899,12 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   primaryCtaPressed: {
-    backgroundColor: colors.crimsonPressed,
+    borderColor: colors.inkPrimary,
+    borderWidth: 1,
   },
   primaryCtaText: {
     ...typography.ctaLabel,
-    color: colors.inkPrimary,
+    color: colors.obsidianGround,
   },
   pressedSurface: {
     backgroundColor: colors.surfaceInteractive,

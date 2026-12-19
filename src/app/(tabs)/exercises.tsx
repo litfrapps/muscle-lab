@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -9,7 +10,14 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Pencil, Plus, Search, SlidersHorizontal, Star, X } from 'lucide-react-native';
+import {
+  Pencil,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Star,
+  X,
+} from 'lucide-react-native';
 import { CustomExerciseModal } from '@/components/CustomExerciseModal';
 import { useRepository } from '@/data/RepositoryProvider';
 import {
@@ -18,8 +26,18 @@ import {
   MUSCLE_GROUPS,
   filterExercises,
 } from '@/domain/exercises';
-import type { CustomExerciseInput, Exercise, MuscleGroup } from '@/domain/types';
-import { colors, radii, spacing, touchTargets, typography } from '@/theme/tokens';
+import type {
+  CustomExerciseInput,
+  Exercise,
+  MuscleGroup,
+} from '@/domain/types';
+import {
+  colors,
+  radii,
+  spacing,
+  touchTargets,
+  typography,
+} from '@/theme/tokens';
 
 export default function ExercisesScreen() {
   const { repository, ready, error } = useRepository();
@@ -28,7 +46,9 @@ export default function ExercisesScreen() {
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
-  const [selectedMuscle, setSelectedMuscle] = useState<MuscleGroup | null>(null);
+  const [selectedMuscle, setSelectedMuscle] = useState<MuscleGroup | null>(
+    null
+  );
   const [selectedEquipment, setSelectedEquipment] = useState<string[]>([]);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [showEquipmentFilters, setShowEquipmentFilters] = useState(false);
@@ -37,28 +57,30 @@ export default function ExercisesScreen() {
   const [editingExercise, setEditingExercise] = useState<Exercise | null>(null);
   const [draftName, setDraftName] = useState('');
 
-  useEffect(() => {
-    if (!ready) return;
-    let active = true;
-    Promise.all([
-      repository.listCustomExercises(),
-      repository.getFavoriteExerciseIds(),
-    ])
-      .then(([customs, favs]) => {
-        if (!active) return;
-        setCustomExercises(customs);
-        setFavoriteIds(favs);
-      })
-      .catch((err) => {
-        if (!active) return;
-        setActionError(
-          err instanceof Error ? err.message : 'Unable to load Exercises.'
-        );
-      });
-    return () => {
-      active = false;
-    };
-  }, [ready, repository]);
+  useFocusEffect(
+    useCallback(() => {
+      if (!ready) return;
+      let active = true;
+      Promise.all([
+        repository.listCustomExercises(),
+        repository.getFavoriteExerciseIds(),
+      ])
+        .then(([customs, favs]) => {
+          if (!active) return;
+          setCustomExercises(customs);
+          setFavoriteIds(favs);
+        })
+        .catch((err) => {
+          if (!active) return;
+          setActionError(
+            err instanceof Error ? err.message : 'Unable to load Exercises.'
+          );
+        });
+      return () => {
+        active = false;
+      };
+    }, [ready, repository])
+  );
 
   const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
 
@@ -111,7 +133,8 @@ export default function ExercisesScreen() {
     async (exerciseId: string) => {
       try {
         setActionError(null);
-        const isNowFavorite = await repository.toggleFavoriteExercise(exerciseId);
+        const isNowFavorite =
+          await repository.toggleFavoriteExercise(exerciseId);
         setFavoriteIds((prev) => {
           if (isNowFavorite) {
             return prev.includes(exerciseId) ? prev : [...prev, exerciseId];
@@ -158,7 +181,9 @@ export default function ExercisesScreen() {
   async function handleArchiveCustomExercise(exercise: Exercise) {
     setActionError(null);
     await repository.archiveCustomExercise(exercise.id);
-    setCustomExercises((prev) => prev.filter((item) => item.id !== exercise.id));
+    setCustomExercises((prev) =>
+      prev.filter((item) => item.id !== exercise.id)
+    );
   }
 
   const renderExerciseItem = useCallback(
@@ -225,9 +250,7 @@ export default function ExercisesScreen() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={
-                isFavorite
-                  ? `Unfavorite ${item.name}`
-                  : `Favorite ${item.name}`
+                isFavorite ? `Unfavorite ${item.name}` : `Favorite ${item.name}`
               }
               accessibilityState={{ selected: isFavorite }}
               onPress={() => void handleToggleFavorite(item.id)}
@@ -397,7 +420,9 @@ export default function ExercisesScreen() {
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
                   onPress={() =>
-                    setSelectedMuscle((prev) => (prev === muscle ? null : muscle))
+                    setSelectedMuscle((prev) =>
+                      prev === muscle ? null : muscle
+                    )
                   }
                   style={[
                     styles.filterChip,
@@ -427,7 +452,9 @@ export default function ExercisesScreen() {
             >
               <Pressable
                 accessibilityRole="button"
-                accessibilityState={{ selected: selectedEquipment.length === 0 }}
+                accessibilityState={{
+                  selected: selectedEquipment.length === 0,
+                }}
                 onPress={() => setSelectedEquipment([])}
                 style={[
                   styles.equipmentChip,
@@ -437,7 +464,8 @@ export default function ExercisesScreen() {
                 <Text
                   style={[
                     styles.equipmentChipText,
-                    selectedEquipment.length === 0 && styles.filterChipTextActive,
+                    selectedEquipment.length === 0 &&
+                      styles.filterChipTextActive,
                   ]}
                 >
                   Any Equipment

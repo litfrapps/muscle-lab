@@ -56,6 +56,62 @@ function repositoryContract(
   createRepository: (context: TestContext) => MuscleLabRepository
 ) {
   describe(name, () => {
+    test('Native Backup round trip, rejected multi-Active restore and additive Legacy Import', async (context) => {
+      const repo = createRepository(context);
+      const ex = await repo.createCustomExercise(customInput);
+      await repo.archiveCustomExercise(ex.id);
+      await repo.toggleFavoriteExercise(ex.id);
+      await repo.updateSettings({ preferredUnit: 'lbs' });
+      const active = await repo.startActiveSession();
+      const entry = await repo.addExerciseEntry(active.id, benchPress);
+      await repo.setRestTimer(
+        { entryId: entry.id, seconds: 75, endTime: 123, notificationId: 'old' },
+        true
+      );
+      const text = JSON.stringify({
+        version: 1,
+        sessions: [
+          {
+            id: 'one',
+            date: startedAt,
+            logs: [
+              {
+                exerciseName: 'My special row',
+                exerciseId: 'custom',
+                sets: [{ weight: 40, reps: 8 }],
+              },
+            ],
+          },
+        ],
+        routines: [{ name: 'My Routine', exerciseIds: ['custom'] }],
+      });
+      const preview = await repo.legacyImport(text);
+      assert.equal(preview.customExercises.length, 1);
+      assert.deepEqual(await repo.listCompletedSessions(), []);
+      await repo.legacyImport(text, true);
+      const backup = await repo.exportBackup();
+      await assert.rejects(
+        repo.restoreBackup({
+          ...backup,
+          sessions: [...backup.sessions, { ...active, id: 'other' }],
+        }),
+        /one Active/
+      );
+      assert.equal((await repo.getRestTimer())?.notificationId, 'old');
+      await repo.discardActiveSession(active.id);
+      await repo.updateSettings({ preferredUnit: 'kg' });
+      await repo.restoreBackup(JSON.parse(JSON.stringify(backup)));
+      assert.equal(await repo.getRestTimer(), null);
+      const again = await repo.legacyImport(text, true);
+      assert.equal(again.duplicates, 1);
+      assert.equal(again.routines.length + again.customExercises.length, 0);
+      const roundtrip = await repo.exportBackup();
+      assert.deepEqual({ ...roundtrip, exportedAt: backup.exportedAt }, backup);
+      await assert.rejects(repo.legacyImport('not CSV', true));
+      assert.equal((await repo.listCompletedSessions()).length, 1);
+      assert.deepEqual((await repo.getActiveSession())?.entries, [entry]);
+    });
+
     test('Completed Session edits are atomic and deletion removes children without touching the Active Session', async (context) => {
       const repo = createRepository(context);
       const s = await repo.startActiveSession();
