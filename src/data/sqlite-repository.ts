@@ -1,3 +1,4 @@
+import { validateRest, type RestTimer } from '../domain/rest.ts';
 import { validateCustomExerciseInput } from '../domain/exercises.ts';
 import { validateSetState } from '../domain/sessions.ts';
 import {
@@ -256,7 +257,9 @@ async function readEntryById(
   };
 }
 
-export function createSqliteRepository(executor: SqlExecutor): MuscleLabRepository {
+export function createSqliteRepository(
+  executor: SqlExecutor
+): MuscleLabRepository {
   let initPromise: Promise<void> | null = null;
 
   function ensureInit(): Promise<void> {
@@ -448,9 +451,10 @@ export function createSqliteRepository(executor: SqlExecutor): MuscleLabReposito
           [trimmed]
         );
         if (existing) {
-          await txn.run('DELETE FROM favorite_exercises WHERE exercise_id = ?;', [
-            trimmed,
-          ]);
+          await txn.run(
+            'DELETE FROM favorite_exercises WHERE exercise_id = ?;',
+            [trimmed]
+          );
           return false;
         }
         await txn.run(
@@ -474,6 +478,46 @@ export function createSqliteRepository(executor: SqlExecutor): MuscleLabReposito
       return hydrated ?? null;
     },
 
+    async getRestTimer() {
+      await ensureInit();
+      const timer = await executor.getFirst<RestTimer>(
+        'SELECT entry_id AS entryId,end_time AS endTime,seconds,notification_id AS notificationId FROM rest_timer'
+      );
+      return timer && { ...timer };
+    },
+    async restDurations() {
+      await ensureInit();
+      const rows = await executor.getAll<{
+        exercise_id: string;
+        seconds: number;
+      }>('SELECT * FROM rest_durations');
+      return Object.fromEntries(rows.map((r) => [r.exercise_id, r.seconds]));
+    },
+    async setRestTimer(timer, remember = false) {
+      await ensureInit();
+      await executor.withTransaction(async (txn) => {
+        await txn.run('DELETE FROM rest_timer');
+        if (!timer) return;
+        validateRest(timer);
+        const entry = await txn.getFirst<{ exercise_id: string }>(
+          "SELECT exercise_id FROM exercise_entries e JOIN sessions s ON e.session_id=s.id WHERE s.status='in_progress' AND e.id=?",
+          [timer.entryId]
+        );
+        if (!entry)
+          throw Error('Rest Timer requires an active Exercise Entry.');
+        await txn.run('INSERT INTO rest_timer VALUES(1,?,?,?,?)', [
+          timer.entryId,
+          timer.endTime,
+          timer.seconds,
+          timer.notificationId,
+        ]);
+        if (remember)
+          await txn.run('INSERT OR REPLACE INTO rest_durations VALUES(?,?)', [
+            entry.exercise_id,
+            timer.seconds,
+          ]);
+      });
+    },
     async listCompletedSessions() {
       await ensureInit();
       const rows = await executor.getAll<SessionRow>(
@@ -619,6 +663,7 @@ export function createSqliteRepository(executor: SqlExecutor): MuscleLabReposito
     async removeExerciseEntry(entryId: string) {
       await ensureInit();
       await executor.withTransaction(async (txn) => {
+        await txn.run('DELETE FROM rest_timer WHERE entry_id=?', [entryId]);
         const existing = await txn.getFirst<{ session_id: string }>(
           'SELECT session_id FROM exercise_entries WHERE id = ?;',
           [entryId]
@@ -818,10 +863,10 @@ export function createSqliteRepository(executor: SqlExecutor): MuscleLabReposito
           [existing.exercise_entry_id]
         );
         for (let i = 0; i < remaining.length; i += 1) {
-          await txn.run(
-            'UPDATE session_sets SET set_order = ? WHERE id = ?;',
-            [i + 1, remaining[i].id]
-          );
+          await txn.run('UPDATE session_sets SET set_order = ? WHERE id = ?;', [
+            i + 1,
+            remaining[i].id,
+          ]);
         }
       });
     },
@@ -834,7 +879,9 @@ export function createSqliteRepository(executor: SqlExecutor): MuscleLabReposito
           throw new Error(`Session not found: ${sessionId}`);
         }
         if (session.status !== 'in_progress') {
-          throw new Error('Only an in-progress Active Session can be finished.');
+          throw new Error(
+            'Only an in-progress Active Session can be finished.'
+          );
         }
 
         const hasCompletedSet = session.entries.some((entry) =>
@@ -846,6 +893,7 @@ export function createSqliteRepository(executor: SqlExecutor): MuscleLabReposito
           );
         }
 
+        await txn.run('DELETE FROM rest_timer');
         // Drop uncompleted placeholder Sets and any Exercise Entries left empty.
         await txn.run(
           `DELETE FROM session_sets
@@ -920,8 +968,11 @@ export function createSqliteRepository(executor: SqlExecutor): MuscleLabReposito
           throw new Error(`Session not found: ${sessionId}`);
         }
         if (existing.status !== 'in_progress') {
-          throw new Error('Only an in-progress Active Session can be discarded.');
+          throw new Error(
+            'Only an in-progress Active Session can be discarded.'
+          );
         }
+        await txn.run('DELETE FROM rest_timer');
         // Explicitly delete children in order so discard never leaves orphans on separate transaction connections.
         await txn.run(
           `DELETE FROM session_sets

@@ -1,3 +1,4 @@
+import type { RestTimer } from '../domain/rest.ts';
 import type {
   AddExerciseEntryInput,
   AddSetInput,
@@ -16,7 +17,10 @@ export type SqlBindValue = string | number | null;
 
 export interface SqlQueryExecutor {
   exec(sql: string): Promise<void>;
-  run(sql: string, params?: readonly SqlBindValue[]): Promise<{ changes: number }>;
+  run(
+    sql: string,
+    params?: readonly SqlBindValue[]
+  ): Promise<{ changes: number }>;
   getFirst<T>(sql: string, params?: readonly SqlBindValue[]): Promise<T | null>;
   getAll<T>(sql: string, params?: readonly SqlBindValue[]): Promise<T[]>;
 }
@@ -33,15 +37,23 @@ export interface MuscleLabRepository {
   init(): Promise<void>;
   getSettings(): Promise<AppSettings>;
   updateSettings(patch: Partial<AppSettings>): Promise<AppSettings>;
-  listCustomExercises(options?: ListCustomExercisesOptions): Promise<Exercise[]>;
+  listCustomExercises(
+    options?: ListCustomExercisesOptions
+  ): Promise<Exercise[]>;
   getCustomExercise(id: string): Promise<Exercise | null>;
   createCustomExercise(input: CustomExerciseInput): Promise<Exercise>;
-  updateCustomExercise(id: string, input: CustomExerciseInput): Promise<Exercise>;
+  updateCustomExercise(
+    id: string,
+    input: CustomExerciseInput
+  ): Promise<Exercise>;
   archiveCustomExercise(id: string): Promise<Exercise>;
   getFavoriteExerciseIds(): Promise<string[]>;
   toggleFavoriteExercise(exerciseId: string): Promise<boolean>;
 
   // Sessions, Exercise Entries & Sets
+  getRestTimer(): Promise<RestTimer | null>;
+  setRestTimer(timer: RestTimer | null, remember?: boolean): Promise<void>;
+  restDurations(): Promise<Record<string, number>>;
   getActiveSession(): Promise<Session | null>;
   listCompletedSessions(): Promise<Session[]>;
   startActiveSession(input?: StartSessionInput): Promise<Session>;
@@ -62,6 +74,9 @@ export interface MuscleLabRepository {
   addSet(entryId: string, initial?: AddSetInput): Promise<SessionSet>;
   updateSet(setId: string, patch: SetUpdatePatch): Promise<SessionSet>;
   deleteSet(setId: string): Promise<void>;
-  finishActiveSession(sessionId: string, completedAt?: string): Promise<Session>;
+  finishActiveSession(
+    sessionId: string,
+    completedAt?: string
+  ): Promise<Session>;
   discardActiveSession(sessionId: string): Promise<void>;
 }

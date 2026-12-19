@@ -1,3 +1,5 @@
+import { useRest } from './useRest';
+import { Action } from '@/components/Controls';
 import {
   createContext,
   useCallback,
@@ -9,7 +11,11 @@ import {
   type ReactNode,
   type SetStateAction,
 } from 'react';
-import { DEFAULT_SETTINGS, type AppSettings, type Session } from '@/domain/types';
+import {
+  DEFAULT_SETTINGS,
+  type AppSettings,
+  type Session,
+} from '@/domain/types';
 import { useRepository } from './RepositoryProvider';
 
 interface ActiveSessionContextValue {
@@ -18,6 +24,7 @@ interface ActiveSessionContextValue {
   completedSessionCount: number;
   completedSessions: Session[];
   settings: AppSettings;
+  rest: ReturnType<typeof useRest>;
   loading: boolean;
   refreshActiveSession: () => Promise<Session | null>;
   setActiveSession: Dispatch<SetStateAction<Session | null>>;
@@ -27,7 +34,9 @@ interface ActiveSessionContextValue {
   dismissLastCompleted: () => void;
 }
 
-const ActiveSessionContext = createContext<ActiveSessionContextValue | null>(null);
+const ActiveSessionContext = createContext<ActiveSessionContextValue | null>(
+  null
+);
 
 export function ActiveSessionProvider({ children }: { children: ReactNode }) {
   const { repository, ready } = useRepository();
@@ -36,6 +45,8 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
     useState<Session | null>(null);
   const [completedSessions, setCompletedSessions] = useState<Session[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const rest = useRest(settings);
+  const { change } = rest;
   const [loading, setLoading] = useState(true);
   const startPromiseRef = useRef<Promise<Session> | null>(null);
 
@@ -104,11 +115,12 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
       throw new Error('No Active Session in progress.');
     }
     const completed = await repository.finishActiveSession(current.id);
+    await change({ type: 'finish' });
     setActiveSession(null);
     setLastCompletedSession(completed);
     setCompletedSessions((prev) => [completed, ...prev]);
     return completed;
-  }, [repository]);
+  }, [repository, change]);
 
   const discardActiveSession = useCallback(async () => {
     const current = await repository.getActiveSession();
@@ -117,8 +129,9 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
       return;
     }
     await repository.discardActiveSession(current.id);
+    await change({ type: 'discard' });
     setActiveSession(null);
-  }, [repository]);
+  }, [repository, change]);
 
   const dismissLastCompleted = useCallback(() => {
     setLastCompletedSession(null);
@@ -131,6 +144,7 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
         lastCompletedSession,
         completedSessionCount: completedSessions.length,
         completedSessions,
+        rest,
         settings,
         loading,
         refreshActiveSession,
@@ -142,6 +156,9 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
       }}
     >
       {children}
+      {!!rest.message && (
+        <Action label={rest.message} onPress={() => rest.setMessage('')} />
+      )}
     </ActiveSessionContext.Provider>
   );
 }
@@ -149,7 +166,9 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
 export function useActiveSession(): ActiveSessionContextValue {
   const ctx = useContext(ActiveSessionContext);
   if (!ctx) {
-    throw new Error('useActiveSession must be used within ActiveSessionProvider');
+    throw new Error(
+      'useActiveSession must be used within ActiveSessionProvider'
+    );
   }
   return ctx;
 }

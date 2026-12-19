@@ -1,9 +1,17 @@
+import { useActiveSession } from '@/data/ActiveSessionProvider';
+import { useRemaining } from '@/data/useRest';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ChevronRight } from 'lucide-react-native';
 import { formatElapsedDuration, getElapsedSeconds } from '@/domain/sessions';
 import type { Session } from '@/domain/types';
-import { colors, radii, spacing, touchTargets, typography } from '@/theme/tokens';
+import {
+  colors,
+  radii,
+  spacing,
+  touchTargets,
+  typography,
+} from '@/theme/tokens';
 
 interface MiniActiveSessionBarProps {
   session: Session;
@@ -14,6 +22,8 @@ export function MiniActiveSessionBar({
   session,
   onPress,
 }: MiniActiveSessionBarProps) {
+  const { rest } = useActiveSession();
+  const left = useRemaining(rest.timer);
   const [elapsedSeconds, setElapsedSeconds] = useState(() =>
     getElapsedSeconds(session.startedAt)
   );
@@ -41,7 +51,9 @@ export function MiniActiveSessionBar({
           <View style={styles.liveDot} />
           <View style={styles.copy}>
             <Text style={styles.title} numberOfLines={1}>
-              ACTIVE SESSION
+              {rest.timer
+                ? 'Rest ' + formatElapsedDuration(left)
+                : 'ACTIVE SESSION'}
             </Text>
             <Text style={styles.meta} numberOfLines={1}>
               {session.entries.length}{' '}
@@ -52,7 +64,9 @@ export function MiniActiveSessionBar({
         </View>
 
         <View style={styles.right}>
-          <Text style={styles.timer}>{formatElapsedDuration(elapsedSeconds)}</Text>
+          <Text style={styles.timer}>
+            {formatElapsedDuration(elapsedSeconds)}
+          </Text>
           <ChevronRight color={colors.inkPrimary} size={18} strokeWidth={2.2} />
         </View>
       </Pressable>
@@ -104,6 +118,7 @@ const styles = StyleSheet.create({
   },
   title: {
     ...typography.sectionHeader,
+    fontVariant: ['tabular-nums'],
     color: colors.inkPrimary,
   },
   meta: {

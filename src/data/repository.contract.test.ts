@@ -1,9 +1,15 @@
+import { MIGRATIONS } from './migrations.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, test, type TestContext } from 'node:test';
-import type { AppSettings, CustomExerciseInput, SessionSet, WeightUnit } from '../domain/types.ts';
+import type {
+  AppSettings,
+  CustomExerciseInput,
+  SessionSet,
+  WeightUnit,
+} from '../domain/types.ts';
 import { createMemoryRepository } from './memory-repository.ts';
 import { createNodeSqliteExecutor } from './node-sqlite-executor.ts';
 import { createSqliteRepository } from './sqlite-repository.ts';
@@ -33,7 +39,10 @@ const updatedInput: CustomExerciseInput = {
 };
 
 const startedAt = '2026-12-01T08:00:00.000Z';
-const benchPress = { exerciseId: 'flat-barbell-bench-press', exerciseName: 'Flat Barbell Bench Press' };
+const benchPress = {
+  exerciseId: 'flat-barbell-bench-press',
+  exerciseName: 'Flat Barbell Bench Press',
+};
 const squat = { exerciseId: 'barbell-squat', exerciseName: 'Barbell Squat' };
 
 function sqliteFixture(context: TestContext) {
@@ -44,15 +53,47 @@ function sqliteFixture(context: TestContext) {
 
 function repositoryContract(
   name: string,
-  createRepository: (context: TestContext) => MuscleLabRepository,
+  createRepository: (context: TestContext) => MuscleLabRepository
 ) {
   describe(name, () => {
+    test('Rest Timer persists, remembers base duration and clears on finish or discard', async (context) => {
+      const repo = createRepository(context);
+      for (const finish of [true, false]) {
+        const session = await repo.startActiveSession(),
+          entry = await repo.addExerciseEntry(session.id, benchPress);
+        const timer = {
+          entryId: entry.id,
+          endTime: 192000,
+          seconds: 90,
+          notificationId: 'alert',
+        };
+        await repo.setRestTimer(timer, true);
+        await repo.setRestTimer({ ...timer, seconds: 105 });
+        await assert.rejects(repo.setRestTimer({ ...timer, seconds: 0 }));
+        assert.deepEqual(await repo.getRestTimer(), { ...timer, seconds: 105 });
+        await repo.updateSet(entry.sets[0].id, {
+          weight: 50,
+          reps: 5,
+          completed: true,
+        });
+        if (finish) await repo.finishActiveSession(session.id);
+        else await repo.discardActiveSession(session.id);
+        assert.equal(await repo.getRestTimer(), null);
+        assert.deepEqual(await repo.restDurations(), {
+          [benchPress.exerciseId]: 90,
+        });
+      }
+    });
+
     test('initializes default settings and persists partial updates', async (context) => {
       const repository = createRepository(context);
       await repository.init();
       assert.deepEqual(await repository.getSettings(), defaultSettings);
 
-      const unitAndSound = { preferredUnit: 'lbs', soundEnabled: false } as const;
+      const unitAndSound = {
+        preferredUnit: 'lbs',
+        soundEnabled: false,
+      } as const;
       const first = { ...defaultSettings, ...unitAndSound };
       assert.deepEqual(await repository.updateSettings(unitAndSound), first);
       assert.deepEqual(await repository.getSettings(), first);
@@ -67,15 +108,21 @@ function repositoryContract(
       const repository = createRepository(context);
       await repository.init();
       await assert.rejects(
-        repository.updateSettings({ preferredUnit: 'stone' as WeightUnit, soundEnabled: false }),
-        /invalid weight unit/i,
+        repository.updateSettings({
+          preferredUnit: 'stone' as WeightUnit,
+          soundEnabled: false,
+        }),
+        /invalid weight unit/i
       );
       assert.deepEqual(await repository.getSettings(), defaultSettings);
 
       for (const defaultRestSeconds of [0, -1]) {
         await assert.rejects(
-          repository.updateSettings({ defaultRestSeconds, hapticsEnabled: false }),
-          /rest duration must be a positive integer/i,
+          repository.updateSettings({
+            defaultRestSeconds,
+            hapticsEnabled: false,
+          }),
+          /rest duration must be a positive integer/i
         );
         assert.deepEqual(await repository.getSettings(), defaultSettings);
       }
@@ -89,12 +136,20 @@ function repositoryContract(
       const created = await repository.createCustomExercise(customInput);
       const { id } = created;
       assert.ok(id.trim());
-      assert.deepEqual(created, { ...customInput, id, isCustom: true, archivedAt: null });
+      assert.deepEqual(created, {
+        ...customInput,
+        id,
+        isCustom: true,
+        archivedAt: null,
+      });
       assert.deepEqual(await repository.getCustomExercise(id), created);
       assert.deepEqual(await repository.listCustomExercises(), [created]);
 
       const updated = { ...created, ...updatedInput };
-      assert.deepEqual(await repository.updateCustomExercise(id, updatedInput), updated);
+      assert.deepEqual(
+        await repository.updateCustomExercise(id, updatedInput),
+        updated
+      );
       assert.deepEqual(await repository.getCustomExercise(id), updated);
       assert.deepEqual(await repository.listCustomExercises(), [updated]);
 
@@ -103,9 +158,14 @@ function repositoryContract(
       const archiveTime = Date.UTC(2026, 11, 1);
       context.mock.timers.enable({ apis: ['Date'], now: archiveTime });
       const archived = await repository.archiveCustomExercise(id);
-      assert.deepEqual(archived, { ...updated, archivedAt: new Date(archiveTime).toISOString() });
+      assert.deepEqual(archived, {
+        ...updated,
+        archivedAt: new Date(archiveTime).toISOString(),
+      });
       assert.deepEqual(await repository.listCustomExercises(), [other]);
-      const all = await repository.listCustomExercises({ includeArchived: true });
+      const all = await repository.listCustomExercises({
+        includeArchived: true,
+      });
       assert.equal(all.length, 2);
       assert.deepEqual(new Set(all), new Set([other, archived]));
       assert.deepEqual(await repository.getCustomExercise(id), archived);
@@ -121,27 +181,46 @@ function repositoryContract(
       await repository.init();
       const missingId = 'custom-missing';
       assert.equal(await repository.getCustomExercise(missingId), null);
-      await assert.rejects(repository.updateCustomExercise(missingId, updatedInput), /not found.*custom-missing/i);
-      await assert.rejects(repository.archiveCustomExercise(missingId), /not found.*custom-missing/i);
-      assert.deepEqual(await repository.listCustomExercises({ includeArchived: true }), []);
+      await assert.rejects(
+        repository.updateCustomExercise(missingId, updatedInput),
+        /not found.*custom-missing/i
+      );
+      await assert.rejects(
+        repository.archiveCustomExercise(missingId),
+        /not found.*custom-missing/i
+      );
+      assert.deepEqual(
+        await repository.listCustomExercises({ includeArchived: true }),
+        []
+      );
     });
 
     test('toggles built-in and custom favorites independently and rejects blank IDs', async (context) => {
       const repository = createRepository(context);
       await repository.init();
       const builtInId = 'flat-barbell-bench-press';
-      const { id: customId } = await repository.createCustomExercise(customInput);
+      const { id: customId } =
+        await repository.createCustomExercise(customInput);
       assert.deepEqual(await repository.getFavoriteExerciseIds(), []);
 
       assert.equal(await repository.toggleFavoriteExercise(builtInId), true);
       assert.deepEqual(await repository.getFavoriteExerciseIds(), [builtInId]);
       assert.equal(await repository.toggleFavoriteExercise(customId), true);
-      assert.deepEqual((await repository.getFavoriteExerciseIds()).sort(), [builtInId, customId].sort());
+      assert.deepEqual(
+        (await repository.getFavoriteExerciseIds()).sort(),
+        [builtInId, customId].sort()
+      );
 
       for (const blankId of ['', ' \t ']) {
-        await assert.rejects(repository.toggleFavoriteExercise(blankId), /exercise ID is required/i);
+        await assert.rejects(
+          repository.toggleFavoriteExercise(blankId),
+          /exercise ID is required/i
+        );
       }
-      assert.deepEqual((await repository.getFavoriteExerciseIds()).sort(), [builtInId, customId].sort());
+      assert.deepEqual(
+        (await repository.getFavoriteExerciseIds()).sort(),
+        [builtInId, customId].sort()
+      );
 
       assert.equal(await repository.toggleFavoriteExercise(builtInId), false);
       assert.deepEqual(await repository.getFavoriteExerciseIds(), [customId]);
@@ -173,10 +252,10 @@ function repositoryContract(
       ]);
       assert.equal(firstFav, true);
       assert.equal(secondFav, true);
-      assert.deepEqual(
-        (await repository.getFavoriteExerciseIds()).sort(),
-        ['barbell-squat', 'flat-barbell-bench-press'],
-      );
+      assert.deepEqual((await repository.getFavoriteExerciseIds()).sort(), [
+        'barbell-squat',
+        'flat-barbell-bench-press',
+      ]);
     });
 
     test('starts and resumes one Active Session even when two starts are requested together', async (context) => {
@@ -184,7 +263,10 @@ function repositoryContract(
       assert.equal(await repository.getActiveSession(), null);
       const [active] = await Promise.all([
         repository.startActiveSession({ startedAt, routineName: 'Leg day' }),
-        assert.rejects(repository.startActiveSession(), /active session is already in progress/i),
+        assert.rejects(
+          repository.startActiveSession(),
+          /active session is already in progress/i
+        ),
       ]);
       assert.ok(active.id.trim());
       assert.deepEqual(active, {
@@ -206,10 +288,19 @@ function repositoryContract(
       const active = await repository.startActiveSession({ startedAt });
       await repository.updateSettings({ preferredUnit: 'lbs' });
       const bench = await repository.addExerciseEntry(active.id, {
-        ...benchPress, initialSetCount: 2, defaultWeight: 62.5,
+        ...benchPress,
+        initialSetCount: 2,
+        defaultWeight: 62.5,
       });
-      const legs = await repository.addExerciseEntry(active.id, { ...squat, unit: 'kg', initialSetCount: 0 });
-      const anotherBench = await repository.addExerciseEntry(active.id, benchPress);
+      const legs = await repository.addExerciseEntry(active.id, {
+        ...squat,
+        unit: 'kg',
+        initialSetCount: 0,
+      });
+      const anotherBench = await repository.addExerciseEntry(
+        active.id,
+        benchPress
+      );
 
       assert.deepEqual(bench, {
         ...benchPress,
@@ -218,22 +309,45 @@ function repositoryContract(
         unit: 'lbs',
         entryOrder: 0,
         sets: bench.sets.map(({ id }, index) => ({
-          id, exerciseEntryId: bench.id, setOrder: index + 1,
-          weight: 62.5, reps: null, category: 'working', completed: false,
+          id,
+          exerciseEntryId: bench.id,
+          setOrder: index + 1,
+          weight: 62.5,
+          reps: null,
+          category: 'working',
+          completed: false,
         })),
       });
       assert.equal(bench.sets.length, 2);
-      assert.deepEqual(legs, { ...squat, id: legs.id, sessionId: active.id, unit: 'kg', entryOrder: 1, sets: [] });
+      assert.deepEqual(legs, {
+        ...squat,
+        id: legs.id,
+        sessionId: active.id,
+        unit: 'kg',
+        entryOrder: 1,
+        sets: [],
+      });
       assert.equal(anotherBench.sets.length, 1);
-      assert.deepEqual(await repository.getActiveSession(), { ...active, entries: [bench, legs, anotherBench] });
+      assert.deepEqual(await repository.getActiveSession(), {
+        ...active,
+        entries: [bench, legs, anotherBench],
+      });
 
       const reordered = {
         ...active,
-        entries: [{ ...anotherBench, entryOrder: 0 }, { ...bench, entryOrder: 1 }, { ...legs, entryOrder: 2 }],
+        entries: [
+          { ...anotherBench, entryOrder: 0 },
+          { ...bench, entryOrder: 1 },
+          { ...legs, entryOrder: 2 },
+        ],
       };
       assert.deepEqual(
-        await repository.reorderExerciseEntries(active.id, [anotherBench.id, bench.id, legs.id]),
-        reordered,
+        await repository.reorderExerciseEntries(active.id, [
+          anotherBench.id,
+          bench.id,
+          legs.id,
+        ]),
+        reordered
       );
       assert.deepEqual(await repository.getActiveSession(), reordered);
       for (const invalidOrder of [
@@ -242,7 +356,10 @@ function repositoryContract(
         [bench.id, bench.id, legs.id],
         [bench.id, legs.id, 'missing-entry'],
       ]) {
-        await assert.rejects(repository.reorderExerciseEntries(active.id, invalidOrder), /must match all exercise entries/i);
+        await assert.rejects(
+          repository.reorderExerciseEntries(active.id, invalidOrder),
+          /must match all exercise entries/i
+        );
         assert.deepEqual(await repository.getActiveSession(), reordered);
       }
 
@@ -256,14 +373,30 @@ function repositoryContract(
     test('switches Exercise Entry units in both directions while preserving typed Set weights', async (context) => {
       const repository = createRepository(context);
       const active = await repository.startActiveSession({ startedAt });
-      const entry = await repository.addExerciseEntry(active.id, { ...benchPress, unit: 'kg', initialSetCount: 2 });
-      const first = await repository.updateSet(entry.sets[0].id, { weight: 62.5, reps: 8, completed: true });
-      const second = await repository.updateSet(entry.sets[1].id, { weight: 0 });
+      const entry = await repository.addExerciseEntry(active.id, {
+        ...benchPress,
+        unit: 'kg',
+        initialSetCount: 2,
+      });
+      const first = await repository.updateSet(entry.sets[0].id, {
+        weight: 62.5,
+        reps: 8,
+        completed: true,
+      });
+      const second = await repository.updateSet(entry.sets[1].id, {
+        weight: 0,
+      });
 
       for (const unit of ['lbs', 'kg'] as const) {
         const expected = { ...entry, unit, sets: [first, second] };
-        assert.deepEqual(await repository.updateExerciseEntryUnit(entry.id, unit), expected);
-        assert.deepEqual(await repository.getActiveSession(), { ...active, entries: [expected] });
+        assert.deepEqual(
+          await repository.updateExerciseEntryUnit(entry.id, unit),
+          expected
+        );
+        assert.deepEqual(await repository.getActiveSession(), {
+          ...active,
+          entries: [expected],
+        });
       }
     });
 
@@ -272,15 +405,24 @@ function repositoryContract(
       const active = await repository.startActiveSession({ startedAt });
       const entry = await repository.addExerciseEntry(active.id, benchPress);
       const placeholder = entry.sets[0];
-      const added = await repository.addSet(entry.id, { weight: 62.5, category: 'warmup' });
+      const added = await repository.addSet(entry.id, {
+        weight: 62.5,
+        category: 'warmup',
+      });
       let edited: SessionSet = {
-        id: added.id, exerciseEntryId: entry.id, setOrder: 2,
-        weight: 62.5, reps: null, category: 'warmup', completed: false,
+        id: added.id,
+        exerciseEntryId: entry.id,
+        setOrder: 2,
+        weight: 62.5,
+        reps: null,
+        category: 'warmup',
+        completed: false,
       };
       assert.deepEqual(added, edited);
       const assertSavedSets = async () => {
         assert.deepEqual(await repository.getActiveSession(), {
-          ...active, entries: [{ ...entry, sets: [placeholder, edited] }],
+          ...active,
+          entries: [{ ...entry, sets: [placeholder, edited] }],
         });
       };
       await assertSavedSets();
@@ -289,7 +431,10 @@ function repositoryContract(
         [placeholder.id, { reps: 8, completed: true }],
         [added.id, { completed: true }],
       ] as const) {
-        await assert.rejects(repository.updateSet(setId, patch), /valid weight and reps/i);
+        await assert.rejects(
+          repository.updateSet(setId, patch),
+          /valid weight and reps/i
+        );
         await assertSavedSets();
       }
 
@@ -309,47 +454,101 @@ function repositoryContract(
       }
 
       await repository.deleteSet(placeholder.id);
-      const compacted = { ...active, entries: [{ ...entry, sets: [{ ...edited, setOrder: 1 }] }] };
+      const compacted = {
+        ...active,
+        entries: [{ ...entry, sets: [{ ...edited, setOrder: 1 }] }],
+      };
       assert.deepEqual(await repository.getActiveSession(), compacted);
       const note = 'Keep the same tempo.\nPause at the bottom.';
-      assert.deepEqual(await repository.updateSessionNote(active.id, note), { ...compacted, note });
-      assert.deepEqual(await repository.getActiveSession(), { ...compacted, note });
+      assert.deepEqual(await repository.updateSessionNote(active.id, note), {
+        ...compacted,
+        note,
+      });
+      assert.deepEqual(await repository.getActiveSession(), {
+        ...compacted,
+        note,
+      });
     });
 
     test('finishes only after a Set is completed and saves the compacted Session to history', async (context) => {
       const repository = createRepository(context);
-      const active = await repository.startActiveSession({ startedAt, routineName: 'Strength' });
-      const empty = await repository.addExerciseEntry(active.id, { ...squat, initialSetCount: 0 });
-      const bench = await repository.addExerciseEntry(active.id, { ...benchPress, initialSetCount: 3 });
-      const placeholdersOnly = await repository.addExerciseEntry(active.id, squat);
-      const legs = await repository.addExerciseEntry(active.id, { ...squat, initialSetCount: 2 });
+      const active = await repository.startActiveSession({
+        startedAt,
+        routineName: 'Strength',
+      });
+      const empty = await repository.addExerciseEntry(active.id, {
+        ...squat,
+        initialSetCount: 0,
+      });
+      const bench = await repository.addExerciseEntry(active.id, {
+        ...benchPress,
+        initialSetCount: 3,
+      });
+      const placeholdersOnly = await repository.addExerciseEntry(
+        active.id,
+        squat
+      );
+      const legs = await repository.addExerciseEntry(active.id, {
+        ...squat,
+        initialSetCount: 2,
+      });
       const note = 'Strength session';
       await repository.updateSessionNote(active.id, note);
       const completedAt = '2026-12-01T08:01:05.900Z';
 
-      await assert.rejects(repository.finishActiveSession(active.id, completedAt), /complete at least one set/i);
+      await assert.rejects(
+        repository.finishActiveSession(active.id, completedAt),
+        /complete at least one set/i
+      );
       assert.deepEqual(await repository.getActiveSession(), {
-        ...active, note, entries: [empty, bench, placeholdersOnly, legs],
+        ...active,
+        note,
+        entries: [empty, bench, placeholdersOnly, legs],
       });
       assert.deepEqual(await repository.listCompletedSessions(), []);
 
-      const first = await repository.updateSet(bench.sets[0].id, { weight: 40, reps: 12, category: 'warmup', completed: true });
-      const last = await repository.updateSet(bench.sets[2].id, { weight: 62.5, reps: 8, completed: true });
-      const squatSet = await repository.updateSet(legs.sets[1].id, { weight: 0, reps: 10, completed: true });
+      const first = await repository.updateSet(bench.sets[0].id, {
+        weight: 40,
+        reps: 12,
+        category: 'warmup',
+        completed: true,
+      });
+      const last = await repository.updateSet(bench.sets[2].id, {
+        weight: 62.5,
+        reps: 8,
+        completed: true,
+      });
+      const squatSet = await repository.updateSet(legs.sets[1].id, {
+        weight: 0,
+        reps: 10,
+        completed: true,
+      });
       const expected = {
-        ...active, note, status: 'completed', completedAt, durationSeconds: 65,
+        ...active,
+        note,
+        status: 'completed',
+        completedAt,
+        durationSeconds: 65,
         entries: [
           { ...bench, entryOrder: 0, sets: [first, { ...last, setOrder: 2 }] },
           { ...legs, entryOrder: 1, sets: [{ ...squatSet, setOrder: 1 }] },
         ],
       };
-      assert.deepEqual(await repository.finishActiveSession(active.id, completedAt), expected);
+      assert.deepEqual(
+        await repository.finishActiveSession(active.id, completedAt),
+        expected
+      );
       assert.equal(await repository.getActiveSession(), null);
       assert.deepEqual(await repository.listCompletedSessions(), [expected]);
-      await assert.rejects(repository.discardActiveSession(active.id), /only an in-progress active session/i);
+      await assert.rejects(
+        repository.discardActiveSession(active.id),
+        /only an in-progress active session/i
+      );
       assert.deepEqual(await repository.listCompletedSessions(), [expected]);
 
-      const fresh = await repository.startActiveSession({ startedAt: completedAt });
+      const fresh = await repository.startActiveSession({
+        startedAt: completedAt,
+      });
       assert.notEqual(fresh.id, active.id);
       assert.deepEqual(fresh.entries, []);
       assert.deepEqual(await repository.getActiveSession(), fresh);
@@ -360,12 +559,19 @@ function repositoryContract(
       const repository = createRepository(context);
       const active = await repository.startActiveSession({ startedAt });
       const entry = await repository.addExerciseEntry(active.id, benchPress);
-      await repository.updateSet(entry.sets[0].id, { weight: 62.5, reps: 8, completed: true });
+      await repository.updateSet(entry.sets[0].id, {
+        weight: 62.5,
+        reps: 8,
+        completed: true,
+      });
 
       await repository.discardActiveSession(active.id);
       assert.equal(await repository.getActiveSession(), null);
       assert.deepEqual(await repository.listCompletedSessions(), []);
-      await assert.rejects(repository.discardActiveSession(active.id), /session not found/i);
+      await assert.rejects(
+        repository.discardActiveSession(active.id),
+        /session not found/i
+      );
       const fresh = await repository.startActiveSession({ startedAt });
       assert.notEqual(fresh.id, active.id);
       assert.deepEqual(fresh.entries, []);
@@ -374,21 +580,34 @@ function repositoryContract(
   });
 }
 
-repositoryContract('SQLite repository contract', (context) => sqliteFixture(context).repository);
-repositoryContract('Memory repository contract', () => createMemoryRepository());
+repositoryContract(
+  'SQLite repository contract',
+  (context) => sqliteFixture(context).repository
+);
+repositoryContract('Memory repository contract', () =>
+  createMemoryRepository()
+);
 
 describe('SQLite database constraints and migrations', () => {
-  test('init enables foreign keys, records migrations 1 and 2, and is idempotent', async (context) => {
+  test('init enables foreign keys, records all migrations, and is idempotent', async (context) => {
     const { executor, repository } = sqliteFixture(context);
     await executor.exec('PRAGMA foreign_keys = OFF;');
     await repository.init();
-    const pragma = await executor.getFirst<{ foreign_keys: number }>('PRAGMA foreign_keys;');
+    const pragma = await executor.getFirst<{ foreign_keys: number }>(
+      'PRAGMA foreign_keys;'
+    );
     assert.equal(pragma?.foreign_keys, 1);
 
-    const versions = 'SELECT version, name, applied_at FROM schema_migrations ORDER BY version;';
+    const versions =
+      'SELECT version, name, applied_at FROM schema_migrations ORDER BY version;';
     const before = await executor.getAll<{ version: number }>(versions);
-    assert.deepEqual(before.map(({ version }) => version), [1, 2]);
-    const settings = await repository.updateSettings({ defaultRestSeconds: 90 });
+    assert.deepEqual(
+      before.map(({ version }) => version),
+      MIGRATIONS.map((m) => m.version)
+    );
+    const settings = await repository.updateSettings({
+      defaultRestSeconds: 90,
+    });
     const exercise = await repository.createCustomExercise(customInput);
     await repository.toggleFavoriteExercise(exercise.id);
 
@@ -416,42 +635,77 @@ describe('SQLite database constraints and migrations', () => {
     const active = await repository.startActiveSession({ startedAt });
     const entry = await repository.addExerciseEntry(active.id, benchPress);
     assert.deepEqual(
-      { ...await executor.getFirst<{ unique: number; partial: number }>(
-        "SELECT [unique], partial FROM pragma_index_list('sessions') WHERE name = 'idx_sessions_single_active';",
-      ) },
-      { unique: 1, partial: 1 },
+      {
+        ...(await executor.getFirst<{ unique: number; partial: number }>(
+          "SELECT [unique], partial FROM pragma_index_list('sessions') WHERE name = 'idx_sessions_single_active';"
+        )),
+      },
+      { unique: 1, partial: 1 }
     );
-    await assert.rejects(executor.run(
-      "INSERT INTO sessions (id, status, started_at) VALUES (?, 'in_progress', ?);",
-      ['second-active', startedAt],
-    ), /UNIQUE constraint failed: sessions\.status/i);
-    await assert.rejects(executor.run(
-      `INSERT INTO session_sets (id, exercise_entry_id, set_order, weight, reps, completed)
+    await assert.rejects(
+      executor.run(
+        "INSERT INTO sessions (id, status, started_at) VALUES (?, 'in_progress', ?);",
+        ['second-active', startedAt]
+      ),
+      /UNIQUE constraint failed: sessions\.status/i
+    );
+    await assert.rejects(
+      executor.run(
+        `INSERT INTO session_sets (id, exercise_entry_id, set_order, weight, reps, completed)
        VALUES (?, ?, 2, 0, NULL, 1);`,
-      ['completed-without-reps', entry.id],
-    ), /CHECK constraint failed/i);
-    assert.deepEqual(await repository.getActiveSession(), { ...active, entries: [entry] });
+        ['completed-without-reps', entry.id]
+      ),
+      /CHECK constraint failed/i
+    );
+    assert.deepEqual(await repository.getActiveSession(), {
+      ...active,
+      entries: [entry],
+    });
   });
 
   test('discard cascades from sessions to exercise_entries and session_sets', async (context) => {
     const { executor, repository } = sqliteFixture(context);
     const active = await repository.startActiveSession({ startedAt });
-    await repository.addExerciseEntry(active.id, { ...benchPress, initialSetCount: 2 });
-    const countRows = () => executor.getFirst<{ sessions: number; entries: number; sets: number }>(`SELECT
+    await repository.addExerciseEntry(active.id, {
+      ...benchPress,
+      initialSetCount: 2,
+    });
+    const countRows = () =>
+      executor.getFirst<{
+        sessions: number;
+        entries: number;
+        sets: number;
+      }>(`SELECT
       (SELECT COUNT(*) FROM sessions) AS sessions,
       (SELECT COUNT(*) FROM exercise_entries) AS entries,
       (SELECT COUNT(*) FROM session_sets) AS sets;`);
-    assert.deepEqual({ ...await countRows() }, { sessions: 1, entries: 1, sets: 2 });
+    assert.deepEqual(
+      { ...(await countRows()) },
+      { sessions: 1, entries: 1, sets: 2 }
+    );
     await repository.discardActiveSession(active.id);
-    assert.deepEqual({ ...await countRows() }, { sessions: 0, entries: 0, sets: 0 });
+    assert.deepEqual(
+      { ...(await countRows()) },
+      { sessions: 0, entries: 0, sets: 0 }
+    );
   });
 
   test('finishing rolls back Set and Exercise Entry changes if the status update fails', async (context) => {
     const { executor, repository } = sqliteFixture(context);
     const active = await repository.startActiveSession({ startedAt });
-    const empty = await repository.addExerciseEntry(active.id, { ...squat, initialSetCount: 0 });
-    const entry = await repository.addExerciseEntry(active.id, { ...benchPress, initialSetCount: 2 });
-    const completed = await repository.updateSet(entry.sets[1].id, { weight: 62.5, reps: 8, completed: true });
+    const empty = await repository.addExerciseEntry(active.id, {
+      ...squat,
+      initialSetCount: 0,
+    });
+    const entry = await repository.addExerciseEntry(active.id, {
+      ...benchPress,
+      initialSetCount: 2,
+    });
+    const completed = await repository.updateSet(entry.sets[1].id, {
+      weight: 62.5,
+      reps: 8,
+      completed: true,
+    });
     await executor.exec(`
       CREATE TRIGGER reject_session_completion BEFORE UPDATE OF status ON sessions
       WHEN NEW.status = 'completed'
@@ -460,28 +714,40 @@ describe('SQLite database constraints and migrations', () => {
 
     await assert.rejects(
       repository.finishActiveSession(active.id, '2026-12-01T08:01:05.000Z'),
-      /injected completion failure/i,
+      /injected completion failure/i
     );
     assert.deepEqual(await repository.getActiveSession(), {
-      ...active, entries: [empty, { ...entry, sets: [entry.sets[0], completed] }],
+      ...active,
+      entries: [empty, { ...entry, sets: [entry.sets[0], completed] }],
     });
     assert.deepEqual(await repository.listCompletedSessions(), []);
   });
 
   test('a fresh repository on the same SQLite executor resumes committed Set edits', async (context) => {
     const { executor, repository } = sqliteFixture(context);
-    const active = await repository.startActiveSession({ startedAt, routineName: 'Strength' });
+    const active = await repository.startActiveSession({
+      startedAt,
+      routineName: 'Strength',
+    });
     const entry = await repository.addExerciseEntry(active.id, benchPress);
     const completed = await repository.updateSet(entry.sets[0].id, {
-      weight: 0, reps: 12, category: 'failure', completed: true,
+      weight: 0,
+      reps: 12,
+      category: 'failure',
+      completed: true,
     });
-    const draft = await repository.addSet(entry.id, { weight: 62.5, category: 'dropset' });
+    const draft = await repository.addSet(entry.id, {
+      weight: 62.5,
+      category: 'dropset',
+    });
     const note = 'Resume here';
     await repository.updateSessionNote(active.id, note);
 
     const fresh = createSqliteRepository(executor);
     assert.deepEqual(await fresh.getActiveSession(), {
-      ...active, note, entries: [{ ...entry, sets: [completed, draft] }],
+      ...active,
+      note,
+      entries: [{ ...entry, sets: [completed, draft] }],
     });
     assert.deepEqual(await fresh.listCompletedSessions(), []);
   });
@@ -489,13 +755,18 @@ describe('SQLite database constraints and migrations', () => {
   test('reopening a file-backed SQLite database resumes committed Active Session and Sets', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'muscle-lab-db-'));
     const dbPath = path.join(tempDir, 'muscle-lab.db');
-    let firstExecutor: ReturnType<typeof createNodeSqliteExecutor> | null = null;
-    let secondExecutor: ReturnType<typeof createNodeSqliteExecutor> | null = null;
+    let firstExecutor: ReturnType<typeof createNodeSqliteExecutor> | null =
+      null;
+    let secondExecutor: ReturnType<typeof createNodeSqliteExecutor> | null =
+      null;
 
     try {
       firstExecutor = createNodeSqliteExecutor(dbPath);
       const firstRepo = createSqliteRepository(firstExecutor);
-      const active = await firstRepo.startActiveSession({ startedAt, routineName: 'Reopen Test' });
+      const active = await firstRepo.startActiveSession({
+        startedAt,
+        routineName: 'Reopen Test',
+      });
       const entry = await firstRepo.addExerciseEntry(active.id, benchPress);
       const completed = await firstRepo.updateSet(entry.sets[0].id, {
         weight: 82.5,
@@ -536,16 +807,16 @@ describe('SQLite database constraints and migrations', () => {
     await repository.removeExerciseEntry(entryA.id);
     const setsForRemoved = await executor.getFirst<{ count: number }>(
       'SELECT COUNT(*) AS count FROM session_sets WHERE exercise_entry_id = ?;',
-      [entryA.id],
+      [entryA.id]
     );
     assert.equal(setsForRemoved?.count, 0);
 
     await repository.discardActiveSession(active.id);
     const remainingEntries = await executor.getFirst<{ count: number }>(
-      'SELECT COUNT(*) AS count FROM exercise_entries;',
+      'SELECT COUNT(*) AS count FROM exercise_entries;'
     );
     const remainingSets = await executor.getFirst<{ count: number }>(
-      'SELECT COUNT(*) AS count FROM session_sets;',
+      'SELECT COUNT(*) AS count FROM session_sets;'
     );
     assert.equal(remainingEntries?.count, 0);
     assert.equal(remainingSets?.count, 0);

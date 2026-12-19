@@ -1,3 +1,4 @@
+import { validateRest, type RestTimer } from '../domain/rest.ts';
 import { validateCustomExerciseInput } from '../domain/exercises.ts';
 import { validateSetState } from '../domain/sessions.ts';
 import {
@@ -14,7 +15,10 @@ import {
   type StartSessionInput,
   type WeightUnit,
 } from '../domain/types.ts';
-import type { ListCustomExercisesOptions, MuscleLabRepository } from './types.ts';
+import type {
+  ListCustomExercisesOptions,
+  MuscleLabRepository,
+} from './types.ts';
 
 export interface MemoryRepositorySeed {
   settings?: Partial<AppSettings>;
@@ -94,6 +98,8 @@ function validateSettingsUpdate(
 export function createMemoryRepository(
   seed: MemoryRepositorySeed = {}
 ): MuscleLabRepository {
+  let timer: RestTimer | null = null;
+  const durations = new Map<string, number>();
   let settings: AppSettings = {
     ...DEFAULT_SETTINGS,
     ...seed.settings,
@@ -258,6 +264,24 @@ export function createMemoryRepository(
       return null;
     },
 
+    async getRestTimer() {
+      return timer && { ...timer };
+    },
+    async restDurations() {
+      return Object.fromEntries(durations);
+    },
+    async setRestTimer(next, remember = false) {
+      if (next) {
+        validateRest(next);
+        const entry = [...sessions.values()]
+          .find((s) => s.status === 'in_progress')
+          ?.entries.find((e) => e.id === next.entryId);
+        if (!entry)
+          throw Error('Rest Timer requires an active Exercise Entry.');
+        if (remember) durations.set(entry.exerciseId, next.seconds);
+      }
+      timer = next && { ...next };
+    },
     async listCompletedSessions() {
       const completed = [...sessions.values()].filter(
         (session) => session.status === 'completed'
@@ -359,6 +383,7 @@ export function createMemoryRepository(
     },
 
     async removeExerciseEntry(entryId: string) {
+      if (timer?.entryId === entryId) timer = null;
       const ctx = findEntryContext(entryId);
       if (!ctx) {
         throw new Error(`Exercise Entry not found: ${entryId}`);
@@ -514,6 +539,7 @@ export function createMemoryRepository(
           ? 0
           : Math.max(0, Math.floor((completedMs - startedMs) / 1000));
 
+      timer = null;
       session.entries = survivingEntries;
       session.status = 'completed';
       session.completedAt = completedIso;
@@ -529,6 +555,7 @@ export function createMemoryRepository(
       if (session.status !== 'in_progress') {
         throw new Error('Only an in-progress Active Session can be discarded.');
       }
+      timer = null;
       sessions.delete(sessionId);
     },
   };

@@ -31,7 +31,13 @@ import {
   summarizeCompletedSession,
 } from '@/domain/sessions';
 import type { Exercise, SetUpdatePatch, WeightUnit } from '@/domain/types';
-import { colors, radii, spacing, touchTargets, typography } from '@/theme/tokens';
+import {
+  colors,
+  radii,
+  spacing,
+  touchTargets,
+  typography,
+} from '@/theme/tokens';
 import {
   triggerLightHaptic,
   triggerSetCompleteHaptic,
@@ -47,6 +53,7 @@ export default function WorkoutScreen() {
   const {
     activeSession,
     lastCompletedSession,
+    rest,
     settings,
     startEmptySession,
     setActiveSession,
@@ -239,7 +246,9 @@ export default function WorkoutScreen() {
               const found = byId.get(id);
               return found ? { ...found, entryOrder: idx } : null;
             })
-            .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+            .filter(
+              (entry): entry is NonNullable<typeof entry> => entry !== null
+            );
           return reordered.length === prev.entries.length
             ? { ...prev, entries: reordered }
             : prev;
@@ -261,6 +270,7 @@ export default function WorkoutScreen() {
       try {
         setBannerMessage(null);
         await repository.removeExerciseEntry(entryId);
+        if (rest.timer?.entryId === entryId) void rest.change({ type: 'skip' });
         setActiveSession((prev) => {
           if (!prev || prev.id !== sessionId) return prev;
           return {
@@ -276,7 +286,7 @@ export default function WorkoutScreen() {
         );
       }
     },
-    [activeSessionId, repository, setActiveSession]
+    [activeSessionId, repository, setActiveSession, rest]
   );
 
   const handleAddSet = useCallback(
@@ -305,12 +315,7 @@ export default function WorkoutScreen() {
         );
       }
     },
-    [
-      activeSession,
-      repository,
-      setActiveSession,
-      settings.hapticsEnabled,
-    ]
+    [activeSession, repository, setActiveSession, settings.hapticsEnabled]
   );
 
   const handleUpdateSet = useCallback(
@@ -337,6 +342,18 @@ export default function WorkoutScreen() {
               }
             : prev
         );
+        if (patch.completed) {
+          const entry = activeSession?.entries.find(
+            (e) => e.id === updated.exerciseEntryId
+          );
+          if (entry)
+            void rest.change({
+              type: 'start',
+              entryId: entry.id,
+              seconds:
+                rest.durations[entry.exerciseId] ?? settings.defaultRestSeconds,
+            });
+        }
         if (achievedPR) {
           triggerSuccessHaptic(settings.hapticsEnabled);
           if (settings.soundEnabled) void chime();
@@ -349,7 +366,15 @@ export default function WorkoutScreen() {
         );
       }
     },
-    [activeSessionId, repository, setActiveSession, settings, chime]
+    [
+      activeSessionId,
+      repository,
+      setActiveSession,
+      settings,
+      chime,
+      activeSession,
+      rest,
+    ]
   );
 
   const handleDeleteSet = useCallback(
@@ -512,7 +537,8 @@ export default function WorkoutScreen() {
 
           <SurfaceCard label="Routines & Starter Templates">
             <Text style={styles.helperText}>
-              12 Starter Templates and custom Routines with saved target Set counts unlock in Ticket 06.
+              12 Starter Templates and custom Routines with saved target Set
+              counts unlock in Ticket 06.
             </Text>
           </SurfaceCard>
         </ScrollView>
@@ -637,7 +663,8 @@ export default function WorkoutScreen() {
               <View style={styles.discardConfirmBox}>
                 <Text style={styles.discardTitle}>Discard Active Session?</Text>
                 <Text style={styles.discardCopy}>
-                  All logged Sets in this Active Session will be permanently deleted and will not be saved to history.
+                  All logged Sets in this Active Session will be permanently
+                  deleted and will not be saved to history.
                 </Text>
                 <View style={styles.discardActions}>
                   <Pressable
@@ -680,7 +707,8 @@ export default function WorkoutScreen() {
           {activeSession.entries.length === 0 ? (
             <SurfaceCard label="No Exercises Yet">
               <Text style={styles.helperText}>
-                Add your first Exercise below. Every valid Set commits immediately so reopening the app never loses progress.
+                Add your first Exercise below. Every valid Set commits
+                immediately so reopening the app never loses progress.
               </Text>
             </SurfaceCard>
           ) : (

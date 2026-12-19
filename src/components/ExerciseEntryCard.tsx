@@ -1,3 +1,4 @@
+import { RestControls } from './RestControls';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react-native';
 import type { ExerciseEntry, SetUpdatePatch, WeightUnit } from '@/domain/types';
@@ -180,6 +181,7 @@ export function ExerciseEntryCard({
         <Plus color={colors.inkPrimary} size={16} strokeWidth={2.4} />
         <Text style={styles.addSetText}>ADD SET</Text>
       </Pressable>
+      <RestControls entry={entry} />
     </View>
   );
 }

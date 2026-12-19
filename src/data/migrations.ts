@@ -94,6 +94,16 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 3,
+    name: 'rest-timer',
+    async up(txn) {
+      await txn.exec(`
+CREATE TABLE rest_durations(exercise_id TEXT PRIMARY KEY,seconds INTEGER NOT NULL CHECK(seconds>0));
+CREATE TABLE rest_timer(id INTEGER PRIMARY KEY CHECK(id=1),entry_id TEXT NOT NULL REFERENCES exercise_entries(id) ON DELETE CASCADE,end_time INTEGER NOT NULL,seconds INTEGER NOT NULL CHECK(seconds>0),notification_id TEXT);
+`);
+    },
+  },
 ];
 
 export async function runMigrations(executor: SqlExecutor): Promise<void> {
