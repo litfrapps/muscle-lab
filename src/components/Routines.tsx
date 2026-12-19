@@ -1,3 +1,4 @@
+import { colors } from '@/theme/tokens';
 import { useState, useCallback } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
@@ -163,7 +164,7 @@ export function Routines({
         >
           <TextInput
             accessibilityLabel="Routine name"
-            placeholder="Routine name"
+            placeholder="Routine name" placeholderTextColor={colors.inkSecondary}
             style={ui.input}
             value={draft.name}
             onChangeText={(name) => edit({ ...draft, name })}

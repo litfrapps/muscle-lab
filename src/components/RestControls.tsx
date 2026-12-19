@@ -85,7 +85,7 @@ export function RestControls({ entry }: { entry: ExerciseEntry }) {
       </View>
       <View style={ui.line}>
         <Action
-          label="−15s"
+          label={timer ? 'Preset −15s' : '−15s'}
           hint="Reduce rest duration"
           disabled={seconds <= 15}
           onPress={() => adjust(seconds - 15)}
@@ -95,7 +95,7 @@ export function RestControls({ entry }: { entry: ExerciseEntry }) {
           onPress={() => adjust(seconds)}
         />
         <Action
-          label="+15s"
+          label={timer ? 'Preset +15s' : '+15s'}
           hint="Increase rest duration"
           onPress={() => adjust(seconds + 15)}
         />

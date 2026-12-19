@@ -7,7 +7,7 @@ import {
   formatElapsedDuration,
   summarizeCompletedSession,
 } from '@/domain/sessions';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Play, Settings } from 'lucide-react-native';
 import { ScreenShell, SurfaceCard } from '@/components/ScreenShell';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
@@ -18,6 +18,8 @@ import {
   touchTargets,
   typography,
 } from '@/theme/tokens';
+
+const logoMark = require('../../../assets/muscle_lab_logo_transparent.png');
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -62,6 +64,14 @@ export default function HomeScreen() {
         month: 'long',
         day: 'numeric',
       })}
+      headerLeft={
+        <Image
+          source={logoMark}
+          style={styles.brandMark}
+          resizeMode="contain"
+          accessibilityIgnoresInvertColors
+        />
+      }
       headerRight={
         <Pressable
           accessibilityRole="button"
@@ -109,7 +119,11 @@ export default function HomeScreen() {
             <View style={styles.statRow}>
               <View style={styles.statBlock}>
                 <Text style={styles.metricValue}>{week.length}</Text>
-                <Text style={styles.statCaption}>Completed Sessions</Text>
+                <Text style={styles.statCaption}>
+                  {week.length === 1
+                    ? 'Completed Session'
+                    : 'Completed Sessions'}
+                </Text>
               </View>
               <View style={styles.statBlock}>
                 <Text style={styles.metricValue}>{days} / 7</Text>
@@ -133,7 +147,8 @@ export default function HomeScreen() {
                   <View style={ui.line}>
                     <Text style={[ui.label, { flex: 1 }]}>{group}</Text>
                     <Text style={ui.label}>
-                      {total} Sets {expanded === group ? '−' : '+'}
+                      {total} {total === 1 ? 'Set' : 'Sets'}{' '}
+                      {expanded === group ? '−' : '+'}
                     </Text>
                   </View>
                   <View style={styles.track}>
@@ -151,7 +166,7 @@ export default function HomeScreen() {
                 {expanded === group &&
                   Array.from(details, ([name, count]) => (
                     <Text style={ui.meta} key={name}>
-                      {name} · {count} Sets
+                      {name} · {count} {count === 1 ? 'Set' : 'Sets'}
                     </Text>
                   ))}
               </View>
@@ -171,19 +186,22 @@ export default function HomeScreen() {
             )}
           </SurfaceCard>
           <SurfaceCard label="Recent Completed Sessions">
-            {completedSessions.slice(0, 5).map((s) => (
-              <View key={s.id} style={styles.summary}>
-                <Text style={ui.label}>
-                  {s.routineName ||
-                    s.entries.map((e) => e.exerciseName).join(' · ')}
-                </Text>
-                <Text style={ui.meta}>
-                  {new Date(s.startedAt).toLocaleDateString()} ·{' '}
-                  {formatElapsedDuration(s.durationSeconds ?? 0)} ·{' '}
-                  {summarizeCompletedSession(s).completedSets} Sets
-                </Text>
-              </View>
-            ))}
+            {completedSessions.slice(0, 5).map((s) => {
+              const setCount = summarizeCompletedSession(s).completedSets;
+              return (
+                <View key={s.id} style={styles.summary}>
+                  <Text style={ui.label}>
+                    {s.routineName ||
+                      s.entries.map((e) => e.exerciseName).join(' · ')}
+                  </Text>
+                  <Text style={ui.meta}>
+                    {new Date(s.startedAt).toLocaleDateString()} ·{' '}
+                    {formatElapsedDuration(s.durationSeconds ?? 0)} ·{' '}
+                    {setCount} {setCount === 1 ? 'Set' : 'Sets'}
+                  </Text>
+                </View>
+              );
+            })}
           </SurfaceCard>
         </>
       )}
@@ -192,6 +210,10 @@ export default function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
+  brandMark: {
+    width: 36,
+    height: 36,
+  },
   iconButton: {
     width: touchTargets.minimum,
     height: touchTargets.minimum,

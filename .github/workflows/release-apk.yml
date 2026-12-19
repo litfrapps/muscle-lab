@@ -1,0 +1,100 @@
+name: Signed Android APK
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version, for example v1.0.0
+        type: string
+        required: true
+      publish:
+        description: Publish to GitHub Releases after the device checklist passes
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Validate version and extract release notes
+        env:
+          REF_VERSION: ${{ inputs.version || github.ref_name }}
+        run: |
+          version="${REF_VERSION#v}"
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
+          awk -v section="## v$version" '/^## / { if (found) exit; found=($0==section); next } found { print }' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md
+          echo "APK_VERSION=$version" >> "$GITHUB_ENV"
+          echo "APK_CODE=$(($(date +%s) - 1577836800))" >> "$GITHUB_ENV"
+      - run: npm run type-check
+      - run: npm run lint
+      - run: npm test
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Generate Android project
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" 'platforms;android-37' 'build-tools;37.0.0' 'ndk;27.1.12297006'
+          npx expo prebuild --platform android --non-interactive --clean --no-install
+      - name: Build and verify signed arm64 APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          APK_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          APK_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          APK_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_BASE64:?}" "${APK_STORE_PASSWORD:?}" "${APK_KEY_ALIAS:?}" "${APK_KEY_PASSWORD:?}"
+          umask 077
+          export APK_KEYSTORE="$RUNNER_TEMP/muscle-lab.jks"
+          trap 'rm -f "$APK_KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$APK_KEYSTORE"
+          unset KEYSTORE_BASE64
+          cd android
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:assembleRelease -PreactNativeArchitectures=arm64-v8a -Pandroid.enableMinifyInReleaseBuilds=true -Pandroid.enableShrinkResourcesInReleaseBuilds=true
+          test -s app/build/outputs/mapping/release/mapping.txt
+          cp app/build/outputs/apk/release/app-release.apk ../muscle-lab.apk
+          cd ..
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          "$tools/apksigner" verify --print-certs muscle-lab.apk > signer.txt
+          fingerprint=$(keytool -exportcert -alias "$APK_KEY_ALIAS" -keystore "$APK_KEYSTORE" -storepass:env APK_STORE_PASSWORD | sha256sum | cut -d' ' -f1)
+          grep -Fi "certificate SHA-256 digest: $fingerprint" signer.txt
+          test "$(unzip -Z1 muscle-lab.apk | awk -F/ '$1=="lib" {print $2}' | sort -u)" = arm64-v8a
+          if [ -x "$tools/aapt2" ]; then
+            "$tools/aapt2" dump badging muscle-lab.apk > manifest.txt
+          else
+            "$tools/aapt" dump badging muscle-lab.apk > manifest.txt
+          fi
+          grep -F "name='com.litfrapps.musclelab' versionCode='$APK_CODE' versionName='$APK_VERSION'" manifest.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: muscle-lab-${{ env.APK_CODE }}
+          path: muscle-lab.apk
+          if-no-files-found: error
+      - name: Publish versioned release
+        if: github.event_name == 'push' || inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$APK_VERSION" muscle-lab.apk --target "$GITHUB_SHA" --title "Muscle Lab v$APK_VERSION" --notes-file notes.md

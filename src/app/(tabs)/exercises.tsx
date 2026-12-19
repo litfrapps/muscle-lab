@@ -294,7 +294,7 @@ export default function ExercisesScreen() {
               pressed && styles.newButtonPressed,
             ]}
           >
-            <Plus color={colors.inkPrimary} size={18} strokeWidth={2.5} />
+            <Plus color={colors.obsidianGround} size={18} strokeWidth={2.5} />
             <Text style={styles.newButtonText}>NEW</Text>
           </Pressable>
         </View>
@@ -616,11 +616,12 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   newButtonPressed: {
-    backgroundColor: colors.crimsonPressed,
+    borderColor: colors.inkPrimary,
+    borderWidth: 1,
   },
   newButtonText: {
     ...typography.ctaLabel,
-    color: colors.inkPrimary,
+    color: colors.obsidianGround,
   },
   errorBanner: {
     backgroundColor: colors.crimsonWell,
@@ -656,6 +657,7 @@ const styles = StyleSheet.create({
     minHeight: touchTargets.minimum,
     ...typography.body,
     color: colors.inkPrimary,
+    fontVariant: ['tabular-nums'],
   },
   clearButton: {
     width: touchTargets.minimum,
@@ -899,6 +901,6 @@ const styles = StyleSheet.create({
   },
   emptyPrimaryText: {
     ...typography.ctaLabel,
-    color: colors.inkPrimary,
+    color: colors.obsidianGround,
   },
 });

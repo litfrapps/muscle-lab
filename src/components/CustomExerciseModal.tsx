@@ -473,6 +473,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
     ...typography.bodyStrong,
     color: colors.inkPrimary,
+    fontVariant: ['tabular-nums'],
   },
   chipWrap: {
     flexDirection: 'row',
@@ -551,14 +552,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.card,
   },
   saveButtonPressed: {
-    backgroundColor: colors.crimsonPressed,
+    borderColor: colors.inkPrimary,
+    borderWidth: 1,
   },
   disabledButton: {
     opacity: 0.6,
   },
   saveButtonText: {
     ...typography.ctaLabel,
-    color: colors.inkPrimary,
+    color: colors.obsidianGround,
   },
   archiveTrigger: {
     minHeight: touchTargets.minimum,

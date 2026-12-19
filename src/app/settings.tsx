@@ -82,10 +82,10 @@ export default function SettingsScreen() {
           {busy ? 'Working…' : message}
         </Text>
       )}
-      <SurfaceCard label="Native Backup">
+      <SurfaceCard label="Native Backup & Export">
         <Text style={ui.meta}>
           Keep a private copy of your Sessions, Routines, Exercises and
-          Settings.
+          Settings, or export Completed Sessions as CSV.
         </Text>
         <Action
           label="Export Native Backup"
@@ -106,6 +106,12 @@ export default function SettingsScreen() {
             })
           }
         />
+        <Action
+          label="Export Completed Sessions CSV"
+          onPress={() =>
+            void run(() => saveText(csvExport(completedSessions), 'csv'))
+          }
+        />
       </SurfaceCard>
       <SurfaceCard label="Legacy Import">
         <Text style={ui.meta}>
@@ -120,12 +126,6 @@ export default function SettingsScreen() {
               if (text === undefined) return;
               show({ text, plan: await repository.legacyImport(text) });
             })
-          }
-        />
-        <Action
-          label="Export Completed Sessions CSV"
-          onPress={() =>
-            void run(() => saveText(csvExport(completedSessions), 'csv'))
           }
         />
       </SurfaceCard>

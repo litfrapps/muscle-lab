@@ -6,6 +6,7 @@ import { colors, radii, spacing, typography } from '@/theme/tokens';
 interface ScreenShellProps {
   title: string;
   subtitle?: string;
+  headerLeft?: ReactNode;
   headerRight?: ReactNode;
   children: ReactNode;
 }
@@ -13,6 +14,7 @@ interface ScreenShellProps {
 export function ScreenShell({
   title,
   subtitle,
+  headerLeft,
   headerRight,
   children,
 }: ScreenShellProps) {
@@ -24,6 +26,7 @@ export function ScreenShell({
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
+          {headerLeft ? <View style={styles.headerLeft}>{headerLeft}</View> : null}
           <View style={styles.headerText}>
             <Text style={styles.title}>{title}</Text>
             {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
@@ -77,6 +80,9 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: spacing.xs,
   },
+  headerLeft: {
+    flexShrink: 0,
+  },
   headerRight: {
     flexShrink: 0,
   },
@@ -98,6 +104,7 @@ const styles = StyleSheet.create({
   },
   cardLabel: {
     ...typography.sectionHeader,
+    fontVariant: ['tabular-nums'],
     color: colors.inkSecondary,
   },
 });

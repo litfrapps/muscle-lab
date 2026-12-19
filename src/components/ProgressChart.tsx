@@ -20,6 +20,7 @@ export function ProgressChart({
     bodyweight ? 'reps' : 'e1rm'
   );
   const [id, inspect] = useState('');
+  const [containerWidth, setContainerWidth] = useState(280);
   const selected =
     points.find((p) => p.session.id === id) ?? points[points.length - 1];
   const values = points.map((p) => p[metric]);
@@ -27,7 +28,7 @@ export function ProgressChart({
     min = Math.min(...values);
   const suffix = metric === 'reps' ? 'reps' : unit;
   const step = touchTargets.minimum;
-  const width = Math.max(240, step * points.length);
+  const width = Math.max(containerWidth, step * points.length);
   const coords = values.map((v, i) => ({
     x:
       points.length === 1
@@ -52,8 +53,16 @@ export function ProgressChart({
       <Text style={[ui.label, { color: colors.prGold }]}>
         All-time best · {max} {suffix}
       </Text>
-      <ScrollView horizontal>
-        <View>
+      <View
+        onLayout={(event) => {
+          const measured = Math.floor(event.nativeEvent.layout.width);
+          if (measured > 0 && measured !== containerWidth) {
+            setContainerWidth(measured);
+          }
+        }}
+      >
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <View>
           <Svg width={width} height={160}>
             {[24, 80, 136].map((y) => (
               <Line
@@ -98,8 +107,9 @@ export function ProgressChart({
               }}
             />
           ))}
-        </View>
-      </ScrollView>
+          </View>
+        </ScrollView>
+      </View>
       <Text accessibilityLiveRegion="polite" style={ui.body}>
         {new Date(selected.session.startedAt).toLocaleDateString()} ·{' '}
         {labels[metric]} {selected[metric]} {suffix}

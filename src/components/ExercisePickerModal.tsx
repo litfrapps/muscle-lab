@@ -328,6 +328,7 @@ const styles = StyleSheet.create({
     minHeight: touchTargets.minimum,
     ...typography.body,
     color: colors.inkPrimary,
+    fontVariant: ['tabular-nums'],
   },
   clearButton: {
     width: touchTargets.minimum,

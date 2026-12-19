@@ -84,10 +84,11 @@ export default function ProgressScreen() {
             onPress={() => show(new Date(year, m + 1, 1))}
           />
         </View>
-        <ScrollView horizontal>
+        <ScrollView horizontal contentContainerStyle={{ flexGrow: 1 }}>
           <View
             style={{
-              width: 7 * touchTargets.minimum,
+              width: '100%',
+              minWidth: 7 * touchTargets.minimum,
               flexDirection: 'row',
               flexWrap: 'wrap',
             }}
@@ -97,7 +98,7 @@ export default function ProgressScreen() {
                 style={[
                   ui.meta,
                   {
-                    width: touchTargets.minimum,
+                    width: '14.2857%',
                     textAlign: 'center',
                     paddingVertical: spacing.sm,
                   },
@@ -116,9 +117,11 @@ export default function ProgressScreen() {
                   <View
                     key={i}
                     style={{
-                      width: touchTargets.minimum,
-                      height: touchTargets.minimum,
+                      width: '14.2857%',
+                      minHeight: touchTargets.minimum,
                       justifyContent: 'center',
+                      alignItems: 'center',
+                      padding: 2,
                     }}
                   >
                     {n > 0 &&

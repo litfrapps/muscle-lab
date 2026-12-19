@@ -997,6 +997,7 @@ const styles = StyleSheet.create({
     textAlignVertical: 'top',
     ...typography.body,
     color: colors.inkPrimary,
+    fontVariant: ['tabular-nums'],
   },
   summaryCard: {
     backgroundColor: colors.completeGreenWell,

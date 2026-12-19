@@ -4,6 +4,7 @@
     "slug": "muscle-lab",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/muscle_lab_logo_black.png",
     "scheme": "musclelab",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#08080A",
@@ -11,13 +12,15 @@
       "package": "com.litfrapps.musclelab",
       "allowBackup": true,
       "adaptiveIcon": {
-        "backgroundColor": "#08080A"
+        "backgroundColor": "#08080A",
+        "foregroundImage": "./assets/muscle_lab_logo_transparent.png"
       },
       "predictiveBackGestureEnabled": false
     },
     "web": {
       "output": "single",
-      "bundler": "metro"
+      "bundler": "metro",
+      "favicon": "./assets/muscle_lab_logo_black.png"
     },
     "plugins": [
       "expo-router",
@@ -26,7 +29,9 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#08080A"
+          "backgroundColor": "#08080A",
+          "image": "./assets/muscle_lab_logo_transparent.png",
+          "imageWidth": 140
         }
       ],
       "expo-status-bar",
