@@ -1,7 +1,21 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react-native';
 import type { ExerciseEntry, SetUpdatePatch, WeightUnit } from '@/domain/types';
-import { colors, radii, spacing, touchTargets, typography } from '@/theme/tokens';
+import {
+  colors,
+  radii,
+  spacing,
+  touchTargets,
+  typography,
+} from '@/theme/tokens';
+import { useMemo } from 'react';
+import { useActiveSession } from '@/data/ActiveSessionProvider';
+import {
+  exerciseHistory,
+  ghostValue,
+  personalRecords,
+  previousBest,
+} from '@/domain/progression';
 import { SetRow } from './SetRow';
 
 interface ExerciseEntryCardProps {
@@ -15,7 +29,11 @@ interface ExerciseEntryCardProps {
   onToggleUnit: (entryId: string, nextUnit: WeightUnit) => void;
   onRemoveEntry: (entryId: string) => void;
   onAddSet: (entryId: string) => void;
-  onUpdateSet: (setId: string, patch: SetUpdatePatch) => Promise<void>;
+  onUpdateSet: (
+    setId: string,
+    patch: SetUpdatePatch,
+    achievedPR: boolean
+  ) => Promise<void>;
   onDeleteSet: (setId: string) => Promise<void>;
 }
 
@@ -33,6 +51,21 @@ export function ExerciseEntryCard({
   onUpdateSet,
   onDeleteSet,
 }: ExerciseEntryCardProps) {
+  const { completedSessions } = useActiveSession();
+  const { exerciseId, unit, sets } = entry;
+  const history = useMemo(
+    () => exerciseHistory(completedSessions, exerciseId),
+    [completedSessions, exerciseId]
+  );
+  const best = useMemo(() => previousBest(history, unit), [history, unit]);
+  const records = personalRecords(sets, best, isBodyweight);
+  function update(id: string, patch: SetUpdatePatch) {
+    const changed = sets.map((set) =>
+      set.id === id ? { ...set, ...patch } : set
+    );
+    const record = personalRecords(changed, best, isBodyweight).get(id);
+    return onUpdateSet(id, patch, !!record && record !== records.get(id));
+  }
   const nextUnit: WeightUnit = entry.unit === 'kg' ? 'lbs' : 'kg';
 
   return (
@@ -60,7 +93,9 @@ export function ExerciseEntryCard({
               pressed && styles.pressedSurface,
             ]}
           >
-            <Text style={styles.unitToggleText}>{entry.unit.toUpperCase()}</Text>
+            <Text style={styles.unitToggleText}>
+              {entry.unit.toUpperCase()}
+            </Text>
           </Pressable>
 
           <Pressable
@@ -116,13 +151,18 @@ export function ExerciseEntryCard({
       </View>
 
       <View style={styles.setList}>
-        {entry.sets.map((set) => (
+        {entry.sets.map((set, index) => (
           <SetRow
             key={set.id}
             set={set}
             unit={entry.unit}
             isBodyweight={isBodyweight}
-            onUpdate={onUpdateSet}
+            sets={sets}
+            ghost={
+              !set.completed ? ghostValue(history[0], index, unit) : undefined
+            }
+            record={records.get(set.id)}
+            onUpdate={update}
             onDelete={onDeleteSet}
           />
         ))}

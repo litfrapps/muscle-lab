@@ -35,10 +35,14 @@ import { colors, radii, spacing, touchTargets, typography } from '@/theme/tokens
 import {
   triggerLightHaptic,
   triggerSetCompleteHaptic,
+  triggerSuccessHaptic,
   triggerWarningHaptic,
 } from '@/utils/haptics';
 
+import { useChime } from '@/utils/useChime';
+
 export default function WorkoutScreen() {
+  const chime = useChime();
   const { repository, ready } = useRepository();
   const {
     activeSession,
@@ -159,7 +163,7 @@ export default function WorkoutScreen() {
         exerciseId: exercise.id,
         exerciseName: exercise.name,
         initialSetCount: 1,
-        defaultWeight: exercise.isBodyweight ? 0 : null,
+        defaultWeight: null,
       });
       setActiveSession((prev) =>
         prev && prev.id === sessionId
@@ -279,16 +283,9 @@ export default function WorkoutScreen() {
     async (entryId: string) => {
       if (!activeSession || finalizingRef.current) return;
       const sessionId = activeSession.id;
-      const entry = activeSession.entries.find((item) => item.id === entryId);
-      const catalogMatch = entry ? exerciseById.get(entry.exerciseId) : undefined;
-      const isBw = isBodyweightExercise(
-        catalogMatch ?? { id: entry?.exerciseId, name: entry?.exerciseName }
-      );
       try {
         setBannerMessage(null);
-        const added = await repository.addSet(entryId, {
-          weight: isBw ? 0 : null,
-        });
+        const added = await repository.addSet(entryId);
         setActiveSession((prev) =>
           prev && prev.id === sessionId
             ? {
@@ -310,7 +307,6 @@ export default function WorkoutScreen() {
     },
     [
       activeSession,
-      exerciseById,
       repository,
       setActiveSession,
       settings.hapticsEnabled,
@@ -318,7 +314,7 @@ export default function WorkoutScreen() {
   );
 
   const handleUpdateSet = useCallback(
-    async (setId: string, patch: SetUpdatePatch) => {
+    async (setId: string, patch: SetUpdatePatch, achievedPR: boolean) => {
       if (!activeSessionId || finalizingRef.current) return;
       const sessionId = activeSessionId;
       try {
@@ -341,7 +337,10 @@ export default function WorkoutScreen() {
               }
             : prev
         );
-        if (patch.completed === true) {
+        if (achievedPR) {
+          triggerSuccessHaptic(settings.hapticsEnabled);
+          if (settings.soundEnabled) void chime();
+        } else if (patch.completed === true) {
           triggerSetCompleteHaptic(settings.hapticsEnabled);
         }
       } catch (err) {
@@ -350,7 +349,7 @@ export default function WorkoutScreen() {
         );
       }
     },
-    [activeSessionId, repository, setActiveSession, settings.hapticsEnabled]
+    [activeSessionId, repository, setActiveSession, settings, chime]
   );
 
   const handleDeleteSet = useCallback(

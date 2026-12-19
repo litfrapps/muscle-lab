@@ -16,6 +16,7 @@ interface ActiveSessionContextValue {
   activeSession: Session | null;
   lastCompletedSession: Session | null;
   completedSessionCount: number;
+  completedSessions: Session[];
   settings: AppSettings;
   loading: boolean;
   refreshActiveSession: () => Promise<Session | null>;
@@ -33,7 +34,7 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
   const [activeSession, setActiveSession] = useState<Session | null>(null);
   const [lastCompletedSession, setLastCompletedSession] =
     useState<Session | null>(null);
-  const [completedSessionCount, setCompletedSessionCount] = useState(0);
+  const [completedSessions, setCompletedSessions] = useState<Session[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [loading, setLoading] = useState(true);
   const startPromiseRef = useRef<Promise<Session> | null>(null);
@@ -49,7 +50,7 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
       .then(([active, completed, currentSettings]) => {
         if (!mounted) return;
         setActiveSession(active);
-        setCompletedSessionCount(completed.length);
+        setCompletedSessions(completed);
         setSettings(currentSettings);
         setLoading(false);
       })
@@ -105,7 +106,7 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
     const completed = await repository.finishActiveSession(current.id);
     setActiveSession(null);
     setLastCompletedSession(completed);
-    setCompletedSessionCount((prev) => prev + 1);
+    setCompletedSessions((prev) => [completed, ...prev]);
     return completed;
   }, [repository]);
 
@@ -128,7 +129,8 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
       value={{
         activeSession,
         lastCompletedSession,
-        completedSessionCount,
+        completedSessionCount: completedSessions.length,
+        completedSessions,
         settings,
         loading,
         refreshActiveSession,
