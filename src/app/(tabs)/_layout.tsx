@@ -1,10 +1,22 @@
-import { Tabs } from 'expo-router';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Tabs, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Dumbbell, Home, Library, TrendingUp } from 'lucide-react-native';
-import { colors, spacing, typography } from '@/theme/tokens';
+import { MiniActiveSessionBar } from '@/components/MiniActiveSessionBar';
+import { useActiveSession } from '@/data/ActiveSessionProvider';
+import { colors, spacing, touchTargets, typography } from '@/theme/tokens';
+
+const TAB_ITEMS = [
+  { name: 'index', href: '/', label: 'Home', Icon: Home },
+  { name: 'workout', href: '/workout', label: 'Workout', Icon: Dumbbell },
+  { name: 'exercises', href: '/exercises', label: 'Exercises', Icon: Library },
+  { name: 'progress', href: '/progress', label: 'Progress', Icon: TrendingUp },
+] as const;
 
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const { activeSession } = useActiveSession();
   const bottomPadding = Math.max(insets.bottom, spacing.sm);
 
   return (
@@ -12,49 +24,86 @@ export default function TabsLayout() {
       screenOptions={{
         headerShown: false,
         sceneStyle: { backgroundColor: colors.obsidianGround },
-        tabBarActiveTintColor: colors.crimsonPrimary,
-        tabBarInactiveTintColor: colors.inkSecondary,
-        tabBarStyle: {
-          backgroundColor: colors.surfaceRecessed,
-          borderTopColor: colors.borderSubtle,
-          borderTopWidth: 1,
-          height: 56 + bottomPadding,
-          paddingTop: spacing.xs,
-          paddingBottom: bottomPadding,
-        },
-        tabBarLabelStyle: {
-          ...typography.micro,
-        },
+      }}
+      tabBar={({ state }) => {
+        const currentRouteName = state.routes[state.index]?.name;
+        const showMiniBar =
+          activeSession !== null &&
+          (currentRouteName === 'index' ||
+            currentRouteName === 'exercises' ||
+            currentRouteName === 'progress');
+
+        return (
+          <View style={styles.dockWrapper}>
+            {showMiniBar ? (
+              <MiniActiveSessionBar
+                session={activeSession}
+                onPress={() => router.navigate('/workout')}
+              />
+            ) : null}
+
+            <View style={[styles.tabBar, { paddingBottom: bottomPadding }]}>
+              {TAB_ITEMS.map(({ name, href, label, Icon }) => {
+                const routeIndex = state.routes.findIndex(
+                  (route) => route.name === name
+                );
+                const isFocused = state.index === routeIndex;
+                const tint = isFocused
+                  ? colors.crimsonPrimary
+                  : colors.inkSecondary;
+
+                return (
+                  <Pressable
+                    key={name}
+                    accessibilityRole="tab"
+                    accessibilityLabel={label}
+                    accessibilityState={{ selected: isFocused }}
+                    onPress={() => {
+                      if (!isFocused) {
+                        router.navigate(href);
+                      }
+                    }}
+                    style={styles.tabItem}
+                  >
+                    <Icon color={tint} size={22} strokeWidth={2} />
+                    <Text style={[styles.tabLabel, { color: tint }]}>
+                      {label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        );
       }}
     >
-      <Tabs.Screen
-        name="index"
-        options={{
-          title: 'Home',
-          tabBarIcon: ({ color, size }) => <Home color={color} size={size} strokeWidth={2} />,
-        }}
-      />
-      <Tabs.Screen
-        name="workout"
-        options={{
-          title: 'Workout',
-          tabBarIcon: ({ color, size }) => <Dumbbell color={color} size={size} strokeWidth={2} />,
-        }}
-      />
-      <Tabs.Screen
-        name="exercises"
-        options={{
-          title: 'Exercises',
-          tabBarIcon: ({ color, size }) => <Library color={color} size={size} strokeWidth={2} />,
-        }}
-      />
-      <Tabs.Screen
-        name="progress"
-        options={{
-          title: 'Progress',
-          tabBarIcon: ({ color, size }) => <TrendingUp color={color} size={size} strokeWidth={2} />,
-        }}
-      />
+      <Tabs.Screen name="index" options={{ title: 'Home' }} />
+      <Tabs.Screen name="workout" options={{ title: 'Workout' }} />
+      <Tabs.Screen name="exercises" options={{ title: 'Exercises' }} />
+      <Tabs.Screen name="progress" options={{ title: 'Progress' }} />
     </Tabs>
   );
 }
+
+const styles = StyleSheet.create({
+  dockWrapper: {
+    backgroundColor: colors.surfaceRecessed,
+  },
+  tabBar: {
+    flexDirection: 'row',
+    backgroundColor: colors.surfaceRecessed,
+    borderTopColor: colors.borderSubtle,
+    borderTopWidth: 1,
+    paddingTop: spacing.xs,
+  },
+  tabItem: {
+    flex: 1,
+    minHeight: touchTargets.primaryCta,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  tabLabel: {
+    ...typography.micro,
+  },
+});

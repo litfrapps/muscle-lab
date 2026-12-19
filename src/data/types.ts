@@ -1,4 +1,16 @@
-import type { AppSettings, CustomExerciseInput, Exercise } from '../domain/types.ts';
+import type {
+  AddExerciseEntryInput,
+  AddSetInput,
+  AppSettings,
+  CustomExerciseInput,
+  Exercise,
+  ExerciseEntry,
+  Session,
+  SessionSet,
+  SetUpdatePatch,
+  StartSessionInput,
+  WeightUnit,
+} from '../domain/types.ts';
 
 export type SqlBindValue = string | number | null;
 
@@ -28,4 +40,28 @@ export interface MuscleLabRepository {
   archiveCustomExercise(id: string): Promise<Exercise>;
   getFavoriteExerciseIds(): Promise<string[]>;
   toggleFavoriteExercise(exerciseId: string): Promise<boolean>;
+
+  // Sessions, Exercise Entries & Sets
+  getActiveSession(): Promise<Session | null>;
+  listCompletedSessions(): Promise<Session[]>;
+  startActiveSession(input?: StartSessionInput): Promise<Session>;
+  updateSessionNote(sessionId: string, note: string): Promise<Session>;
+  addExerciseEntry(
+    sessionId: string,
+    input: AddExerciseEntryInput
+  ): Promise<ExerciseEntry>;
+  removeExerciseEntry(entryId: string): Promise<void>;
+  reorderExerciseEntries(
+    sessionId: string,
+    orderedEntryIds: readonly string[]
+  ): Promise<Session>;
+  updateExerciseEntryUnit(
+    entryId: string,
+    unit: WeightUnit
+  ): Promise<ExerciseEntry>;
+  addSet(entryId: string, initial?: AddSetInput): Promise<SessionSet>;
+  updateSet(setId: string, patch: SetUpdatePatch): Promise<SessionSet>;
+  deleteSet(setId: string): Promise<void>;
+  finishActiveSession(sessionId: string, completedAt?: string): Promise<Session>;
+  discardActiveSession(sessionId: string): Promise<void>;
 }

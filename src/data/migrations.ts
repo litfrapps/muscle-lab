@@ -47,6 +47,53 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 2,
+    name: 'sessions-exercise-entries-and-sets',
+    async up(txn) {
+      await txn.exec(`
+        CREATE TABLE IF NOT EXISTS sessions (
+          id TEXT PRIMARY KEY,
+          status TEXT NOT NULL CHECK (status IN ('in_progress', 'completed')),
+          started_at TEXT NOT NULL,
+          completed_at TEXT,
+          duration_seconds INTEGER CHECK (duration_seconds IS NULL OR duration_seconds >= 0),
+          note TEXT NOT NULL DEFAULT '',
+          routine_name TEXT
+        );
+
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_single_active
+          ON sessions(status)
+          WHERE status = 'in_progress';
+
+        CREATE TABLE IF NOT EXISTS exercise_entries (
+          id TEXT PRIMARY KEY,
+          session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+          exercise_id TEXT NOT NULL,
+          exercise_name TEXT NOT NULL,
+          unit TEXT NOT NULL CHECK (unit IN ('kg', 'lbs')),
+          entry_order INTEGER NOT NULL CHECK (entry_order >= 0)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_exercise_entries_session
+          ON exercise_entries(session_id, entry_order);
+
+        CREATE TABLE IF NOT EXISTS session_sets (
+          id TEXT PRIMARY KEY,
+          exercise_entry_id TEXT NOT NULL REFERENCES exercise_entries(id) ON DELETE CASCADE,
+          set_order INTEGER NOT NULL CHECK (set_order >= 1),
+          weight REAL CHECK (weight IS NULL OR weight >= 0),
+          reps INTEGER CHECK (reps IS NULL OR reps >= 1),
+          category TEXT NOT NULL DEFAULT 'working' CHECK (category IN ('working', 'warmup', 'failure', 'dropset')),
+          completed INTEGER NOT NULL DEFAULT 0 CHECK (completed IN (0, 1)),
+          CHECK (completed = 0 OR (weight IS NOT NULL AND reps IS NOT NULL))
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_session_sets_entry
+          ON session_sets(exercise_entry_id, set_order);
+      `);
+    },
+  },
 ];
 
 export async function runMigrations(executor: SqlExecutor): Promise<void> {

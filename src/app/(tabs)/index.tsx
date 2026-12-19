@@ -2,10 +2,24 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Play, Settings } from 'lucide-react-native';
 import { ScreenShell, SurfaceCard } from '@/components/ScreenShell';
+import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { colors, radii, spacing, touchTargets, typography } from '@/theme/tokens';
 
 export default function HomeScreen() {
   const router = useRouter();
+  const { activeSession, completedSessionCount, startEmptySession } =
+    useActiveSession();
+
+  async function handlePrimaryAction() {
+    try {
+      if (!activeSession) {
+        await startEmptySession();
+      }
+      router.push('/workout');
+    } catch {
+      router.push('/workout');
+    }
+  }
 
   return (
     <ScreenShell
@@ -27,15 +41,19 @@ export default function HomeScreen() {
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Start Session"
-        onPress={() => router.push('/workout')}
+        accessibilityLabel={
+          activeSession ? 'Resume Active Session' : 'Start Session'
+        }
+        onPress={() => void handlePrimaryAction()}
         style={({ pressed }) => [
           styles.primaryCta,
           pressed && styles.primaryCtaPressed,
         ]}
       >
         <Play color={colors.inkPrimary} size={18} strokeWidth={2.4} />
-        <Text style={styles.primaryCtaText}>START SESSION</Text>
+        <Text style={styles.primaryCtaText}>
+          {activeSession ? 'RESUME ACTIVE SESSION' : 'START SESSION'}
+        </Text>
       </Pressable>
 
       <SurfaceCard label="Effective Volume (Mon–Sun)">
@@ -45,12 +63,12 @@ export default function HomeScreen() {
             <Text style={styles.statCaption}>Qualifying sets</Text>
           </View>
           <View style={styles.statBlock}>
-            <Text style={styles.metricValue}>0</Text>
+            <Text style={styles.metricValue}>{completedSessionCount}</Text>
             <Text style={styles.statCaption}>Completed Sessions</Text>
           </View>
         </View>
         <Text style={styles.helperText}>
-          Weekly Effective Volume and Muscle Group drill-downs activate as soon as you log your first Completed Session.
+          Weekly Effective Volume and Muscle Group drill-downs activate in Ticket 07 as you accumulate Completed Sessions.
         </Text>
       </SurfaceCard>
     </ScreenShell>

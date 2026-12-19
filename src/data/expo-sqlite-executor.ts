@@ -60,8 +60,6 @@ export function createExpoSqliteExecutor(dbName: string = 'muscle-lab.db'): SqlE
         const db = await getDb();
         let result!: T;
         await db.withExclusiveTransactionAsync(async (txn) => {
-          // Expo opens a separate connection per exclusive transaction; enable FK enforcement on it.
-          await txn.execAsync('PRAGMA foreign_keys = ON;');
           result = await fn(wrapTarget(txn));
         });
         return result;

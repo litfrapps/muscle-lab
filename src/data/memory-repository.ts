@@ -1,9 +1,18 @@
 import { validateCustomExerciseInput } from '../domain/exercises.ts';
+import { validateSetState } from '../domain/sessions.ts';
 import {
   DEFAULT_SETTINGS,
+  type AddExerciseEntryInput,
+  type AddSetInput,
   type AppSettings,
   type CustomExerciseInput,
   type Exercise,
+  type ExerciseEntry,
+  type Session,
+  type SessionSet,
+  type SetUpdatePatch,
+  type StartSessionInput,
+  type WeightUnit,
 } from '../domain/types.ts';
 import type { ListCustomExercisesOptions, MuscleLabRepository } from './types.ts';
 
@@ -11,13 +20,14 @@ export interface MemoryRepositorySeed {
   settings?: Partial<AppSettings>;
   customExercises?: Exercise[];
   favoriteExerciseIds?: string[];
+  sessions?: Session[];
 }
 
 let memoryIdCounter = 0;
 
-function nextMemoryExerciseId(): string {
+function nextMemoryId(prefix: string): string {
   memoryIdCounter += 1;
-  return `custom-mem-${Date.now().toString(36)}-${memoryIdCounter.toString(36)}`;
+  return `${prefix}-mem-${Date.now().toString(36)}-${memoryIdCounter.toString(36)}`;
 }
 
 function cloneExercise(exercise: Exercise): Exercise {
@@ -28,14 +38,38 @@ function cloneExercise(exercise: Exercise): Exercise {
   };
 }
 
+function cloneSet(set: SessionSet): SessionSet {
+  return { ...set };
+}
+
+function cloneEntry(entry: ExerciseEntry): ExerciseEntry {
+  return {
+    ...entry,
+    sets: entry.sets.map(cloneSet),
+  };
+}
+
+function cloneSession(session: Session): Session {
+  return {
+    ...session,
+    entries: session.entries.map(cloneEntry),
+  };
+}
+
+function validateWeightUnit(unit: WeightUnit): WeightUnit {
+  if (unit !== 'kg' && unit !== 'lbs') {
+    throw new Error(`Invalid weight unit: ${String(unit)}`);
+  }
+  return unit;
+}
+
 function validateSettingsUpdate(
   current: AppSettings,
   patch: Partial<AppSettings>
 ): AppSettings {
-  const preferredUnit = patch.preferredUnit ?? current.preferredUnit;
-  if (preferredUnit !== 'kg' && preferredUnit !== 'lbs') {
-    throw new Error(`Invalid weight unit: ${String(preferredUnit)}`);
-  }
+  const preferredUnit = validateWeightUnit(
+    patch.preferredUnit ?? current.preferredUnit
+  );
 
   const defaultRestSeconds =
     patch.defaultRestSeconds ?? current.defaultRestSeconds;
@@ -44,7 +78,9 @@ function validateSettingsUpdate(
     defaultRestSeconds <= 0 ||
     defaultRestSeconds > 3600
   ) {
-    throw new Error('Default rest duration must be a positive integer up to 3600 seconds.');
+    throw new Error(
+      'Default rest duration must be a positive integer up to 3600 seconds.'
+    );
   }
 
   return {
@@ -71,6 +107,47 @@ export function createMemoryRepository(
   }
 
   const favorites: string[] = [...new Set(seed.favoriteExerciseIds ?? [])];
+
+  const sessions = new Map<string, Session>();
+  let seededActiveCount = 0;
+  for (const session of seed.sessions ?? []) {
+    if (session.status === 'in_progress') {
+      seededActiveCount += 1;
+      if (seededActiveCount > 1) {
+        throw new Error('At most one in-progress Active Session may exist.');
+      }
+    }
+    sessions.set(session.id, cloneSession(session));
+  }
+
+  function findEntryContext(
+    entryId: string
+  ): { session: Session; entry: ExerciseEntry; entryIndex: number } | null {
+    for (const session of sessions.values()) {
+      const entryIndex = session.entries.findIndex((e) => e.id === entryId);
+      if (entryIndex >= 0) {
+        return { session, entry: session.entries[entryIndex], entryIndex };
+      }
+    }
+    return null;
+  }
+
+  function findSetContext(setId: string): {
+    session: Session;
+    entry: ExerciseEntry;
+    set: SessionSet;
+    setIndex: number;
+  } | null {
+    for (const session of sessions.values()) {
+      for (const entry of session.entries) {
+        const setIndex = entry.sets.findIndex((s) => s.id === setId);
+        if (setIndex >= 0) {
+          return { session, entry, set: entry.sets[setIndex], setIndex };
+        }
+      }
+    }
+    return null;
+  }
 
   return {
     async init() {
@@ -106,7 +183,7 @@ export function createMemoryRepository(
     async createCustomExercise(input: CustomExerciseInput) {
       const normalized = validateCustomExerciseInput(input);
       const exercise: Exercise = {
-        id: nextMemoryExerciseId(),
+        id: nextMemoryId('custom'),
         name: normalized.name,
         primaryMuscle: normalized.primaryMuscle,
         secondaryMuscles: normalized.secondaryMuscles,
@@ -171,10 +248,297 @@ export function createMemoryRepository(
       favorites.push(trimmed);
       return true;
     },
+
+    async getActiveSession() {
+      for (const session of sessions.values()) {
+        if (session.status === 'in_progress') {
+          return cloneSession(session);
+        }
+      }
+      return null;
+    },
+
+    async listCompletedSessions() {
+      const completed = [...sessions.values()].filter(
+        (session) => session.status === 'completed'
+      );
+      completed.sort((a, b) => {
+        const aTime = a.completedAt ?? a.startedAt;
+        const bTime = b.completedAt ?? b.startedAt;
+        if (aTime !== bTime) {
+          return aTime < bTime ? 1 : -1;
+        }
+        return a.id < b.id ? 1 : -1;
+      });
+      return completed.map(cloneSession);
+    },
+
+    async startActiveSession(input: StartSessionInput = {}) {
+      for (const session of sessions.values()) {
+        if (session.status === 'in_progress') {
+          throw new Error('An Active Session is already in progress.');
+        }
+      }
+
+      const created: Session = {
+        id: nextMemoryId('session'),
+        status: 'in_progress',
+        startedAt: input.startedAt ?? new Date().toISOString(),
+        completedAt: null,
+        durationSeconds: null,
+        note: '',
+        routineName: input.routineName?.trim() || null,
+        entries: [],
+      };
+      sessions.set(created.id, created);
+      return cloneSession(created);
+    },
+
+    async updateSessionNote(sessionId: string, note: string) {
+      const session = sessions.get(sessionId);
+      if (!session) {
+        throw new Error(`Session not found: ${sessionId}`);
+      }
+      session.note = note;
+      return cloneSession(session);
+    },
+
+    async addExerciseEntry(sessionId: string, input: AddExerciseEntryInput) {
+      const exerciseId = input.exerciseId.trim();
+      const exerciseName = input.exerciseName.trim();
+      if (!exerciseId || !exerciseName) {
+        throw new Error('Exercise ID and name are required.');
+      }
+
+      const initialSetCount = input.initialSetCount ?? 1;
+      if (!Number.isInteger(initialSetCount) || initialSetCount < 0) {
+        throw new Error('Initial Set count must be a non-negative integer.');
+      }
+
+      const defaultWeight = input.defaultWeight ?? null;
+      if (defaultWeight !== null) {
+        validateSetState({
+          weight: defaultWeight,
+          reps: null,
+          category: 'working',
+          completed: false,
+        });
+      }
+
+      const session = sessions.get(sessionId);
+      if (!session) {
+        throw new Error(`Session not found: ${sessionId}`);
+      }
+
+      const unit = validateWeightUnit(input.unit ?? settings.preferredUnit);
+      const entryId = nextMemoryId('entry');
+      const sets: SessionSet[] = [];
+      for (let i = 1; i <= initialSetCount; i += 1) {
+        sets.push({
+          id: nextMemoryId('set'),
+          exerciseEntryId: entryId,
+          setOrder: i,
+          weight: defaultWeight,
+          reps: null,
+          category: 'working',
+          completed: false,
+        });
+      }
+
+      const entry: ExerciseEntry = {
+        id: entryId,
+        sessionId,
+        exerciseId,
+        exerciseName,
+        unit,
+        entryOrder: session.entries.length,
+        sets,
+      };
+      session.entries.push(entry);
+      return cloneEntry(entry);
+    },
+
+    async removeExerciseEntry(entryId: string) {
+      const ctx = findEntryContext(entryId);
+      if (!ctx) {
+        throw new Error(`Exercise Entry not found: ${entryId}`);
+      }
+      ctx.session.entries.splice(ctx.entryIndex, 1);
+      ctx.session.entries.forEach((entry, index) => {
+        entry.entryOrder = index;
+      });
+    },
+
+    async reorderExerciseEntries(
+      sessionId: string,
+      orderedEntryIds: readonly string[]
+    ) {
+      const session = sessions.get(sessionId);
+      if (!session) {
+        throw new Error(`Session not found: ${sessionId}`);
+      }
+
+      const byId = new Map(session.entries.map((entry) => [entry.id, entry]));
+      const uniqueOrdered = new Set(orderedEntryIds);
+      if (
+        orderedEntryIds.length !== session.entries.length ||
+        uniqueOrdered.size !== byId.size ||
+        orderedEntryIds.some((id) => !byId.has(id))
+      ) {
+        throw new Error(
+          'Ordered Exercise Entry IDs must match all Exercise Entries in the Session.'
+        );
+      }
+
+      session.entries = orderedEntryIds.map((id, index) => {
+        const entry = byId.get(id)!;
+        entry.entryOrder = index;
+        return entry;
+      });
+
+      return cloneSession(session);
+    },
+
+    async updateExerciseEntryUnit(entryId: string, unit: WeightUnit) {
+      const validatedUnit = validateWeightUnit(unit);
+      const ctx = findEntryContext(entryId);
+      if (!ctx) {
+        throw new Error(`Exercise Entry not found: ${entryId}`);
+      }
+      ctx.entry.unit = validatedUnit;
+      return cloneEntry(ctx.entry);
+    },
+
+    async addSet(entryId: string, initial: AddSetInput = {}) {
+      const weight = initial.weight ?? null;
+      const reps = initial.reps ?? null;
+      const category = initial.category ?? 'working';
+      validateSetState({ weight, reps, category, completed: false });
+
+      const ctx = findEntryContext(entryId);
+      if (!ctx) {
+        throw new Error(`Exercise Entry not found: ${entryId}`);
+      }
+
+      const set: SessionSet = {
+        id: nextMemoryId('set'),
+        exerciseEntryId: entryId,
+        setOrder: ctx.entry.sets.length + 1,
+        weight,
+        reps,
+        category,
+        completed: false,
+      };
+      ctx.entry.sets.push(set);
+      return cloneSet(set);
+    },
+
+    async updateSet(setId: string, patch: SetUpdatePatch) {
+      const ctx = findSetContext(setId);
+      if (!ctx) {
+        throw new Error(`Set not found: ${setId}`);
+      }
+
+      const nextWeight =
+        patch.weight !== undefined ? patch.weight : ctx.set.weight;
+      const nextReps = patch.reps !== undefined ? patch.reps : ctx.set.reps;
+      const nextCategory = patch.category ?? ctx.set.category;
+      const nextCompleted =
+        patch.completed !== undefined ? patch.completed : ctx.set.completed;
+
+      validateSetState({
+        weight: nextWeight,
+        reps: nextReps,
+        category: nextCategory,
+        completed: nextCompleted,
+      });
+
+      ctx.set.weight = nextWeight;
+      ctx.set.reps = nextReps;
+      ctx.set.category = nextCategory;
+      ctx.set.completed = nextCompleted;
+      return cloneSet(ctx.set);
+    },
+
+    async deleteSet(setId: string) {
+      const ctx = findSetContext(setId);
+      if (!ctx) {
+        throw new Error(`Set not found: ${setId}`);
+      }
+      ctx.entry.sets.splice(ctx.setIndex, 1);
+      ctx.entry.sets.forEach((set, index) => {
+        set.setOrder = index + 1;
+      });
+    },
+
+    async finishActiveSession(sessionId: string, completedAt?: string) {
+      const session = sessions.get(sessionId);
+      if (!session) {
+        throw new Error(`Session not found: ${sessionId}`);
+      }
+      if (session.status !== 'in_progress') {
+        throw new Error('Only an in-progress Active Session can be finished.');
+      }
+
+      const hasCompletedSet = session.entries.some((entry) =>
+        entry.sets.some((set) => set.completed)
+      );
+      if (!hasCompletedSet) {
+        throw new Error(
+          'Complete at least one Set before finishing this Session.'
+        );
+      }
+
+      const survivingEntries: ExerciseEntry[] = [];
+      for (const entry of session.entries) {
+        const completedSets = entry.sets
+          .filter((set) => set.completed)
+          .map((set, index) => ({
+            ...set,
+            setOrder: index + 1,
+          }));
+        if (completedSets.length > 0) {
+          survivingEntries.push({
+            ...entry,
+            entryOrder: survivingEntries.length,
+            sets: completedSets,
+          });
+        }
+      }
+
+      const completedIso = completedAt ?? new Date().toISOString();
+      const startedMs = Date.parse(session.startedAt);
+      const completedMs = Date.parse(completedIso);
+      const durationSeconds =
+        Number.isNaN(startedMs) || Number.isNaN(completedMs)
+          ? 0
+          : Math.max(0, Math.floor((completedMs - startedMs) / 1000));
+
+      session.entries = survivingEntries;
+      session.status = 'completed';
+      session.completedAt = completedIso;
+      session.durationSeconds = durationSeconds;
+      return cloneSession(session);
+    },
+
+    async discardActiveSession(sessionId: string) {
+      const session = sessions.get(sessionId);
+      if (!session) {
+        throw new Error(`Session not found: ${sessionId}`);
+      }
+      if (session.status !== 'in_progress') {
+        throw new Error('Only an in-progress Active Session can be discarded.');
+      }
+      sessions.delete(sessionId);
+    },
   };
 }
 
 export function createSeededWebRepository(): MuscleLabRepository {
+  const now = Date.now();
+  const twoDaysAgoStart = new Date(now - 2 * 86_400_000).toISOString();
+  const twoDaysAgoEnd = new Date(now - 2 * 86_400_000 + 3120_000).toISOString();
+
   return createMemoryRepository({
     favoriteExerciseIds: [
       'flat-barbell-bench-press',
@@ -213,6 +577,56 @@ export function createSeededWebRepository(): MuscleLabRepository {
         isBodyweight: false,
         isCustom: true,
         archivedAt: '2026-11-15T08:00:00.000Z',
+      },
+    ],
+    sessions: [
+      {
+        id: 'seed-session-push-1',
+        status: 'completed',
+        startedAt: twoDaysAgoStart,
+        completedAt: twoDaysAgoEnd,
+        durationSeconds: 3120,
+        note: 'Top set moved fast; ready for +2.5 kg next push Session.',
+        routineName: 'Gym Push (Chest, Shoulders & Triceps)',
+        entries: [
+          {
+            id: 'seed-entry-bench',
+            sessionId: 'seed-session-push-1',
+            exerciseId: 'flat-barbell-bench-press',
+            exerciseName: 'Flat Barbell Bench Press',
+            unit: 'kg',
+            entryOrder: 0,
+            sets: [
+              {
+                id: 'seed-set-bench-1',
+                exerciseEntryId: 'seed-entry-bench',
+                setOrder: 1,
+                weight: 60,
+                reps: 10,
+                category: 'warmup',
+                completed: true,
+              },
+              {
+                id: 'seed-set-bench-2',
+                exerciseEntryId: 'seed-entry-bench',
+                setOrder: 2,
+                weight: 85,
+                reps: 8,
+                category: 'working',
+                completed: true,
+              },
+              {
+                id: 'seed-set-bench-3',
+                exerciseEntryId: 'seed-entry-bench',
+                setOrder: 3,
+                weight: 85,
+                reps: 7,
+                category: 'failure',
+                completed: true,
+              },
+            ],
+          },
+        ],
       },
     ],
   });

@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  formatElapsedDuration,
+  getElapsedSeconds,
+  isSetCompleteable,
+  nextSetCategory,
+  parseRepsInput,
+  parseWeightInput,
+  summarizeCompletedSession,
+  validateSetState,
+} from './sessions.ts';
+import type { Session, SetCategory } from './types.ts';
+
+test('parseWeightInput accepts nonnegative weights and rejects unfinished or invalid input', () => {
+  for (const raw of ['', ' \t\n']) {
+    assert.deepEqual(parseWeightInput(raw), { kind: 'empty' }, JSON.stringify(raw));
+  }
+  for (const [raw, value] of [
+    ['0', 0],
+    ['62', 62],
+    [' 62.5 ', 62.5],
+    ['.5', 0.5],
+    ['62,5', 62.5],
+    [',5', 0.5],
+  ] as const) {
+    assert.deepEqual(parseWeightInput(raw), { kind: 'valid', value }, raw);
+  }
+  for (const raw of ['62.', '62,', '.', ',', '-1', '-62.5', 'heavy', '62kg', '1e2']) {
+    assert.deepEqual(parseWeightInput(raw), { kind: 'invalid' }, raw);
+  }
+});
+
+test('parseRepsInput accepts positive safe integers only', () => {
+  for (const raw of ['', ' \t\n']) {
+    assert.deepEqual(parseRepsInput(raw), { kind: 'empty' }, JSON.stringify(raw));
+  }
+  for (const [raw, value] of [['1', 1], ['12', 12], [' 8 ', 8]] as const) {
+    assert.deepEqual(parseRepsInput(raw), { kind: 'valid', value }, raw);
+  }
+  for (const raw of ['0', '8.5', '8.0', '-1', 'eight', '12reps', '9007199254740992']) {
+    assert.deepEqual(parseRepsInput(raw), { kind: 'invalid' }, raw);
+  }
+});
+
+test('nextSetCategory cycles through all four categories', () => {
+  assert.equal(nextSetCategory('working'), 'warmup');
+  assert.equal(nextSetCategory('warmup'), 'failure');
+  assert.equal(nextSetCategory('failure'), 'dropset');
+  assert.equal(nextSetCategory('dropset'), 'working');
+});
+
+const validSet = { weight: 62.5, reps: 8, category: 'working', completed: true } as const;
+
+test('validateSetState allows placeholders and explicit zero load but requires both values on completion', () => {
+  validateSetState(validSet);
+  validateSetState({ ...validSet, weight: 0 });
+  validateSetState({ ...validSet, weight: null, reps: null, completed: false });
+
+  for (const missing of [{ weight: null }, { reps: null }]) {
+    validateSetState({ ...validSet, ...missing, completed: false });
+    assert.throws(() => validateSetState({ ...validSet, ...missing }), /valid weight and reps/i);
+  }
+});
+
+test('validateSetState rejects invalid categories and invalid values even on incomplete Sets', () => {
+  const incomplete = { ...validSet, completed: false };
+  for (const weight of [-1, Infinity, NaN]) {
+    assert.throws(() => validateSetState({ ...incomplete, weight }), /set weight/i);
+  }
+  for (const reps of [0, -1, 8.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => validateSetState({ ...incomplete, reps }), /set reps/i);
+  }
+  assert.throws(
+    () => validateSetState({ ...incomplete, category: 'other' as SetCategory }),
+    /invalid set category/i,
+  );
+});
+
+test('isSetCompleteable treats a blank bodyweight load as zero and still requires valid reps', () => {
+  assert.equal(isSetCompleteable(validSet), true);
+  assert.equal(isSetCompleteable({ weight: 0, reps: 8 }), true);
+  assert.equal(isSetCompleteable({ weight: null, reps: 8 }), false);
+  assert.equal(isSetCompleteable({ weight: null, reps: 8 }, true), true);
+
+  for (const weight of [-1, Infinity, NaN]) {
+    assert.equal(isSetCompleteable({ weight, reps: 8 }), false, String(weight));
+    assert.equal(isSetCompleteable({ weight, reps: 8 }, true), false, String(weight));
+  }
+  for (const reps of [null, 0, -1, 8.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(isSetCompleteable({ weight: 0, reps }), false, String(reps));
+    assert.equal(isSetCompleteable({ weight: null, reps }, true), false, String(reps));
+  }
+});
+
+test('formatElapsedDuration pads minutes and seconds, adds hours, and clamps negatives', () => {
+  for (const [seconds, elapsed] of [
+    [0, '00:00'], [65, '01:05'], [65.9, '01:05'], [3599, '59:59'],
+    [3600, '1:00:00'], [3661, '1:01:01'], [-1, '00:00'],
+  ] as const) {
+    assert.equal(formatElapsedDuration(seconds), elapsed, String(seconds));
+  }
+});
+
+test('getElapsedSeconds floors partial seconds and handles future and invalid starts', (context) => {
+  const startedAt = '2026-12-01T08:00:00.000Z';
+  const start = Date.parse(startedAt);
+  assert.equal(getElapsedSeconds(startedAt, start), 0);
+  assert.equal(getElapsedSeconds(startedAt, start + 65_999), 65);
+  assert.equal(getElapsedSeconds(startedAt, start - 1), 0);
+  assert.equal(getElapsedSeconds('invalid date', start), 0);
+  context.mock.timers.enable({ apis: ['Date'], now: start + 3_661_000 });
+  assert.equal(getElapsedSeconds(startedAt), 3661);
+});
+
+test('summarizeCompletedSession counts only completed Sets across Exercise Entries', () => {
+  const setsByEntry: readonly (readonly (readonly [SetCategory, boolean])[])[] = [
+    [['warmup', true], ['working', true], ['working', false]],
+    [['failure', true], ['dropset', true], ['warmup', false]],
+  ];
+  const session: Session = {
+    id: 'session-1',
+    status: 'completed',
+    startedAt: '2026-12-01T08:00:00.000Z',
+    completedAt: '2026-12-01T08:01:05.000Z',
+    durationSeconds: 65,
+    note: '',
+    routineName: null,
+    entries: setsByEntry.map((sets, entryOrder) => {
+      const entryId = `entry-${entryOrder}`;
+      return {
+        id: entryId,
+        sessionId: 'session-1',
+        exerciseId: `exercise-${entryOrder}`,
+        exerciseName: `Exercise ${entryOrder}`,
+        unit: 'kg',
+        entryOrder,
+        sets: sets.map(([category, completed], index) => ({
+          ...validSet,
+          id: `${entryId}-set-${index}`,
+          exerciseEntryId: entryId,
+          setOrder: index + 1,
+          category,
+          completed,
+        })),
+      };
+    }),
+  };
+
+  assert.deepEqual(summarizeCompletedSession(session), {
+    exerciseCount: 2,
+    completedSets: 4,
+    qualifyingSets: 3,
+    warmupSets: 1,
+    durationSeconds: 65,
+  });
+  assert.deepEqual(summarizeCompletedSession({ ...session, entries: [], durationSeconds: null }), {
+    exerciseCount: 0,
+    completedSets: 0,
+    qualifyingSets: 0,
+    warmupSets: 0,
+    durationSeconds: 0,
+  });
+});

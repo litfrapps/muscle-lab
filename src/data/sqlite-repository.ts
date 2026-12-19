@@ -1,10 +1,20 @@
 import { validateCustomExerciseInput } from '../domain/exercises.ts';
+import { validateSetState } from '../domain/sessions.ts';
 import {
   DEFAULT_SETTINGS,
+  type AddExerciseEntryInput,
+  type AddSetInput,
   type AppSettings,
   type CustomExerciseInput,
   type Exercise,
+  type ExerciseEntry,
   type MuscleGroup,
+  type Session,
+  type SessionSet,
+  type SessionStatus,
+  type SetCategory,
+  type SetUpdatePatch,
+  type StartSessionInput,
   type WeightUnit,
 } from '../domain/types.ts';
 import { runMigrations } from './migrations.ts';
@@ -12,6 +22,7 @@ import type {
   ListCustomExercisesOptions,
   MuscleLabRepository,
   SqlExecutor,
+  SqlQueryExecutor,
 } from './types.ts';
 
 interface SettingsRow {
@@ -31,11 +42,40 @@ interface CustomExerciseRow {
   archived_at: string | null;
 }
 
+interface SessionRow {
+  id: string;
+  status: SessionStatus;
+  started_at: string;
+  completed_at: string | null;
+  duration_seconds: number | null;
+  note: string;
+  routine_name: string | null;
+}
+
+interface ExerciseEntryRow {
+  id: string;
+  session_id: string;
+  exercise_id: string;
+  exercise_name: string;
+  unit: WeightUnit;
+  entry_order: number;
+}
+
+interface SessionSetRow {
+  id: string;
+  exercise_entry_id: string;
+  set_order: number;
+  weight: number | null;
+  reps: number | null;
+  category: SetCategory;
+  completed: number;
+}
+
 let idCounter = 0;
 
-function nextCustomExerciseId(): string {
+function nextId(prefix: string): string {
   idCounter += 1;
-  return `custom-${Date.now().toString(36)}-${idCounter.toString(36)}-${Math.random()
+  return `${prefix}-${Date.now().toString(36)}-${idCounter.toString(36)}-${Math.random()
     .toString(36)
     .slice(2, 7)}`;
 }
@@ -63,14 +103,32 @@ function mapCustomExerciseRow(row: CustomExerciseRow): Exercise {
   };
 }
 
+function mapSetRow(row: SessionSetRow): SessionSet {
+  return {
+    id: row.id,
+    exerciseEntryId: row.exercise_entry_id,
+    setOrder: row.set_order,
+    weight: row.weight,
+    reps: row.reps,
+    category: row.category,
+    completed: row.completed === 1,
+  };
+}
+
+function validateWeightUnit(unit: WeightUnit): WeightUnit {
+  if (unit !== 'kg' && unit !== 'lbs') {
+    throw new Error(`Invalid weight unit: ${String(unit)}`);
+  }
+  return unit;
+}
+
 function validateSettingsUpdate(
   current: AppSettings,
   patch: Partial<AppSettings>
 ): AppSettings {
-  const preferredUnit = patch.preferredUnit ?? current.preferredUnit;
-  if (preferredUnit !== 'kg' && preferredUnit !== 'lbs') {
-    throw new Error(`Invalid weight unit: ${String(preferredUnit)}`);
-  }
+  const preferredUnit = validateWeightUnit(
+    patch.preferredUnit ?? current.preferredUnit
+  );
 
   const defaultRestSeconds =
     patch.defaultRestSeconds ?? current.defaultRestSeconds;
@@ -79,7 +137,9 @@ function validateSettingsUpdate(
     defaultRestSeconds <= 0 ||
     defaultRestSeconds > 3600
   ) {
-    throw new Error('Default rest duration must be a positive integer up to 3600 seconds.');
+    throw new Error(
+      'Default rest duration must be a positive integer up to 3600 seconds.'
+    );
   }
 
   return {
@@ -87,6 +147,112 @@ function validateSettingsUpdate(
     defaultRestSeconds,
     soundEnabled: patch.soundEnabled ?? current.soundEnabled,
     hapticsEnabled: patch.hapticsEnabled ?? current.hapticsEnabled,
+  };
+}
+
+async function hydrateSessions(
+  query: SqlQueryExecutor,
+  sessionRows: SessionRow[]
+): Promise<Session[]> {
+  if (sessionRows.length === 0) return [];
+
+  const sessionIds = sessionRows.map((row) => row.id);
+  const sessionPlaceholders = sessionIds.map(() => '?').join(', ');
+
+  const entryRows = await query.getAll<ExerciseEntryRow>(
+    `SELECT id, session_id, exercise_id, exercise_name, unit, entry_order
+     FROM exercise_entries
+     WHERE session_id IN (${sessionPlaceholders})
+     ORDER BY entry_order ASC, id ASC;`,
+    sessionIds
+  );
+
+  const setsByEntryId = new Map<string, SessionSet[]>();
+  if (entryRows.length > 0) {
+    const entryIds = entryRows.map((row) => row.id);
+    const entryPlaceholders = entryIds.map(() => '?').join(', ');
+    const setRows = await query.getAll<SessionSetRow>(
+      `SELECT id, exercise_entry_id, set_order, weight, reps, category, completed
+       FROM session_sets
+       WHERE exercise_entry_id IN (${entryPlaceholders})
+       ORDER BY set_order ASC, id ASC;`,
+      entryIds
+    );
+    for (const row of setRows) {
+      const list = setsByEntryId.get(row.exercise_entry_id) ?? [];
+      list.push(mapSetRow(row));
+      setsByEntryId.set(row.exercise_entry_id, list);
+    }
+  }
+
+  const entriesBySessionId = new Map<string, ExerciseEntry[]>();
+  for (const row of entryRows) {
+    const list = entriesBySessionId.get(row.session_id) ?? [];
+    list.push({
+      id: row.id,
+      sessionId: row.session_id,
+      exerciseId: row.exercise_id,
+      exerciseName: row.exercise_name,
+      unit: row.unit,
+      entryOrder: row.entry_order,
+      sets: setsByEntryId.get(row.id) ?? [],
+    });
+    entriesBySessionId.set(row.session_id, list);
+  }
+
+  return sessionRows.map((row) => ({
+    id: row.id,
+    status: row.status,
+    startedAt: row.started_at,
+    completedAt: row.completed_at,
+    durationSeconds: row.duration_seconds,
+    note: row.note,
+    routineName: row.routine_name,
+    entries: entriesBySessionId.get(row.id) ?? [],
+  }));
+}
+
+async function readSessionById(
+  query: SqlQueryExecutor,
+  sessionId: string
+): Promise<Session | null> {
+  const row = await query.getFirst<SessionRow>(
+    `SELECT id, status, started_at, completed_at, duration_seconds, note, routine_name
+     FROM sessions
+     WHERE id = ?;`,
+    [sessionId]
+  );
+  if (!row) return null;
+  const [hydrated] = await hydrateSessions(query, [row]);
+  return hydrated ?? null;
+}
+
+async function readEntryById(
+  query: SqlQueryExecutor,
+  entryId: string
+): Promise<ExerciseEntry | null> {
+  const row = await query.getFirst<ExerciseEntryRow>(
+    `SELECT id, session_id, exercise_id, exercise_name, unit, entry_order
+     FROM exercise_entries
+     WHERE id = ?;`,
+    [entryId]
+  );
+  if (!row) return null;
+  const setRows = await query.getAll<SessionSetRow>(
+    `SELECT id, exercise_entry_id, set_order, weight, reps, category, completed
+     FROM session_sets
+     WHERE exercise_entry_id = ?
+     ORDER BY set_order ASC, id ASC;`,
+    [entryId]
+  );
+  return {
+    id: row.id,
+    sessionId: row.session_id,
+    exerciseId: row.exercise_id,
+    exerciseName: row.exercise_name,
+    unit: row.unit,
+    entryOrder: row.entry_order,
+    sets: setRows.map(mapSetRow),
   };
 }
 
@@ -103,7 +269,9 @@ export function createSqliteRepository(executor: SqlExecutor): MuscleLabReposito
     return initPromise;
   }
 
-  async function readSettings(query: Pick<SqlExecutor, 'getFirst'>): Promise<AppSettings> {
+  async function readSettings(
+    query: Pick<SqlExecutor, 'getFirst'>
+  ): Promise<AppSettings> {
     const row = await query.getFirst<SettingsRow>(
       'SELECT preferred_unit, default_rest_seconds, sound_enabled, haptics_enabled FROM settings WHERE id = 1;'
     );
@@ -174,7 +342,7 @@ export function createSqliteRepository(executor: SqlExecutor): MuscleLabReposito
     async createCustomExercise(input: CustomExerciseInput) {
       await ensureInit();
       const normalized = validateCustomExerciseInput(input);
-      const id = nextCustomExerciseId();
+      const id = nextId('custom');
       const now = new Date().toISOString();
 
       await executor.run(
@@ -280,7 +448,9 @@ export function createSqliteRepository(executor: SqlExecutor): MuscleLabReposito
           [trimmed]
         );
         if (existing) {
-          await txn.run('DELETE FROM favorite_exercises WHERE exercise_id = ?;', [trimmed]);
+          await txn.run('DELETE FROM favorite_exercises WHERE exercise_id = ?;', [
+            trimmed,
+          ]);
           return false;
         }
         await txn.run(
@@ -288,6 +458,482 @@ export function createSqliteRepository(executor: SqlExecutor): MuscleLabReposito
           [trimmed, new Date().toISOString()]
         );
         return true;
+      });
+    },
+
+    async getActiveSession() {
+      await ensureInit();
+      const row = await executor.getFirst<SessionRow>(
+        `SELECT id, status, started_at, completed_at, duration_seconds, note, routine_name
+         FROM sessions
+         WHERE status = 'in_progress'
+         LIMIT 1;`
+      );
+      if (!row) return null;
+      const [hydrated] = await hydrateSessions(executor, [row]);
+      return hydrated ?? null;
+    },
+
+    async listCompletedSessions() {
+      await ensureInit();
+      const rows = await executor.getAll<SessionRow>(
+        `SELECT id, status, started_at, completed_at, duration_seconds, note, routine_name
+         FROM sessions
+         WHERE status = 'completed'
+         ORDER BY COALESCE(completed_at, started_at) DESC, id DESC;`
+      );
+      return hydrateSessions(executor, rows);
+    },
+
+    async startActiveSession(input: StartSessionInput = {}) {
+      await ensureInit();
+      return executor.withTransaction(async (txn) => {
+        const existing = await txn.getFirst<{ id: string }>(
+          "SELECT id FROM sessions WHERE status = 'in_progress' LIMIT 1;"
+        );
+        if (existing) {
+          throw new Error('An Active Session is already in progress.');
+        }
+
+        const id = nextId('session');
+        const startedAt = input.startedAt ?? new Date().toISOString();
+        const routineName = input.routineName?.trim() || null;
+
+        await txn.run(
+          `INSERT INTO sessions (id, status, started_at, completed_at, duration_seconds, note, routine_name)
+           VALUES (?, 'in_progress', ?, NULL, NULL, '', ?);`,
+          [id, startedAt, routineName]
+        );
+
+        return {
+          id,
+          status: 'in_progress',
+          startedAt,
+          completedAt: null,
+          durationSeconds: null,
+          note: '',
+          routineName,
+          entries: [],
+        };
+      });
+    },
+
+    async updateSessionNote(sessionId: string, note: string) {
+      await ensureInit();
+      return executor.withTransaction(async (txn) => {
+        const result = await txn.run(
+          'UPDATE sessions SET note = ? WHERE id = ?;',
+          [note, sessionId]
+        );
+        if (result.changes === 0) {
+          throw new Error(`Session not found: ${sessionId}`);
+        }
+        const updated = await readSessionById(txn, sessionId);
+        if (!updated) {
+          throw new Error(`Session not found: ${sessionId}`);
+        }
+        return updated;
+      });
+    },
+
+    async addExerciseEntry(sessionId: string, input: AddExerciseEntryInput) {
+      await ensureInit();
+      const exerciseId = input.exerciseId.trim();
+      const exerciseName = input.exerciseName.trim();
+      if (!exerciseId || !exerciseName) {
+        throw new Error('Exercise ID and name are required.');
+      }
+
+      const initialSetCount = input.initialSetCount ?? 1;
+      if (!Number.isInteger(initialSetCount) || initialSetCount < 0) {
+        throw new Error('Initial Set count must be a non-negative integer.');
+      }
+
+      const defaultWeight = input.defaultWeight ?? null;
+      if (defaultWeight !== null) {
+        validateSetState({
+          weight: defaultWeight,
+          reps: null,
+          category: 'working',
+          completed: false,
+        });
+      }
+
+      return executor.withTransaction(async (txn) => {
+        const session = await txn.getFirst<{ id: string }>(
+          'SELECT id FROM sessions WHERE id = ?;',
+          [sessionId]
+        );
+        if (!session) {
+          throw new Error(`Session not found: ${sessionId}`);
+        }
+
+        const settings = await readSettings(txn);
+        const unit = validateWeightUnit(input.unit ?? settings.preferredUnit);
+
+        const maxRow = await txn.getFirst<{ max_order: number | null }>(
+          'SELECT MAX(entry_order) AS max_order FROM exercise_entries WHERE session_id = ?;',
+          [sessionId]
+        );
+        const entryOrder =
+          maxRow && maxRow.max_order !== null ? maxRow.max_order + 1 : 0;
+
+        const entryId = nextId('entry');
+        await txn.run(
+          `INSERT INTO exercise_entries (id, session_id, exercise_id, exercise_name, unit, entry_order)
+           VALUES (?, ?, ?, ?, ?, ?);`,
+          [entryId, sessionId, exerciseId, exerciseName, unit, entryOrder]
+        );
+
+        const sets: SessionSet[] = [];
+        for (let i = 1; i <= initialSetCount; i += 1) {
+          const setId = nextId('set');
+          await txn.run(
+            `INSERT INTO session_sets (id, exercise_entry_id, set_order, weight, reps, category, completed)
+             VALUES (?, ?, ?, ?, NULL, 'working', 0);`,
+            [setId, entryId, i, defaultWeight]
+          );
+          sets.push({
+            id: setId,
+            exerciseEntryId: entryId,
+            setOrder: i,
+            weight: defaultWeight,
+            reps: null,
+            category: 'working',
+            completed: false,
+          });
+        }
+
+        return {
+          id: entryId,
+          sessionId,
+          exerciseId,
+          exerciseName,
+          unit,
+          entryOrder,
+          sets,
+        };
+      });
+    },
+
+    async removeExerciseEntry(entryId: string) {
+      await ensureInit();
+      await executor.withTransaction(async (txn) => {
+        const existing = await txn.getFirst<{ session_id: string }>(
+          'SELECT session_id FROM exercise_entries WHERE id = ?;',
+          [entryId]
+        );
+        if (!existing) {
+          throw new Error(`Exercise Entry not found: ${entryId}`);
+        }
+
+        // Explicitly delete child Sets so cleanup holds even if a driver's exclusive transaction opens without FK pragma.
+        await txn.run('DELETE FROM session_sets WHERE exercise_entry_id = ?;', [
+          entryId,
+        ]);
+        await txn.run('DELETE FROM exercise_entries WHERE id = ?;', [entryId]);
+
+        const remaining = await txn.getAll<{ id: string }>(
+          'SELECT id FROM exercise_entries WHERE session_id = ? ORDER BY entry_order ASC, id ASC;',
+          [existing.session_id]
+        );
+        for (let i = 0; i < remaining.length; i += 1) {
+          await txn.run(
+            'UPDATE exercise_entries SET entry_order = ? WHERE id = ?;',
+            [i, remaining[i].id]
+          );
+        }
+      });
+    },
+
+    async reorderExerciseEntries(
+      sessionId: string,
+      orderedEntryIds: readonly string[]
+    ) {
+      await ensureInit();
+      return executor.withTransaction(async (txn) => {
+        const session = await txn.getFirst<{ id: string }>(
+          'SELECT id FROM sessions WHERE id = ?;',
+          [sessionId]
+        );
+        if (!session) {
+          throw new Error(`Session not found: ${sessionId}`);
+        }
+
+        const currentRows = await txn.getAll<{ id: string }>(
+          'SELECT id FROM exercise_entries WHERE session_id = ?;',
+          [sessionId]
+        );
+        const currentIds = new Set(currentRows.map((row) => row.id));
+        const uniqueOrdered = new Set(orderedEntryIds);
+        if (
+          orderedEntryIds.length !== currentRows.length ||
+          uniqueOrdered.size !== currentIds.size ||
+          orderedEntryIds.some((id) => !currentIds.has(id))
+        ) {
+          throw new Error(
+            'Ordered Exercise Entry IDs must match all Exercise Entries in the Session.'
+          );
+        }
+
+        for (let i = 0; i < orderedEntryIds.length; i += 1) {
+          await txn.run(
+            'UPDATE exercise_entries SET entry_order = ? WHERE id = ?;',
+            [i, orderedEntryIds[i]]
+          );
+        }
+
+        const updated = await readSessionById(txn, sessionId);
+        if (!updated) {
+          throw new Error(`Session not found: ${sessionId}`);
+        }
+        return updated;
+      });
+    },
+
+    async updateExerciseEntryUnit(entryId: string, unit: WeightUnit) {
+      await ensureInit();
+      const validatedUnit = validateWeightUnit(unit);
+      return executor.withTransaction(async (txn) => {
+        const result = await txn.run(
+          'UPDATE exercise_entries SET unit = ? WHERE id = ?;',
+          [validatedUnit, entryId]
+        );
+        if (result.changes === 0) {
+          throw new Error(`Exercise Entry not found: ${entryId}`);
+        }
+        const entry = await readEntryById(txn, entryId);
+        if (!entry) {
+          throw new Error(`Exercise Entry not found: ${entryId}`);
+        }
+        return entry;
+      });
+    },
+
+    async addSet(entryId: string, initial: AddSetInput = {}) {
+      await ensureInit();
+      const weight = initial.weight ?? null;
+      const reps = initial.reps ?? null;
+      const category = initial.category ?? 'working';
+      validateSetState({ weight, reps, category, completed: false });
+
+      return executor.withTransaction(async (txn) => {
+        const entry = await txn.getFirst<{ id: string }>(
+          'SELECT id FROM exercise_entries WHERE id = ?;',
+          [entryId]
+        );
+        if (!entry) {
+          throw new Error(`Exercise Entry not found: ${entryId}`);
+        }
+
+        const maxRow = await txn.getFirst<{ max_order: number | null }>(
+          'SELECT MAX(set_order) AS max_order FROM session_sets WHERE exercise_entry_id = ?;',
+          [entryId]
+        );
+        const setOrder =
+          maxRow && maxRow.max_order !== null ? maxRow.max_order + 1 : 1;
+        const setId = nextId('set');
+
+        await txn.run(
+          `INSERT INTO session_sets (id, exercise_entry_id, set_order, weight, reps, category, completed)
+           VALUES (?, ?, ?, ?, ?, ?, 0);`,
+          [setId, entryId, setOrder, weight, reps, category]
+        );
+
+        return {
+          id: setId,
+          exerciseEntryId: entryId,
+          setOrder,
+          weight,
+          reps,
+          category,
+          completed: false,
+        };
+      });
+    },
+
+    async updateSet(setId: string, patch: SetUpdatePatch) {
+      await ensureInit();
+      return executor.withTransaction(async (txn) => {
+        const existing = await txn.getFirst<SessionSetRow>(
+          `SELECT id, exercise_entry_id, set_order, weight, reps, category, completed
+           FROM session_sets
+           WHERE id = ?;`,
+          [setId]
+        );
+        if (!existing) {
+          throw new Error(`Set not found: ${setId}`);
+        }
+
+        const nextWeight =
+          patch.weight !== undefined ? patch.weight : existing.weight;
+        const nextReps = patch.reps !== undefined ? patch.reps : existing.reps;
+        const nextCategory = patch.category ?? existing.category;
+        const nextCompleted =
+          patch.completed !== undefined
+            ? patch.completed
+            : existing.completed === 1;
+
+        validateSetState({
+          weight: nextWeight,
+          reps: nextReps,
+          category: nextCategory,
+          completed: nextCompleted,
+        });
+
+        await txn.run(
+          `UPDATE session_sets
+           SET weight = ?, reps = ?, category = ?, completed = ?
+           WHERE id = ?;`,
+          [nextWeight, nextReps, nextCategory, nextCompleted ? 1 : 0, setId]
+        );
+
+        return {
+          id: existing.id,
+          exerciseEntryId: existing.exercise_entry_id,
+          setOrder: existing.set_order,
+          weight: nextWeight,
+          reps: nextReps,
+          category: nextCategory,
+          completed: nextCompleted,
+        };
+      });
+    },
+
+    async deleteSet(setId: string) {
+      await ensureInit();
+      await executor.withTransaction(async (txn) => {
+        const existing = await txn.getFirst<{ exercise_entry_id: string }>(
+          'SELECT exercise_entry_id FROM session_sets WHERE id = ?;',
+          [setId]
+        );
+        if (!existing) {
+          throw new Error(`Set not found: ${setId}`);
+        }
+
+        await txn.run('DELETE FROM session_sets WHERE id = ?;', [setId]);
+
+        const remaining = await txn.getAll<{ id: string }>(
+          'SELECT id FROM session_sets WHERE exercise_entry_id = ? ORDER BY set_order ASC, id ASC;',
+          [existing.exercise_entry_id]
+        );
+        for (let i = 0; i < remaining.length; i += 1) {
+          await txn.run(
+            'UPDATE session_sets SET set_order = ? WHERE id = ?;',
+            [i + 1, remaining[i].id]
+          );
+        }
+      });
+    },
+
+    async finishActiveSession(sessionId: string, completedAt?: string) {
+      await ensureInit();
+      return executor.withTransaction(async (txn) => {
+        const session = await readSessionById(txn, sessionId);
+        if (!session) {
+          throw new Error(`Session not found: ${sessionId}`);
+        }
+        if (session.status !== 'in_progress') {
+          throw new Error('Only an in-progress Active Session can be finished.');
+        }
+
+        const hasCompletedSet = session.entries.some((entry) =>
+          entry.sets.some((set) => set.completed)
+        );
+        if (!hasCompletedSet) {
+          throw new Error(
+            'Complete at least one Set before finishing this Session.'
+          );
+        }
+
+        // Drop uncompleted placeholder Sets and any Exercise Entries left empty.
+        await txn.run(
+          `DELETE FROM session_sets
+           WHERE completed = 0
+             AND exercise_entry_id IN (
+               SELECT id FROM exercise_entries WHERE session_id = ?
+             );`,
+          [sessionId]
+        );
+
+        await txn.run(
+          `DELETE FROM exercise_entries
+           WHERE session_id = ?
+             AND id NOT IN (SELECT DISTINCT exercise_entry_id FROM session_sets);`,
+          [sessionId]
+        );
+
+        // Compact surviving entryOrder and setOrder values.
+        const survivingEntries = await txn.getAll<{ id: string }>(
+          'SELECT id FROM exercise_entries WHERE session_id = ? ORDER BY entry_order ASC, id ASC;',
+          [sessionId]
+        );
+        for (let i = 0; i < survivingEntries.length; i += 1) {
+          const entryId = survivingEntries[i].id;
+          await txn.run(
+            'UPDATE exercise_entries SET entry_order = ? WHERE id = ?;',
+            [i, entryId]
+          );
+          const survivingSets = await txn.getAll<{ id: string }>(
+            'SELECT id FROM session_sets WHERE exercise_entry_id = ? ORDER BY set_order ASC, id ASC;',
+            [entryId]
+          );
+          for (let j = 0; j < survivingSets.length; j += 1) {
+            await txn.run(
+              'UPDATE session_sets SET set_order = ? WHERE id = ?;',
+              [j + 1, survivingSets[j].id]
+            );
+          }
+        }
+
+        const completedIso = completedAt ?? new Date().toISOString();
+        const startedMs = Date.parse(session.startedAt);
+        const completedMs = Date.parse(completedIso);
+        const durationSeconds =
+          Number.isNaN(startedMs) || Number.isNaN(completedMs)
+            ? 0
+            : Math.max(0, Math.floor((completedMs - startedMs) / 1000));
+
+        await txn.run(
+          `UPDATE sessions
+           SET status = 'completed', completed_at = ?, duration_seconds = ?
+           WHERE id = ?;`,
+          [completedIso, durationSeconds, sessionId]
+        );
+
+        const finalized = await readSessionById(txn, sessionId);
+        if (!finalized) {
+          throw new Error(`Session not found: ${sessionId}`);
+        }
+        return finalized;
+      });
+    },
+
+    async discardActiveSession(sessionId: string) {
+      await ensureInit();
+      await executor.withTransaction(async (txn) => {
+        const existing = await txn.getFirst<{ status: SessionStatus }>(
+          'SELECT status FROM sessions WHERE id = ?;',
+          [sessionId]
+        );
+        if (!existing) {
+          throw new Error(`Session not found: ${sessionId}`);
+        }
+        if (existing.status !== 'in_progress') {
+          throw new Error('Only an in-progress Active Session can be discarded.');
+        }
+        // Explicitly delete children in order so discard never leaves orphans on separate transaction connections.
+        await txn.run(
+          `DELETE FROM session_sets
+           WHERE exercise_entry_id IN (
+             SELECT id FROM exercise_entries WHERE session_id = ?
+           );`,
+          [sessionId]
+        );
+        await txn.run('DELETE FROM exercise_entries WHERE session_id = ?;', [
+          sessionId,
+        ]);
+        await txn.run('DELETE FROM sessions WHERE id = ?;', [sessionId]);
       });
     },
   };

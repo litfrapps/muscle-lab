@@ -56,3 +56,72 @@ export interface EquipmentOption {
   id: string;
   label: string;
 }
+
+export const SET_CATEGORIES = [
+  'working',
+  'warmup',
+  'failure',
+  'dropset',
+] as const;
+
+export type SetCategory = (typeof SET_CATEGORIES)[number];
+
+export type SessionStatus = 'in_progress' | 'completed';
+
+export interface SessionSet {
+  id: string;
+  exerciseEntryId: string;
+  setOrder: number;
+  weight: number | null;
+  reps: number | null;
+  category: SetCategory;
+  completed: boolean;
+}
+
+export interface ExerciseEntry {
+  id: string;
+  sessionId: string;
+  exerciseId: string;
+  exerciseName: string;
+  unit: WeightUnit;
+  entryOrder: number;
+  sets: SessionSet[];
+}
+
+export interface Session {
+  id: string;
+  status: SessionStatus;
+  startedAt: string;
+  completedAt: string | null;
+  durationSeconds: number | null;
+  note: string;
+  routineName: string | null;
+  entries: ExerciseEntry[];
+}
+
+export interface StartSessionInput {
+  routineName?: string | null;
+  startedAt?: string;
+}
+
+export interface AddExerciseEntryInput {
+  exerciseId: string;
+  exerciseName: string;
+  unit?: WeightUnit;
+  initialSetCount?: number;
+  defaultWeight?: number | null;
+}
+
+export interface AddSetInput {
+  weight?: number | null;
+  reps?: number | null;
+  category?: SetCategory;
+}
+
+export interface SetUpdatePatch {
+  weight?: number | null;
+  reps?: number | null;
+  category?: SetCategory;
+  completed?: boolean;
+}
+
