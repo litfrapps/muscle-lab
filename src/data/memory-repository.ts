@@ -1,3 +1,4 @@
+import { editHistory, uniqueIds } from '../domain/history.ts';
 import {
   routineEntries,
   validateRoutine,
@@ -307,6 +308,20 @@ export function createMemoryRepository(
         if (remember) durations.set(entry.exerciseId, next.seconds);
       }
       timer = next && { ...next };
+    },
+    async editCompletedSession(session) {
+      const next = editHistory(sessions.get(session.id), session);
+      uniqueIds([
+        ...Array.from(sessions.values()).filter((s) => s.id !== session.id),
+        next,
+      ]);
+      sessions.set(session.id, next);
+      return cloneSession(next);
+    },
+    async deleteCompletedSession(id) {
+      if (sessions.get(id)?.status !== 'completed')
+        throw Error('Completed Session required.');
+      sessions.delete(id);
     },
     async listCompletedSessions() {
       const completed = [...sessions.values()].filter(

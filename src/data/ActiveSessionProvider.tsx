@@ -74,10 +74,15 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
   }, [ready, repository]);
 
   const refreshActiveSession = useCallback(async () => {
-    const [active, currentSettings] = await Promise.all([
+    const [active, currentSettings, history] = await Promise.all([
       repository.getActiveSession(),
       repository.getSettings(),
+      repository.listCompletedSessions(),
     ]);
+    setCompletedSessions(history);
+    setLastCompletedSession(
+      (prev) => history.find((s) => s.id === prev?.id) ?? null
+    );
     setActiveSession(active);
     setSettings(currentSettings);
     return active;

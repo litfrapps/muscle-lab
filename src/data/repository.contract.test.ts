@@ -56,6 +56,27 @@ function repositoryContract(
   createRepository: (context: TestContext) => MuscleLabRepository
 ) {
   describe(name, () => {
+    test('Completed Session edits are atomic and deletion removes children without touching the Active Session', async (context) => {
+      const repo = createRepository(context);
+      const s = await repo.startActiveSession();
+      const entry = await repo.addExerciseEntry(s.id, benchPress);
+      const id = entry.sets[0].id;
+      await repo.updateSet(id, { weight: 90, reps: 3, completed: true });
+      const old = await repo.finishActiveSession(s.id);
+      const active = await repo.startActiveSession();
+      await assert.rejects(repo.deleteCompletedSession(active.id));
+      await assert.rejects(repo.editCompletedSession({ ...old, entries: [] }));
+      assert.deepEqual(await repo.listCompletedSessions(), [old]);
+      old.entries[0].sets[0].reps = 12;
+      old.note = 'Corrected';
+      await repo.editCompletedSession(old);
+      assert.deepEqual(await repo.listCompletedSessions(), [old]);
+      await repo.deleteCompletedSession(old.id);
+      await assert.rejects(repo.updateSet(id, { reps: 8 }));
+      assert.deepEqual(await repo.listCompletedSessions(), []);
+      assert.deepEqual(await repo.getActiveSession(), active);
+    });
+
     test('Routine order and targets survive edits, deletion and atomic Session launch', async (context) => {
       const repo = createRepository(context);
       const r = await repo.saveRoutine({

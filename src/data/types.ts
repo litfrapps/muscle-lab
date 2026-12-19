@@ -59,6 +59,8 @@ export interface MuscleLabRepository {
   setRestTimer(timer: RestTimer | null, remember?: boolean): Promise<void>;
   restDurations(): Promise<Record<string, number>>;
   getActiveSession(): Promise<Session | null>;
+  editCompletedSession(session: Session): Promise<Session>;
+  deleteCompletedSession(id: string): Promise<void>;
   listCompletedSessions(): Promise<Session[]>;
   startActiveSession(input?: StartSessionInput): Promise<Session>;
   updateSessionNote(sessionId: string, note: string): Promise<Session>;

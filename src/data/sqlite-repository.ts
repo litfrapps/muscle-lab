@@ -1,3 +1,4 @@
+import { editHistory } from '../domain/history.ts';
 import {
   routineEntries,
   validateRoutine,
@@ -277,6 +278,14 @@ async function writeRoutine(txn: SqlQueryExecutor, r: Routine) {
       item.exerciseName,
       item.target,
     ]);
+}
+
+async function removeEntries(txn: SqlQueryExecutor, id: string) {
+  await txn.run(
+    'DELETE FROM session_sets WHERE exercise_entry_id IN (SELECT id FROM exercise_entries WHERE session_id=?)',
+    [id]
+  );
+  await txn.run('DELETE FROM exercise_entries WHERE session_id=?', [id]);
 }
 
 async function insertEntries(txn: SqlQueryExecutor, entries: ExerciseEntry[]) {
@@ -598,6 +607,31 @@ export function createSqliteRepository(
             entry.exercise_id,
             timer.seconds,
           ]);
+      });
+    },
+    async editCompletedSession(session) {
+      await ensureInit();
+      return executor.withTransaction(async (txn) => {
+        const next = editHistory(
+          await readSessionById(txn, session.id),
+          session
+        );
+        await removeEntries(txn, session.id);
+        await insertEntries(txn, next.entries);
+        await txn.run('UPDATE sessions SET note=? WHERE id=?', [
+          session.note,
+          session.id,
+        ]);
+        return next;
+      });
+    },
+    async deleteCompletedSession(id) {
+      await ensureInit();
+      await executor.withTransaction(async (txn) => {
+        if ((await readSessionById(txn, id))?.status !== 'completed')
+          throw Error('Completed Session required.');
+        await removeEntries(txn, id);
+        await txn.run('DELETE FROM sessions WHERE id=?', [id]);
       });
     },
     async listCompletedSessions() {
@@ -1065,17 +1099,7 @@ export function createSqliteRepository(
           );
         }
         await txn.run('DELETE FROM rest_timer');
-        // Explicitly delete children in order so discard never leaves orphans on separate transaction connections.
-        await txn.run(
-          `DELETE FROM session_sets
-           WHERE exercise_entry_id IN (
-             SELECT id FROM exercise_entries WHERE session_id = ?
-           );`,
-          [sessionId]
-        );
-        await txn.run('DELETE FROM exercise_entries WHERE session_id = ?;', [
-          sessionId,
-        ]);
+        await removeEntries(txn, sessionId);
         await txn.run('DELETE FROM sessions WHERE id = ?;', [sessionId]);
       });
     },
