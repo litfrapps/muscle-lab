@@ -1,0 +1,37 @@
+{
+  "expo": {
+    "name": "Muscle Lab",
+    "slug": "muscle-lab",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "musclelab",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#08080A",
+    "android": {
+      "package": "com.litfrapps.musclelab",
+      "allowBackup": true,
+      "adaptiveIcon": {
+        "backgroundColor": "#08080A"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "output": "single",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#08080A"
+        }
+      ],
+      "expo-status-bar"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
