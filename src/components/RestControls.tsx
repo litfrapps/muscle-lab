@@ -1,12 +1,12 @@
-import { useEffect } from 'react';
-import { Text, View } from 'react-native';
-import Animated, {
-  useSharedValue,
-  useAnimatedStyle,
-  withTiming,
+import { useEffect, useRef, useState } from 'react';
+import {
+  AccessibilityInfo,
+  Animated,
   Easing,
-  useReducedMotion,
-} from 'react-native-reanimated';
+  Platform,
+  Text,
+  View,
+} from 'react-native';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { useRemaining } from '@/data/useRest';
 import { formatElapsedDuration } from '@/domain/sessions';
@@ -21,17 +21,49 @@ export function RestControls({ entry }: { entry: ExerciseEntry }) {
   const seconds =
     rest.durations[entry.exerciseId] ?? settings.defaultRestSeconds;
   const left = useRemaining(timer);
-  const fraction = useSharedValue(0);
-  const reduced = useReducedMotion();
+  const [fraction] = useState(() => new Animated.Value(0));
+  const [reduced, setReduced] = useState(false);
+  const prevTimerRef = useRef<typeof timer>(null);
+
   useEffect(() => {
-    if (!timer || reduced) return;
-    const duration = Math.max(0, timer.endTime - Date.now());
-    fraction.value = duration / (timer.seconds * 1000);
-    fraction.value = withTiming(0, { duration, easing: Easing.linear });
-  }, [timer, reduced, fraction]);
-  const progress = useAnimatedStyle(() => ({
-    transform: [{ scaleX: fraction.value }],
-  }));
+    let active = true;
+    void AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (active) setReduced(enabled);
+      })
+      .catch(() => {});
+    const sub = AccessibilityInfo.addEventListener(
+      'reduceMotionChanged',
+      setReduced
+    );
+    return () => {
+      active = false;
+      sub.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!timer || reduced) {
+      prevTimerRef.current = timer;
+      return;
+    }
+    const target = Math.min(1, left / timer.seconds);
+    if (prevTimerRef.current !== timer) {
+      prevTimerRef.current = timer;
+      fraction.setValue(target);
+      return;
+    }
+    const anim = Animated.timing(fraction, {
+      toValue: target,
+      duration: 450,
+      easing: Easing.linear,
+      useNativeDriver: Platform.OS !== 'web',
+    });
+    anim.start();
+    return () => {
+      anim.stop();
+    };
+  }, [timer, left, reduced, fraction]);
   function adjust(value: number) {
     triggerLightHaptic(settings.hapticsEnabled);
     void rest.change({ type: 'reset', entryId: entry.id, seconds: value });
@@ -47,16 +79,18 @@ export function RestControls({ entry }: { entry: ExerciseEntry }) {
           }}
         >
           <Animated.View
-            style={[
-              {
-                height: spacing.xs,
-                backgroundColor: colors.crimsonPrimary,
-                transformOrigin: 'left',
-              },
-              reduced
-                ? { transform: [{ scaleX: left / timer.seconds }] }
-                : progress,
-            ]}
+            style={{
+              height: spacing.xs,
+              backgroundColor: colors.crimsonPrimary,
+              transformOrigin: 'left',
+              transform: [
+                {
+                  scaleX: reduced
+                    ? Math.min(1, left / timer.seconds)
+                    : fraction,
+                },
+              ],
+            }}
           />
         </View>
       )}
