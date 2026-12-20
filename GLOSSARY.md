@@ -95,8 +95,11 @@ A new all-time best on an **Exercise** compared against prior **Completed Sessio
 _Avoid_: Record, high score, PB
 
 **Effective Volume**:
-Total qualifying **Sets** accumulated per **Muscle Group** across a local Monday–Sunday week, counting 1.0 per **Primary Muscle** and 0.5 per **Secondary Muscle** and excluding **Warmup Sets**.
+Total qualifying **Sets** accumulated per **Muscle Group**, counting 1.0 per **Primary Muscle** and 0.5 per **Secondary Muscle** and excluding **Warmup Sets**. Home uses the local Monday–Sunday week. Muscle coverage details use the selected period.
 _Avoid_: Weekly sets, total sets
+
+**Direct set share**:
+The percentage of qualifying **Sets** in the selected period that target a **Muscle Group** as the **Primary Muscle**. Each set contributes once. Secondary work appears separately in the breakdown.
 
 ### Data Portability
 

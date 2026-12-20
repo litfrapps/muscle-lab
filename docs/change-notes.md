@@ -1,5 +1,31 @@
 # Muscle Lab change notes
 
+## 2026-12-21 — Implement Muscle coverage on Home
+
+**User request.** Implement the approved B map and C rows with the revised spacing and shared focus colors, commit the changes separately and push to GitHub.
+
+**Implemented.** The Muscle coverage tile opens the interactive map and exercise breakdown using completed sessions. Last 7 days opens by default as in the preview and spans today plus the preceding six local dates. This week and All time are also available. Tonnage uses logged weight times reps in the preferred unit. The weekly tile and Effective Volume chart retain secondary credit. The sheet reports direct work separately. The SVG paths and their MIT notice are in `src/components/anatomy.ts`. The comparison and reference screenshots stay local.
+
+**Verified.** Type-check, lint and 86 tests passed. Expo exported the web and Android bundles. Checked the built web app at 320, 390 and 468 px, including the expanded Chest row, All time totals and muscle selection. Physical Android testing is pending.
+
+## 2026-12-21 — Compare three volume distribution designs
+
+**User request.** Keep the visual comparison and interactions from references 03 and 04. Use Impeccable to explore three designs in the browser before choosing one.
+
+**Preview.** The local comparison in `.scratch/volume/index.html` shows A (focus bars), B (interactive front and back muscle map) and C (training split with region filters). The three periods use shared sample data. The seven-day example matches the reference totals of 42 sets and 24,000 kg. The map uses [react-native-body-highlighter](https://github.com/HichamELBSI/react-native-body-highlighter) paths with the MIT notice in `anatomy.js`.
+
+**Implementation choices.** Percentages count direct working sets once. Expanded rows show secondary work separately and credit half a set toward effective volume. “No direct sets” avoids labeling indirectly trained muscles as untouched. Focus bands are illustrative. No design has been selected or applied to the app.
+
+**Verified.** Checked the comparison in Chrome and rendered previews at 320, 390 and 1366 px. Browser checks passed for period changes, exercise details, muscle selection, region filtering, reset, close and reopen.
+
+**2026-12-21 follow-up.** The user chose B for its clear, interactive muscle map and preferred C’s compact share and set rows. They requested a browser preview first. B now opens by default with C’s single-line rows and region colors. The map still shows focus levels. Tapping a row highlights that muscle and expands its exercises. Removed the redundant caption in single-design views to leave more room for rows. Verified the combined layout and interactions at 320 and 390 px. The native app is unchanged pending review.
+
+**2026-12-21 row spacing.** Reference 05 showed the muscle name and chevron against the highlighted edges and a combined heading above misaligned values. The user wanted more inset, less space after Hamstrings and clear numeric columns. B and C now share a grid with separate centered Share and Sets headings, 10–12 px side padding aligned with expanded details, and an 18 px chevron. The whole row remains tappable. Browser checks at 320, 390 and 468 px verified all 13 rows, including a 7–10 px gap after Hamstrings and matching header and value centers.
+
+**2026-12-21 color key.** The user asked what the colors mean in the combined preview. Confirmed the map shows share of direct sets and the bars identify body regions. The focus thresholds are preview choices, not training recommendations. No UI changes requested.
+
+**2026-12-21 focus colors.** The user wanted stronger differences from low to high on the map and a clearer purpose for the bar colors. In B, the map and bars now share a scale based on direct set share. Light is pale peach, moderate is coral and high is crimson. Muscles without direct work stay gray with an empty track. Selection adds a white outline so the focus color stays visible. Bar length still compares direct sets with the leading muscle. C retains its regional colors. Browser checks at 320, 390 and 468 px confirmed that the legend, map and bars agree for all 13 groups across all three periods. Preview only.
+
 ## 2026-12-21 — Ignore local design assets in Git
 
 **User request.** Ignore the `assets/` folder so its contents are not committed or pushed.

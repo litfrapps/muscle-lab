@@ -21,6 +21,10 @@ colors:
   failure-orange: "#FB923C"
   dropset-violet: "#A78BFA"
   danger: "#FF646B"
+  anatomy-base: "#464651"
+  no-direct-sets: "#747481"
+  light-focus: "#FFD1AC"
+  moderate-focus: "#FF8056"
 typography:
   display-hero:
     fontFamily: "BarlowCondensed-Bold"
@@ -106,6 +110,11 @@ touch-targets:
   4. **Progress** — Searchable **Exercise** analytics (all-time PR, E1RM, load/rep progression SVG chart with tap-to-inspect points, session history + workout calendar).
 - **Persistent Mini Active-Session Bar:** Whenever an **Active Session** exists and the user is on `Home`, `Exercises`, or `Progress`, a compact high-contrast bar docks directly above the bottom tab bar showing elapsed time + live **Rest Timer** countdown; tapping returns straight to `Workout`.
 - **Settings (pushed from Home header):** Preferred unit (`kg`/`lbs`), global default rest duration, sound & haptics toggles, **Native Backup** export/restore, and **Legacy Import** (v1 JSON + Hevy/Strong CSV) + CSV export.
+
+### Muscle coverage
+- Home counts groups with direct or secondary work this week. Its detail sheet opens on **Last 7 days** and also offers **This week** and **All time**. The sheet's **Direct work** count includes only groups with at least one direct working set.
+- The front and back muscle map and the bars use one scale for direct set share. Gray marks zero, peach marks under 8%, coral marks 8% to under 18%, and crimson marks 18% or more. A white outline marks the selected muscle. Bar length compares direct sets with the leading group.
+- Each row expands to show the exercises, direct and secondary counts, tonnage and effective volume. Keep Share and Sets centered above their own columns. Use 10–12 px side padding for the row and its details, with an 18 px chevron and a full-row tap target.
 
 ## 3. Gym-Floor Ergonomics (Active Session)
 - **One-handed reach:** Primary actions (Add Set, Complete Set check button, Rest Timer `+15s` / `Skip`) stay >= 44px tall and avoid cramming tiny icons near screen edges.
