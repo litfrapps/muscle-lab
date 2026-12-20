@@ -20,7 +20,9 @@ import {
   Play,
   Plus,
   Trash2,
+  X,
 } from 'lucide-react-native';
+import { ui } from '@/components/Controls';
 import { ExerciseEntryCard } from '@/components/ExerciseEntryCard';
 import { ExercisePickerModal } from '@/components/ExercisePickerModal';
 import { SurfaceCard } from '@/components/ScreenShell';
@@ -477,9 +479,9 @@ export default function WorkoutScreen() {
           </View>
 
           {bannerMessage ? (
-            <View style={styles.bannerError}>
-              <Text style={styles.bannerText}>{bannerMessage}</Text>
-            </View>
+            <Text accessibilityRole="alert" style={ui.error}>
+              {bannerMessage}
+            </Text>
           ) : null}
 
           {lastCompletedSession && completedSummary ? (
@@ -497,9 +499,12 @@ export default function WorkoutScreen() {
                   accessibilityRole="button"
                   accessibilityLabel="Dismiss Session Summary"
                   onPress={dismissLastCompleted}
-                  style={styles.dismissButton}
+                  style={({ pressed }) => [
+                    styles.dismissButton,
+                    pressed && styles.pressedSurface,
+                  ]}
                 >
-                  <Text style={styles.dismissText}>Dismiss</Text>
+                  <X color={colors.inkSecondary} size={20} />
                 </Pressable>
               </View>
 
@@ -656,29 +661,30 @@ export default function WorkoutScreen() {
             </View>
 
             {bannerMessage ? (
-              <View style={styles.bannerError}>
-                <Text style={styles.bannerText}>{bannerMessage}</Text>
-              </View>
+              <Text accessibilityRole="alert" style={ui.error}>
+                {bannerMessage}
+              </Text>
             ) : null}
 
             {confirmingDiscard ? (
-              <View style={styles.discardConfirmBox}>
-                <Text style={styles.discardTitle}>Discard Active Session?</Text>
-                <Text style={styles.discardCopy}>
+              <View style={ui.confirmation}>
+                <Text style={ui.label}>Discard Active Session?</Text>
+                <Text style={ui.confirmationCopy}>
                   All logged Sets in this Active Session will be permanently
                   deleted and will not be saved to history.
                 </Text>
-                <View style={styles.discardActions}>
+                <View style={ui.confirmationActions}>
                   <Pressable
                     accessibilityRole="button"
                     disabled={finalizing}
                     onPress={() => setConfirmingDiscard(false)}
                     style={({ pressed }) => [
-                      styles.cancelButton,
+                      ui.confirmationButton,
+                      ui.cancel,
                       pressed && styles.pressedSurface,
                     ]}
                   >
-                    <Text style={styles.cancelButtonText}>Keep Logging</Text>
+                    <Text style={ui.label}>Keep Logging</Text>
                   </Pressable>
                   <Pressable
                     accessibilityRole="button"
@@ -686,13 +692,11 @@ export default function WorkoutScreen() {
                     disabled={finalizing}
                     onPress={() => void handleConfirmDiscard()}
                     style={({ pressed }) => [
-                      styles.confirmDiscardButton,
+                      ui.confirmationButton,
                       pressed && styles.pressedSurface,
                     ]}
                   >
-                    <Text style={styles.confirmDiscardText}>
-                      Discard Session
-                    </Text>
+                    <Text style={ui.dangerLabel}>Discard Session</Text>
                   </Pressable>
                 </View>
               </View>
@@ -909,66 +913,6 @@ const styles = StyleSheet.create({
   pressedSurface: {
     backgroundColor: colors.surfaceInteractive,
   },
-  bannerError: {
-    backgroundColor: colors.crimsonWell,
-    borderWidth: 1,
-    borderColor: colors.crimsonPrimary,
-    borderRadius: radii.control,
-    padding: spacing.md,
-  },
-  bannerText: {
-    ...typography.body,
-    color: colors.inkPrimary,
-  },
-  discardConfirmBox: {
-    backgroundColor: colors.crimsonWell,
-    borderWidth: 1,
-    borderColor: colors.danger,
-    borderRadius: radii.card,
-    padding: spacing.card,
-    gap: spacing.sm,
-  },
-  discardTitle: {
-    ...typography.bodyStrong,
-    color: colors.inkPrimary,
-  },
-  discardCopy: {
-    ...typography.body,
-    color: colors.inkSecondary,
-  },
-  discardActions: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    marginTop: spacing.xs,
-  },
-  cancelButton: {
-    flex: 1,
-    minHeight: touchTargets.minimum,
-    borderRadius: radii.control,
-    backgroundColor: colors.surfaceElevated,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cancelButtonText: {
-    ...typography.bodyStrong,
-    color: colors.inkPrimary,
-  },
-  confirmDiscardButton: {
-    flex: 1,
-    minHeight: touchTargets.minimum,
-    borderRadius: radii.control,
-    backgroundColor: colors.surfaceRecessed,
-    borderWidth: 1,
-    borderColor: colors.danger,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  confirmDiscardText: {
-    ...typography.bodyStrong,
-    color: colors.inkPrimary,
-  },
   noteContainer: {
     backgroundColor: colors.surfaceCard,
     borderWidth: 1,
@@ -1000,9 +944,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   summaryCard: {
-    backgroundColor: colors.completeGreenWell,
-    borderWidth: 1,
-    borderColor: colors.completeGreen,
+    backgroundColor: colors.surfaceCard,
     borderRadius: radii.card,
     padding: spacing.card,
     gap: spacing.md,
@@ -1014,39 +956,30 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   summaryTitleRow: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
   },
   summaryTitle: {
+    flexShrink: 1,
     ...typography.screenTitle,
     color: colors.inkPrimary,
   },
   dismissButton: {
     minHeight: touchTargets.minimum,
-    paddingHorizontal: spacing.md,
+    minWidth: touchTargets.minimum,
     borderRadius: radii.control,
-    backgroundColor: colors.surfaceRecessed,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  dismissText: {
-    ...typography.meta,
-    color: colors.inkPrimary,
-  },
   summaryStats: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.sm,
   },
   summaryStat: {
-    flex: 1,
-    backgroundColor: colors.surfaceRecessed,
-    borderRadius: radii.control,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    padding: spacing.md,
+    flexGrow: 1,
     gap: 2,
   },
   summaryValue: {

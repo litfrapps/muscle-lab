@@ -153,14 +153,7 @@ export function SetRow({
   const categoryLabel = categoryInfo.badge ?? String(set.setOrder);
 
   return (
-    <View
-      style={
-        record && {
-          backgroundColor: colors.prGoldWell,
-          borderRadius: radii.control,
-        }
-      }
-    >
+    <View>
       {pending && (
         <Sheet title="Rep-Typo Guard" close={fix}>
           <Text style={ui.body}>
@@ -179,19 +172,12 @@ export function SetRow({
           </View>
         </Sheet>
       )}
-      <View
-        style={[styles.row, set.completed && !record && styles.rowCompleted]}
-      >
+      <View style={styles.row}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Set ${set.setOrder} category: ${categoryInfo.label}. Tap to change`}
           onPress={handleCycleCategory}
-          style={[
-            styles.categoryPill,
-            set.category === 'warmup' && styles.categoryWarmup,
-            set.category === 'failure' && styles.categoryFailure,
-            set.category === 'dropset' && styles.categoryDropset,
-          ]}
+          style={styles.categoryPill}
         >
           <Text
             style={[
@@ -250,17 +236,12 @@ export function SetRow({
           style={({ pressed }) => [
             styles.checkButton,
             set.completed && styles.checkButtonCompleted,
-            pressed && styles.pressedSurface,
+            record && styles.checkButtonRecord,
+            pressed && { opacity: 0.75 },
           ]}
         >
           <Check
-            color={
-              record
-                ? colors.prGold
-                : set.completed
-                  ? colors.completeGreen
-                  : colors.inkSecondary
-            }
+            color={set.completed ? colors.obsidianGround : colors.inkSecondary}
             size={20}
             strokeWidth={2.6}
           />
@@ -278,6 +259,16 @@ export function SetRow({
           <Trash2 color={colors.inkSecondary} size={16} strokeWidth={2} />
         </Pressable>
       </View>
+      {missingHighlight && (
+        <Text
+          accessibilityRole="alert"
+          style={[ui.meta, { color: colors.danger }]}
+        >
+          {isBodyweight
+            ? 'Enter reps to complete this Set.'
+            : 'Enter weight and reps to complete this Set.'}
+        </Text>
+      )}
       {!!(record || estimate) && (
         <Text
           accessibilityLiveRegion="polite"
@@ -302,11 +293,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.xs,
     paddingVertical: spacing.xs,
-    paddingHorizontal: 0,
-    borderRadius: radii.control,
-  },
-  rowCompleted: {
-    backgroundColor: colors.completeGreenWell,
   },
   categoryPill: {
     width: touchTargets.minimum,
@@ -317,18 +303,6 @@ const styles = StyleSheet.create({
     borderColor: colors.borderStrong,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  categoryWarmup: {
-    backgroundColor: colors.surfaceRecessed,
-    borderColor: colors.warmupAmber,
-  },
-  categoryFailure: {
-    backgroundColor: colors.surfaceRecessed,
-    borderColor: colors.failureOrange,
-  },
-  categoryDropset: {
-    backgroundColor: colors.surfaceRecessed,
-    borderColor: colors.dropsetViolet,
   },
   categoryText: {
     ...typography.numericInput,
@@ -357,8 +331,8 @@ const styles = StyleSheet.create({
     color: colors.inkPrimary,
   },
   inputMissing: {
-    borderColor: colors.crimsonPrimary,
-    backgroundColor: colors.crimsonWell,
+    borderColor: colors.inkPrimary,
+    borderWidth: 2,
   },
   checkButton: {
     width: touchTargets.setCheck,
@@ -371,16 +345,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   checkButtonCompleted: {
-    backgroundColor: colors.completeGreenWell,
-    borderColor: colors.completeGreen,
+    backgroundColor: colors.completeGreen,
+    borderWidth: 0,
+  },
+  checkButtonRecord: {
+    backgroundColor: colors.prGold,
   },
   deleteButton: {
     width: touchTargets.minimum,
     height: touchTargets.minimum,
     borderRadius: radii.control,
-    backgroundColor: colors.surfaceElevated,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },

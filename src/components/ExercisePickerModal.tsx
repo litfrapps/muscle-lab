@@ -11,6 +11,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { ui } from './Controls';
 import { Plus, Search, Star, X } from 'lucide-react-native';
 import {
   BUILTIN_EXERCISES,
@@ -141,19 +142,19 @@ function ExercisePickerContent({
               onPress={() => setFavoritesOnly((prev) => !prev)}
               style={[
                 styles.chip,
-                favoritesOnly && styles.favoriteChipActive,
+                favoritesOnly && ui.selectedChip,
               ]}
             >
               <Star
-                color={favoritesOnly ? colors.prGold : colors.inkSecondary}
-                fill={favoritesOnly ? colors.prGold : 'none'}
+                color={favoritesOnly ? colors.obsidianGround : colors.inkSecondary}
+                fill={favoritesOnly ? colors.obsidianGround : 'none'}
                 size={14}
                 strokeWidth={2}
               />
               <Text
                 style={[
                   styles.chipText,
-                  favoritesOnly && styles.chipTextSelected,
+                  favoritesOnly && ui.selectedChipText,
                 ]}
               >
                 Favorites
@@ -166,13 +167,13 @@ function ExercisePickerContent({
               onPress={() => setSelectedMuscle(null)}
               style={[
                 styles.chip,
-                selectedMuscle === null && styles.chipActive,
+                selectedMuscle === null && ui.selectedChip,
               ]}
             >
               <Text
                 style={[
                   styles.chipText,
-                  selectedMuscle === null && styles.chipTextSelected,
+                  selectedMuscle === null && ui.selectedChipText,
                 ]}
               >
                 All
@@ -189,12 +190,12 @@ function ExercisePickerContent({
                   onPress={() =>
                     setSelectedMuscle((prev) => (prev === muscle ? null : muscle))
                   }
-                  style={[styles.chip, selected && styles.chipActive]}
+                  style={[styles.chip, selected && ui.selectedChip]}
                 >
                   <Text
                     style={[
                       styles.chipText,
-                      selected && styles.chipTextSelected,
+                      selected && ui.selectedChipText,
                     ]}
                   >
                     {muscle}
@@ -351,20 +352,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.xs,
   },
-  chipActive: {
-    backgroundColor: colors.crimsonWell,
-    borderColor: colors.crimsonPrimary,
-  },
-  favoriteChipActive: {
-    backgroundColor: colors.prGoldWell,
-    borderColor: colors.prGold,
-  },
   chipText: {
     ...typography.meta,
     color: colors.inkSecondary,
-  },
-  chipTextSelected: {
-    color: colors.inkPrimary,
   },
   listContent: {
     padding: spacing.card,

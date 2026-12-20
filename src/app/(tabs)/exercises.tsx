@@ -18,6 +18,7 @@ import {
   Star,
   X,
 } from 'lucide-react-native';
+import { ui } from '@/components/Controls';
 import { CustomExerciseModal } from '@/components/CustomExerciseModal';
 import { useRepository } from '@/data/RepositoryProvider';
 import {
@@ -213,9 +214,7 @@ export default function ExercisesScreen() {
                 {item.name}
               </Text>
               {item.isBodyweight ? (
-                <View style={styles.bwBadge}>
-                  <Text style={styles.bwBadgeText}>BW</Text>
-                </View>
+                <Text style={styles.badgeText}>BW</Text>
               ) : null}
             </View>
             <Text style={styles.muscleLine} numberOfLines={1}>
@@ -251,7 +250,6 @@ export default function ExercisesScreen() {
               onPress={() => void handleToggleFavorite(item.id)}
               style={({ pressed }) => [
                 styles.iconAction,
-                isFavorite && styles.favoriteActionActive,
                 pressed && styles.pressedSurface,
               ]}
             >
@@ -295,11 +293,9 @@ export default function ExercisesScreen() {
         </View>
 
         {error || actionError ? (
-          <View style={styles.errorBanner}>
-            <Text style={styles.errorText}>
-              {error ? `Storage unavailable: ${error.message}` : actionError}
-            </Text>
-          </View>
+          <Text accessibilityRole="alert" style={ui.error}>
+            {error ? `Storage unavailable: ${error.message}` : actionError}
+          </Text>
         ) : null}
 
         <View style={styles.searchRow}>
@@ -335,14 +331,14 @@ export default function ExercisesScreen() {
             style={({ pressed }) => [
               styles.filterToggleButton,
               (showEquipmentFilters || selectedEquipment.length > 0) &&
-                styles.filterToggleActive,
-              pressed && styles.pressedSurface,
+                ui.selectedChip,
+              pressed && { opacity: 0.75 },
             ]}
           >
             <SlidersHorizontal
               color={
                 showEquipmentFilters || selectedEquipment.length > 0
-                  ? colors.inkPrimary
+                  ? colors.obsidianGround
                   : colors.inkSecondary
               }
               size={18}
@@ -369,19 +365,19 @@ export default function ExercisesScreen() {
               onPress={() => setFavoritesOnly((prev) => !prev)}
               style={[
                 styles.filterChip,
-                favoritesOnly && styles.favoriteChipActive,
+                favoritesOnly && ui.selectedChip,
               ]}
             >
               <Star
-                color={favoritesOnly ? colors.prGold : colors.inkSecondary}
-                fill={favoritesOnly ? colors.prGold : 'none'}
+                color={favoritesOnly ? colors.obsidianGround : colors.inkSecondary}
+                fill={favoritesOnly ? colors.obsidianGround : 'none'}
                 size={14}
                 strokeWidth={2}
               />
               <Text
                 style={[
                   styles.filterChipText,
-                  favoritesOnly && styles.filterChipTextActive,
+                  favoritesOnly && ui.selectedChipText,
                 ]}
               >
                 Favorites
@@ -394,13 +390,13 @@ export default function ExercisesScreen() {
               onPress={() => setSelectedMuscle(null)}
               style={[
                 styles.filterChip,
-                selectedMuscle === null && styles.filterChipActive,
+                selectedMuscle === null && ui.selectedChip,
               ]}
             >
               <Text
                 style={[
                   styles.filterChipText,
-                  selectedMuscle === null && styles.filterChipTextActive,
+                  selectedMuscle === null && ui.selectedChipText,
                 ]}
               >
                 All Muscles
@@ -421,13 +417,13 @@ export default function ExercisesScreen() {
                   }
                   style={[
                     styles.filterChip,
-                    selected && styles.filterChipActive,
+                    selected && ui.selectedChip,
                   ]}
                 >
                   <Text
                     style={[
                       styles.filterChipText,
-                      selected && styles.filterChipTextActive,
+                      selected && ui.selectedChipText,
                     ]}
                   >
                     {muscle}
@@ -453,14 +449,13 @@ export default function ExercisesScreen() {
                 onPress={() => setSelectedEquipment([])}
                 style={[
                   styles.equipmentChip,
-                  selectedEquipment.length === 0 && styles.equipmentChipActive,
+                  selectedEquipment.length === 0 && ui.selectedChip,
                 ]}
               >
                 <Text
                   style={[
                     styles.equipmentChipText,
-                    selectedEquipment.length === 0 &&
-                      styles.filterChipTextActive,
+                    selectedEquipment.length === 0 && ui.selectedChipText,
                   ]}
                 >
                   Any Equipment
@@ -477,13 +472,13 @@ export default function ExercisesScreen() {
                     onPress={() => handleToggleEquipment(option.id)}
                     style={[
                       styles.equipmentChip,
-                      selected && styles.equipmentChipActive,
+                      selected && ui.selectedChip,
                     ]}
                   >
                     <Text
                       style={[
                         styles.equipmentChipText,
-                        selected && styles.filterChipTextActive,
+                        selected && ui.selectedChipText,
                       ]}
                     >
                       {option.label}
@@ -618,17 +613,6 @@ const styles = StyleSheet.create({
     ...typography.ctaLabel,
     color: colors.obsidianGround,
   },
-  errorBanner: {
-    backgroundColor: colors.crimsonWell,
-    borderWidth: 1,
-    borderColor: colors.crimsonBorder,
-    borderRadius: radii.control,
-    padding: spacing.md,
-  },
-  errorText: {
-    ...typography.body,
-    color: colors.inkPrimary,
-  },
   searchRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -673,13 +657,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.xs,
   },
-  filterToggleActive: {
-    backgroundColor: colors.crimsonWell,
-    borderColor: colors.crimsonPrimary,
-  },
   filterCountText: {
     ...typography.micro,
-    color: colors.inkPrimary,
+    color: colors.obsidianGround,
     fontVariant: ['tabular-nums'],
   },
   filterStripWrapper: {
@@ -701,20 +681,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.xs,
   },
-  filterChipActive: {
-    backgroundColor: colors.crimsonWell,
-    borderColor: colors.crimsonPrimary,
-  },
-  favoriteChipActive: {
-    backgroundColor: colors.prGoldWell,
-    borderColor: colors.prGold,
-  },
   filterChipText: {
     ...typography.meta,
     color: colors.inkSecondary,
-  },
-  filterChipTextActive: {
-    color: colors.inkPrimary,
   },
   equipmentChip: {
     minHeight: touchTargets.minimum,
@@ -725,10 +694,6 @@ const styles = StyleSheet.create({
     borderColor: colors.borderSubtle,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  equipmentChipActive: {
-    backgroundColor: colors.crimsonWell,
-    borderColor: colors.crimsonPrimary,
   },
   equipmentChipText: {
     ...typography.micro,
@@ -789,15 +754,7 @@ const styles = StyleSheet.create({
     color: colors.inkPrimary,
     flexShrink: 1,
   },
-  bwBadge: {
-    backgroundColor: colors.surfaceElevated,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radii.badge,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 2,
-  },
-  bwBadgeText: {
+  badgeText: {
     ...typography.micro,
     color: colors.inkSecondary,
   },
@@ -828,10 +785,6 @@ const styles = StyleSheet.create({
     borderColor: colors.borderSubtle,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  favoriteActionActive: {
-    backgroundColor: colors.prGoldWell,
-    borderColor: colors.prGold,
   },
   pressedSurface: {
     backgroundColor: colors.surfaceInteractive,

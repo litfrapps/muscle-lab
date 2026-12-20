@@ -11,16 +11,12 @@ export const colors = {
   inkMuted: '#6E6E7C',
   crimsonPrimary: '#FF1E27',
   crimsonPressed: '#D9161E',
-  crimsonWell: '#260B0D',
-  crimsonBorder: '#591519',
   prGold: '#F5B841',
-  prGoldWell: '#261E0B',
   completeGreen: '#22C55E',
-  completeGreenWell: '#0B2415',
   warmupAmber: '#F59E0B',
   failureOrange: '#FB923C',
   dropsetViolet: '#A78BFA',
-  danger: '#EF4444',
+  danger: '#FF646B',
 } as const;
 
 export const fonts = {

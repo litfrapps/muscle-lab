@@ -15,16 +15,12 @@ colors:
   ink-muted: "#6E6E7C"
   crimson-primary: "#FF1E27"
   crimson-pressed: "#D9161E"
-  crimson-well: "#260B0D"
-  crimson-border: "#591519"
   pr-gold: "#F5B841"
-  pr-gold-well: "#261E0B"
   complete-green: "#22C55E"
-  complete-green-well: "#0B2415"
   warmup-amber: "#F59E0B"
   failure-orange: "#FB923C"
   dropset-violet: "#A78BFA"
-  danger: "#EF4444"
+  danger: "#FF646B"
 typography:
   display-hero:
     fontFamily: "BarlowCondensed-Bold"
@@ -96,7 +92,9 @@ touch-targets:
 # Muscle Lab — Design System & UX Spec
 
 ## 1. Aesthetic Direction
-- **Precision Athletic Instrument, not sci-fi dashboard.** Deep obsidian `#08080A` canvas, crisp stepped charcoal surfaces (`#101014` → `#141419` → `#1C1C23`), razor-sharp 1px hairlines, and `#FF1E27` crimson reserved strictly for primary actions, active state, and live overload focus.
+- **Precision athletic instrument.** Use a deep obsidian `#08080A` canvas, stepped charcoal surfaces (`#101014` → `#141419` → `#1C1C23`), and neutral 1px dividers. Reserve `#FF1E27` crimson for primary actions, active states, and live overload focus.
+- **Avoid tinted fills with matching accent outlines.** Never pair a thin colored border with a faint wash of the same hue on a panel, button, badge, or chip. This includes opaque colors that look translucent. Use neutral charcoal surfaces with an accent label or icon, or a solid accent fill with high-contrast text.
+- **Discard confirmation.** Use a neutral panel and a neutral “Keep Logging” button. Put the danger color on the “Discard Session” label without outlining the button or panel in red.
 - **No decorative slop:** No background gradients, no ambient radial blurs/glows, no fake glassmorphism, no broken image placeholders, no hard-coded hex values in screens.
 - **Typography note (v1 experiment):** `Barlow Condensed` drives athletic headers and large stat numerals; `Plus Jakarta Sans` handles UI legibility. Every weight, rep, E1RM, tonnage, and timer readout MUST set `fontVariant: ['tabular-nums']`. All font families live in one token module so swapping/tuning (or testing `Orbitron` on the wordmark) takes a single edit.
 

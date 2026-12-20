@@ -11,6 +11,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { ui } from './Controls';
 import { Archive, X } from 'lucide-react-native';
 import { MUSCLE_GROUPS } from '@/domain/exercises';
 import type { CustomExerciseInput, Exercise, MuscleGroup } from '@/domain/types';
@@ -166,23 +167,26 @@ function CustomExerciseForm({
             </Pressable>
           </View>
 
+          {errorText ? (
+            <Text accessibilityRole="alert" style={[ui.error, { margin: spacing.card }]}>
+              {errorText}
+            </Text>
+          ) : null}
+
           <ScrollView
             style={styles.scroll}
             contentContainerStyle={styles.scrollContent}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            {errorText ? (
-              <View style={styles.errorBanner}>
-                <Text style={styles.errorText}>{errorText}</Text>
-              </View>
-            ) : null}
-
             <View style={styles.fieldGroup}>
               <Text style={styles.fieldLabel}>Exercise Name</Text>
               <TextInput
                 value={name}
-                onChangeText={setName}
+                onChangeText={(text) => {
+                  setName(text);
+                  setErrorText(null);
+                }}
                 placeholder="e.g. Pendulum Squat Machine"
                 placeholderTextColor={colors.inkSecondary}
                 style={styles.textInput}
@@ -205,13 +209,13 @@ function CustomExerciseForm({
                       onPress={() => handleSelectPrimary(muscle)}
                       style={[
                         styles.chip,
-                        selected && styles.chipSelectedPrimary,
+                        selected && ui.selectedChip,
                       ]}
                     >
                       <Text
                         style={[
                           styles.chipText,
-                          selected && styles.chipTextSelected,
+                          selected && ui.selectedChipText,
                         ]}
                       >
                         {muscle}
@@ -237,13 +241,13 @@ function CustomExerciseForm({
                       onPress={() => handleToggleSecondary(muscle)}
                       style={[
                         styles.chip,
-                        selected && styles.chipSelectedSecondary,
+                        selected && ui.selectedChip,
                       ]}
                     >
                       <Text
                         style={[
                           styles.chipText,
-                          selected && styles.chipTextSelected,
+                          selected && ui.selectedChipText,
                         ]}
                       >
                         {muscle}
@@ -271,6 +275,7 @@ function CustomExerciseForm({
                   return (
                     <Pressable
                       key={preset}
+                      accessibilityState={{ selected }}
                       accessibilityRole="button"
                       onPress={() => {
                         setEquipment(preset);
@@ -278,13 +283,13 @@ function CustomExerciseForm({
                       }}
                       style={[
                         styles.presetChip,
-                        selected && styles.chipSelectedSecondary,
+                        selected && ui.selectedChip,
                       ]}
                     >
                       <Text
                         style={[
                           styles.presetChipText,
-                          selected && styles.chipTextSelected,
+                          selected && ui.selectedChipText,
                         ]}
                       >
                         {preset}
@@ -338,23 +343,24 @@ function CustomExerciseForm({
 
             {editingExercise && onArchive ? (
               confirmingArchive ? (
-                <View style={styles.archiveConfirmBox}>
-                  <Text style={styles.archiveConfirmTitle}>
+                <View style={ui.confirmation}>
+                  <Text style={ui.label}>
                     Archive “{editingExercise.name}”?
                   </Text>
-                  <Text style={styles.archiveConfirmCopy}>
+                  <Text style={ui.confirmationCopy}>
                     It will be hidden from Exercise pickers, while past Sessions, Progress charts, and Effective Volume remain intact.
                   </Text>
-                  <View style={styles.archiveConfirmActions}>
+                  <View style={ui.confirmationActions}>
                     <Pressable
                       accessibilityRole="button"
                       onPress={() => setConfirmingArchive(false)}
                       style={({ pressed }) => [
-                        styles.secondaryAction,
+                        ui.confirmationButton,
+                        ui.cancel,
                         pressed && styles.pressedSurface,
                       ]}
                     >
-                      <Text style={styles.secondaryActionText}>Cancel</Text>
+                      <Text style={ui.label}>Cancel</Text>
                     </Pressable>
                     <Pressable
                       accessibilityRole="button"
@@ -362,11 +368,11 @@ function CustomExerciseForm({
                       disabled={saving}
                       onPress={() => void handleConfirmArchive()}
                       style={({ pressed }) => [
-                        styles.dangerAction,
-                        pressed && styles.saveButtonPressed,
+                        ui.confirmationButton,
+                        pressed && styles.pressedSurface,
                       ]}
                     >
-                      <Text style={styles.dangerActionText}>Archive</Text>
+                      <Text style={ui.dangerLabel}>Archive</Text>
                     </Pressable>
                   </View>
                 </View>
@@ -381,7 +387,7 @@ function CustomExerciseForm({
                   ]}
                 >
                   <Archive color={colors.danger} size={18} strokeWidth={2} />
-                  <Text style={styles.archiveTriggerText}>Archive Exercise</Text>
+                  <Text style={ui.dangerLabel}>Archive Exercise</Text>
                 </Pressable>
               )
             ) : null}
@@ -445,17 +451,6 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.bottomSafe,
     gap: spacing.card,
   },
-  errorBanner: {
-    backgroundColor: colors.crimsonWell,
-    borderWidth: 1,
-    borderColor: colors.crimsonBorder,
-    borderRadius: radii.input,
-    padding: spacing.md,
-  },
-  errorText: {
-    ...typography.body,
-    color: colors.inkPrimary,
-  },
   fieldGroup: {
     gap: spacing.sm,
   },
@@ -490,20 +485,9 @@ const styles = StyleSheet.create({
     borderColor: colors.borderSubtle,
     justifyContent: 'center',
   },
-  chipSelectedPrimary: {
-    backgroundColor: colors.crimsonWell,
-    borderColor: colors.crimsonPrimary,
-  },
-  chipSelectedSecondary: {
-    backgroundColor: colors.crimsonWell,
-    borderColor: colors.crimsonBorder,
-  },
   chipText: {
     ...typography.meta,
     color: colors.inkSecondary,
-  },
-  chipTextSelected: {
-    color: colors.inkPrimary,
   },
   presetChip: {
     minHeight: touchTargets.minimum,
@@ -565,66 +549,10 @@ const styles = StyleSheet.create({
   archiveTrigger: {
     minHeight: touchTargets.minimum,
     borderRadius: radii.control,
-    borderWidth: 1,
-    borderColor: colors.crimsonBorder,
-    backgroundColor: colors.crimsonWell,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.sm,
     paddingHorizontal: spacing.card,
-  },
-  archiveTriggerText: {
-    ...typography.bodyStrong,
-    color: colors.danger,
-  },
-  archiveConfirmBox: {
-    borderRadius: radii.control,
-    borderWidth: 1,
-    borderColor: colors.crimsonBorder,
-    backgroundColor: colors.crimsonWell,
-    padding: spacing.card,
-    gap: spacing.sm,
-  },
-  archiveConfirmTitle: {
-    ...typography.bodyStrong,
-    color: colors.inkPrimary,
-  },
-  archiveConfirmCopy: {
-    ...typography.body,
-    color: colors.inkSecondary,
-  },
-  archiveConfirmActions: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    marginTop: spacing.xs,
-  },
-  secondaryAction: {
-    flex: 1,
-    minHeight: touchTargets.minimum,
-    borderRadius: radii.control,
-    backgroundColor: colors.surfaceElevated,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  secondaryActionText: {
-    ...typography.bodyStrong,
-    color: colors.inkPrimary,
-  },
-  dangerAction: {
-    flex: 1,
-    minHeight: touchTargets.minimum,
-    borderRadius: radii.control,
-    backgroundColor: colors.crimsonWell,
-    borderWidth: 1,
-    borderColor: colors.danger,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  dangerActionText: {
-    ...typography.bodyStrong,
-    color: colors.inkPrimary,
   },
 });

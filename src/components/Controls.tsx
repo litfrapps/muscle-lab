@@ -29,6 +29,50 @@ export const ui = StyleSheet.create({
     borderColor: colors.inkMuted,
   },
   stack: { gap: spacing.md },
+  selectedChip: {
+    backgroundColor: colors.inkPrimary,
+    borderColor: colors.inkPrimary,
+  },
+  selectedChipText: {
+    color: colors.obsidianGround,
+  },
+  error: {
+    ...typography.body,
+    color: colors.danger,
+    backgroundColor: colors.surfaceElevated,
+    borderRadius: radii.control,
+    padding: spacing.md,
+  },
+  confirmation: {
+    backgroundColor: colors.surfaceElevated,
+    borderRadius: radii.card,
+    padding: spacing.card,
+    gap: spacing.sm,
+  },
+  confirmationCopy: {
+    ...typography.body,
+    color: colors.inkSecondary,
+  },
+  confirmationActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+    marginTop: spacing.xs,
+  },
+  confirmationButton: {
+    flexGrow: 1,
+    flexBasis: 128,
+    minHeight: touchTargets.minimum,
+    borderRadius: radii.control,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cancel: { backgroundColor: colors.borderStrong },
+  dangerLabel: {
+    ...typography.bodyStrong,
+    color: colors.danger,
+    textAlign: 'center',
+  },
   line: {
     flexDirection: 'row',
     flexWrap: 'wrap',
