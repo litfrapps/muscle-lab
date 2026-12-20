@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { weekSessions, effectiveVolume } from './volume.ts';
+import { weekSessions, weeklyStats, effectiveVolume } from './volume.ts';
 import { createMemoryRepository } from '../data/memory-repository.ts';
 import { BUILTIN_EXERCISES } from './exercises.ts';
 test('Local Monday inclusive through Sunday 23:59:59.999, including secondary credit', async () => {
@@ -32,6 +32,10 @@ test('Local Monday inclusive through Sunday 23:59:59.999, including secondary cr
   }));
   const week = weekSessions(history, new Date(2026, 11, 20, 21));
   assert.deepEqual(week, history.slice(1, 3));
+  const stats = weeklyStats([...week, week[0]]);
+  assert.equal(stats.days, 2);
+  assert.equal(stats.workingSets, 9);
+  assert.equal(stats.byExercise.get(ex.name), 9);
   const groups = effectiveVolume(week, new Map([[ex.id, ex]]));
   assert.equal(groups[0].total, 6);
   assert.equal(groups[1].total, 3);

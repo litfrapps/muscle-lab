@@ -20,6 +20,22 @@ export function weekSessions(history: Session[], now: Date) {
   );
 }
 
+export function weeklyStats(week: Session[]) {
+  const days = new Set<string>();
+  const byExercise = new Map<string, number>();
+  let workingSets = 0;
+  for (const session of week) {
+    days.add(new Date(session.startedAt).toDateString());
+    for (const { exerciseName, sets } of session.entries) {
+      const count = sets.filter(qualifies).length;
+      if (!count) continue;
+      workingSets += count;
+      byExercise.set(exerciseName, (byExercise.get(exerciseName) ?? 0) + count);
+    }
+  }
+  return { days: days.size, workingSets, byExercise };
+}
+
 export function effectiveVolume(
   week: Session[],
   catalog: Map<string, Exercise>

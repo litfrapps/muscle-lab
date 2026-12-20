@@ -1,5 +1,23 @@
 # Muscle Lab change notes
 
+## 2026-12-21 — Put Start Workout in the Home weekly grid
+
+**User request.** Replace the standalone Start Session button with Start Workout in the top-left tile. Put a weekly stat beside it and the remaining tiles below so the weekly card is useful directly from Home.
+
+**Implemented.** The tile switches to Resume Workout during a live workout. Training days opens this week’s completed workouts. Muscle coverage lists trained and untrained groups. Working sets shows counts by exercise without counting warmups or adding secondary muscle credit twice. The expandable Effective Volume bars remain immediately below the grid for visual comparisons.
+
+**Implementation choice.** Training days uses the seven-day calendar week. Muscle coverage uses all 13 catalog groups, including those trained indirectly. Neither figure is a prescribed goal.
+
+**Verified.** Type-check, lint, and 78 tests passed. Checked the aligned grid, all three empty-week detail views, and starting and resuming the same workout in the local web preview. Android device verification remains pending.
+
+## 2026-12-20 — Make Home’s “This week · Mon–Sun” card more useful
+
+**User request.** The card currently shows two static counts, Completed Sessions and Training days. Prioritize what lifters can do from the card. A visual redesign is secondary.
+
+**Follow-up preference.** The user often checked the previous app’s “Volume Set” view to compare muscles at a glance. Preserve that visual comparison when considering replacements for Total Workouts, This Week, Exercise Used, and Volume Set.
+
+**Status.** Eight initial interaction ideas and alternative Home metrics are under discussion. No feature has been selected or implemented.
+
 ## 2026-12-20 — Remove tinted panels and matching outlines
 
 **User request.** The red discard prompt in `.scratch/references/01.jpg` looked generic and AI-generated. Avoid thin colored outlines around a faint fill of the same color throughout the app, even when the fill is technically opaque.
