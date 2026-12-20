@@ -31,7 +31,10 @@ export function createExpoSqliteExecutor(dbName: string = 'muscle-lab.db'): SqlE
 
   function getDb(): Promise<SQLite.SQLiteDatabase> {
     if (!dbPromise) {
-      dbPromise = SQLite.openDatabaseAsync(dbName);
+      dbPromise = SQLite.openDatabaseAsync(dbName).catch((error) => {
+        dbPromise = null;
+        throw error;
+      });
     }
     return dbPromise;
   }

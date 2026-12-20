@@ -1,4 +1,11 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from 'react';
 import { createPlatformRepository } from './platform-repository';
 import type { MuscleLabRepository } from './types';
 
@@ -6,6 +13,7 @@ interface RepositoryContextValue {
   repository: MuscleLabRepository;
   ready: boolean;
   error: Error | null;
+  retry: () => void;
 }
 
 const RepositoryContext = createContext<RepositoryContextValue | null>(null);
@@ -14,6 +22,13 @@ export function RepositoryProvider({ children }: { children: ReactNode }) {
   const [repository] = useState<MuscleLabRepository>(() => createPlatformRepository());
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  const retry = useCallback(() => {
+    setError(null);
+    setReady(false);
+    setAttempt((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -31,10 +46,10 @@ export function RepositoryProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, [repository]);
+  }, [repository, attempt]);
 
   return (
-    <RepositoryContext.Provider value={{ repository, ready, error }}>
+    <RepositoryContext.Provider value={{ repository, ready, error, retry }}>
       {children}
     </RepositoryContext.Provider>
   );

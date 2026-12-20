@@ -1,5 +1,7 @@
+import { Text } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRest } from './useRest';
-import { Action } from '@/components/Controls';
+import { Action, ui } from '@/components/Controls';
 import {
   createContext,
   useCallback,
@@ -25,6 +27,7 @@ interface ActiveSessionContextValue {
   settings: AppSettings;
   rest: ReturnType<typeof useRest>;
   loading: boolean;
+  error: Error | null;
   refreshActiveSession: () => Promise<Session | null>;
   setActiveSession: Dispatch<SetStateAction<Session | null>>;
   startEmptySession: () => Promise<Session>;
@@ -38,7 +41,7 @@ const ActiveSessionContext = createContext<ActiveSessionContextValue | null>(
 );
 
 export function ActiveSessionProvider({ children }: { children: ReactNode }) {
-  const { repository, ready } = useRepository();
+  const { repository, ready, error: repoError, retry } = useRepository();
   const [activeSession, setActiveSession] = useState<Session | null>(null);
   const [lastCompletedSession, setLastCompletedSession] =
     useState<Session | null>(null);
@@ -47,10 +50,12 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
   const rest = useRest(settings);
   const { change } = rest;
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<Error | null>(null);
   const startPromiseRef = useRef<Promise<Session> | null>(null);
+  const storageError = repoError ?? loadError;
 
   useEffect(() => {
-    if (!ready) return;
+    if (repoError || !ready) return;
     let mounted = true;
     Promise.all([
       repository.getActiveSession(),
@@ -62,16 +67,20 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
         setActiveSession(active);
         setCompletedSessions(completed);
         setSettings(currentSettings);
+        setLoadError(null);
         setLoading(false);
       })
-      .catch(() => {
-        if (mounted) setLoading(false);
+      .catch((err) => {
+        if (mounted) {
+          setLoadError(err instanceof Error ? err : new Error(String(err)));
+          setLoading(false);
+        }
       });
 
     return () => {
       mounted = false;
     };
-  }, [ready, repository]);
+  }, [ready, repoError, repository]);
 
   const refreshActiveSession = useCallback(async () => {
     const [active, currentSettings, history] = await Promise.all([
@@ -85,6 +94,7 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
     );
     setActiveSession(active);
     setSettings(currentSettings);
+    setLoadError(null);
     return active;
   }, [repository]);
 
@@ -149,7 +159,8 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
         completedSessions,
         rest,
         settings,
-        loading,
+        loading: loading && !repoError,
+        error: storageError,
         refreshActiveSession,
         setActiveSession,
         startEmptySession,
@@ -159,6 +170,27 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
       }}
     >
       {children}
+      {storageError ? (
+        <SafeAreaView edges={['bottom']} style={ui.stack}>
+          <Text accessibilityRole="alert" style={ui.error}>
+            Storage unavailable: {storageError.message}
+          </Text>
+          <Action
+            label="Retry"
+            onPress={() => {
+              if (repoError) {
+                retry();
+              } else {
+                void refreshActiveSession().catch((err) => {
+                  setLoadError(
+                    err instanceof Error ? err : new Error(String(err))
+                  );
+                });
+              }
+            }}
+          />
+        </SafeAreaView>
+      ) : null}
       {!!rest.message && (
         <Action label={rest.message} onPress={() => rest.setMessage('')} />
       )}
