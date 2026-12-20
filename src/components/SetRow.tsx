@@ -110,6 +110,22 @@ export function SetRow({
     }
   }
 
+  function syncWeightText() {
+    if (!set.completed) return;
+    const parsed = parseWeightInput(weightText);
+    if (parsed.kind === 'invalid' || parsed.kind === 'empty') {
+      setWeightText(set.weight !== null ? String(set.weight) : '');
+    }
+  }
+
+  function syncRepsText() {
+    if (!set.completed) return;
+    const parsed = parseRepsInput(repsText);
+    if (parsed.kind === 'invalid' || parsed.kind === 'empty') {
+      setRepsText(set.reps !== null ? String(set.reps) : '');
+    }
+  }
+
   function handleCycleCategory() {
     const next = nextSetCategory(set.category);
     void onUpdate(set.id, { category: next });
@@ -117,6 +133,8 @@ export function SetRow({
 
   function handleToggleComplete() {
     if (set.completed) {
+      syncWeightText();
+      syncRepsText();
       void onUpdate(set.id, { completed: false });
       return;
     }
@@ -194,6 +212,7 @@ export function SetRow({
         <TextInput
           value={weightText}
           onChangeText={handleWeightChange}
+          onBlur={syncWeightText}
           keyboardType="decimal-pad"
           inputMode="decimal"
           placeholder={ghost ? String(ghost.weight) : isBodyweight ? '0' : unit}
@@ -211,6 +230,7 @@ export function SetRow({
         <TextInput
           value={repsText}
           onChangeText={handleRepsChange}
+          onBlur={syncRepsText}
           keyboardType="number-pad"
           inputMode="numeric"
           placeholder={ghost ? String(ghost.reps) : 'reps'}
