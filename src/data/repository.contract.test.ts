@@ -56,6 +56,33 @@ function repositoryContract(
   createRepository: (context: TestContext) => MuscleLabRepository
 ) {
   describe(name, () => {
+    test('old native backups recover missing exercise definitions by ID exactly once', async (context) => {
+      const repo = createRepository(context);
+      const active = await repo.startActiveSession();
+      await repo.addExerciseEntry(active.id, {
+        exerciseId: 'missing',
+        exerciseName: 'Pool Row',
+      });
+      const data = await repo.exportBackup();
+      await repo.restoreBackup({
+        ...data,
+        customExercises: [],
+        favoriteExerciseIds: ['dragon-flag', 'missing'],
+        restDurations: { 'dragon-flag': 30, 'svend-press': 90 },
+      });
+      const restored = await repo.listCustomExercises();
+      assert.deepEqual(restored.map((e) => e.id).sort(), [
+        'dragon-flag',
+        'missing',
+        'svend-press',
+      ]);
+      assert.equal(restored.find((e) => e.id === 'missing')?.name, 'Pool Row');
+      assert.equal(
+        restored.find((e) => e.id === 'dragon-flag')?.isBodyweight,
+        true
+      );
+    });
+
     test('Native Backup round trip, rejected multi-Active restore and additive Legacy Import', async (context) => {
       const repo = createRepository(context);
       const ex = await repo.createCustomExercise(customInput);
@@ -696,6 +723,31 @@ repositoryContract('Memory repository contract', () =>
 );
 
 describe('SQLite database constraints and migrations', () => {
+  test('upgrade keeps only previously referenced retired exercises', async (context) => {
+    const { executor, repository } = sqliteFixture(context);
+    for (const migration of MIGRATIONS.filter((m) => m.version <= 5))
+      await migration.up(executor);
+    await executor.exec(`
+      CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, name TEXT, applied_at TEXT);
+      INSERT INTO schema_migrations(version) VALUES(1),(2),(3),(4),(5);
+      INSERT INTO favorite_exercises VALUES('dragon-flag', 'today'),('pull-ups', 'today');
+      INSERT INTO rest_durations VALUES('dragon-flag', 60);
+      INSERT INTO routines VALUES('test', 'Push');
+      INSERT INTO routine_items VALUES('test', 0, 'svend-press', 'Svend Press', 2);
+    `);
+    await repository.init();
+    const custom = await repository.listCustomExercises();
+    assert.deepEqual(
+      custom.map((e) => e.id),
+      ['dragon-flag', 'svend-press']
+    );
+    assert.equal(custom[0].isBodyweight, true);
+    assert.equal(
+      (await repository.exportBackup()).restDurations['dragon-flag'],
+      60
+    );
+  });
+
   test('init enables foreign keys, records all migrations, and is idempotent', async (context) => {
     const { executor, repository } = sqliteFixture(context);
     await executor.exec('PRAGMA foreign_keys = OFF;');

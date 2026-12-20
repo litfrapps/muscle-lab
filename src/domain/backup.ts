@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MUSCLE_GROUPS, SET_CATEGORIES, type Session } from './types.ts';
-import { BUILTIN_EXERCISES } from './exercises.ts';
+import { BUILTIN_EXERCISES, importedExercise } from './exercises.ts';
 import { uniqueIds } from './history.ts';
 import { validateSetState } from './sessions.ts';
 
@@ -13,6 +13,7 @@ const set = z.strictObject({
   id,
   exerciseEntryId: id,
   setOrder: positive,
+  sourceSetNumber: z.int().optional(),
   weight: z.number().nonnegative().nullable(),
   reps: positive.nullable(),
   category: z.enum(SET_CATEGORIES),
@@ -21,6 +22,8 @@ const set = z.strictObject({
 const entry = z.strictObject({
   id,
   sessionId: id,
+  sourceLogId: id.optional(),
+  note: z.string().optional(),
   exerciseId: id,
   exerciseName: id,
   unit,
@@ -132,6 +135,23 @@ export function validateBackup(raw: unknown): Backup {
       });
     });
   }
+  const known = new Set(
+    [...BUILTIN_EXERCISES, ...data.customExercises].map((e) => e.id)
+  );
+  function include(exerciseId: string, label = exerciseId) {
+    if (known.has(exerciseId)) return;
+    data.customExercises.push(importedExercise(exerciseId, label));
+    known.add(exerciseId);
+  }
+  for (const s of data.sessions)
+    for (const e of s.entries) include(e.exerciseId, e.exerciseName);
+  for (const r of data.routines)
+    for (const e of r.items) include(e.exerciseId, e.exerciseName);
+  for (const key of [
+    ...data.favoriteExerciseIds,
+    ...Object.keys(data.restDurations),
+  ])
+    include(key);
   return data;
 }
 
@@ -156,7 +176,7 @@ export function csvExport(sessions: Session[]) {
             e.unit,
             set.reps,
             set.category,
-            s.note,
+            [s.note, e.note].filter(Boolean).join('\n'),
           ]
             .map((value) => {
               const field = String(value ?? '');

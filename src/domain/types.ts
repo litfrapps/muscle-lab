@@ -72,6 +72,7 @@ export interface SessionSet {
   id: string;
   exerciseEntryId: string;
   setOrder: number;
+  sourceSetNumber?: number;
   weight: number | null;
   reps: number | null;
   category: SetCategory;
@@ -81,6 +82,8 @@ export interface SessionSet {
 export interface ExerciseEntry {
   id: string;
   sessionId: string;
+  sourceLogId?: string;
+  note?: string;
   exerciseId: string;
   exerciseName: string;
   unit: WeightUnit;

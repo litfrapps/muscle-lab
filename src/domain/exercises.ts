@@ -1,4 +1,4 @@
-import { BUILTIN_EXERCISES } from './builtin-exercises.ts';
+import { BUILTIN_EXERCISES, RETIRED_EXERCISES } from './builtin-exercises.ts';
 import {
   MUSCLE_GROUPS,
   type CustomExerciseInput,
@@ -8,6 +8,33 @@ import {
 } from './types.ts';
 
 export { BUILTIN_EXERCISES, MUSCLE_GROUPS };
+
+export function importedExercise(id: string, label: string) {
+  const previous = RETIRED_EXERCISES.get(id);
+  const name = previous?.name ?? label;
+  const key = name.toLowerCase();
+  const primaryMuscle: MuscleGroup = /leg curl|deadlift/.test(key)
+    ? 'Hamstrings'
+    : /squat|leg press/.test(key)
+      ? 'Quads'
+      : /curl/.test(key)
+        ? 'Biceps'
+        : /press|fly/.test(key)
+          ? 'Chest'
+          : /row|pull/.test(key)
+            ? 'Back'
+            : 'Core';
+  return {
+    id,
+    name,
+    isCustom: true as const,
+    archivedAt: null,
+    isBodyweight: previous?.isBodyweight ?? /bodyweight/.test(key),
+    primaryMuscle: previous?.primaryMuscle ?? primaryMuscle,
+    secondaryMuscles: previous?.secondaryMuscles ?? [],
+    equipment: previous?.equipment ?? 'Other',
+  };
+}
 
 export const EQUIPMENT_OPTIONS: readonly EquipmentOption[] = [
   { id: 'flat-bench', label: 'Flat Bench' },

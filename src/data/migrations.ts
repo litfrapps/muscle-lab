@@ -1,4 +1,24 @@
+import { RETIRED_EXERCISES } from '../domain/builtin-exercises.ts';
+import type { Exercise } from '../domain/types.ts';
 import type { SqlExecutor, SqlQueryExecutor } from './types.ts';
+
+export async function insertCustomExercise(
+  txn: SqlQueryExecutor,
+  e: Exercise,
+  created: string
+) {
+  await txn.run('INSERT INTO custom_exercises VALUES(?,?,?,?,?,?,?,?,?)', [
+    e.id,
+    e.name,
+    e.primaryMuscle,
+    JSON.stringify(e.secondaryMuscles),
+    e.equipment,
+    Number(e.isBodyweight),
+    created,
+    created,
+    e.archivedAt,
+  ]);
+}
 
 export interface Migration {
   version: number;
@@ -119,6 +139,29 @@ CREATE TABLE routine_items(routine_id TEXT NOT NULL REFERENCES routines(id) ON D
       await txn.exec(
         `CREATE TABLE import_keys(source_key TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE);`
       );
+    },
+  },
+  {
+    version: 6,
+    name: 'retain-import-details-and-retired-exercises',
+    async up(txn) {
+      await txn.exec(`
+        ALTER TABLE exercise_entries ADD COLUMN source_log_id TEXT;
+        ALTER TABLE exercise_entries ADD COLUMN note TEXT;
+        ALTER TABLE session_sets ADD COLUMN source_set_number INTEGER;
+      `);
+      const used = await txn.getAll<{ exercise_id: string }>(`
+        SELECT exercise_id FROM exercise_entries
+        UNION SELECT exercise_id FROM routine_items
+        UNION SELECT exercise_id FROM favorite_exercises
+        UNION SELECT exercise_id FROM rest_durations
+        EXCEPT SELECT id FROM custom_exercises
+      `);
+      const now = new Date().toISOString();
+      for (const { exercise_id } of used) {
+        const ex = RETIRED_EXERCISES.get(exercise_id);
+        if (ex) await insertCustomExercise(txn, ex, now);
+      }
     },
   },
 ];

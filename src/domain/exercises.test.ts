@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BUILTIN_EXERCISES } from './builtin-exercises.ts';
+import { BUILTIN_EXERCISES, RETIRED_EXERCISES } from './builtin-exercises.ts';
 import {
   EQUIPMENT_OPTIONS,
   exerciseUsesEquipment,
@@ -17,11 +17,13 @@ function builtIn(id: string): Exercise {
   return exercise;
 }
 
-test('the built-in catalog contains 317 valid exercises with unique canonical IDs', () => {
-  assert.equal(BUILTIN_EXERCISES.length, 317);
-  assert.equal(new Set(BUILTIN_EXERCISES.map(({ id }) => id)).size, 317);
+test('the common catalog covers all muscles and preserves retired IDs for import', () => {
+  assert.equal(BUILTIN_EXERCISES.length, 120);
+  assert.deepEqual(new Set(BUILTIN_EXERCISES.map(e => e.primaryMuscle)), new Set(MUSCLE_GROUPS));
+  const all = [...BUILTIN_EXERCISES, ...RETIRED_EXERCISES.values()];
+  assert.equal(new Set(all.map(({ id }) => id)).size, 317);
 
-  for (const exercise of BUILTIN_EXERCISES) {
+  for (const exercise of all) {
     const { id, name, primaryMuscle, secondaryMuscles, isCustom, archivedAt } = exercise;
     assert.match(id, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
     assert.ok(name.trim(), `${id}: empty name`);
@@ -127,11 +129,6 @@ test('equipment options have unique IDs and match their equipment descriptions',
   assert.equal(exerciseUsesEquipment({ isBodyweight: true }, 'bodyweight'), true);
   assert.equal(exerciseUsesEquipment(null, 'bodyweight'), false);
   assert.equal(exerciseUsesEquipment(undefined, 'barbell'), false);
-});
-
-test('the catalog contains at least 20 kettlebell exercises', () => {
-  const count = BUILTIN_EXERCISES.filter((exercise) => exerciseUsesEquipment(exercise, 'kettlebell')).length;
-  assert.ok(count >= 20, `Found only ${count} kettlebell exercises`);
 });
 
 test('bodyweight classification honors flags, catalog lookups, and weighted names', () => {

@@ -26,7 +26,7 @@ import {
   type StartSessionInput,
   type WeightUnit,
 } from '../domain/types.ts';
-import { runMigrations } from './migrations.ts';
+import { insertCustomExercise, runMigrations } from './migrations.ts';
 import type {
   ListCustomExercisesOptions,
   MuscleLabRepository,
@@ -66,6 +66,8 @@ interface ExerciseEntryRow {
   session_id: string;
   exercise_id: string;
   exercise_name: string;
+  source_log_id: string | null;
+  note: string | null;
   unit: WeightUnit;
   entry_order: number;
 }
@@ -74,6 +76,7 @@ interface SessionSetRow {
   id: string;
   exercise_entry_id: string;
   set_order: number;
+  source_set_number: number | null;
   weight: number | null;
   reps: number | null;
   category: SetCategory;
@@ -117,6 +120,9 @@ function mapSetRow(row: SessionSetRow): SessionSet {
     id: row.id,
     exerciseEntryId: row.exercise_entry_id,
     setOrder: row.set_order,
+    ...(row.source_set_number != null && {
+      sourceSetNumber: row.source_set_number,
+    }),
     weight: row.weight,
     reps: row.reps,
     category: row.category,
@@ -169,7 +175,7 @@ async function hydrateSessions(
   const sessionPlaceholders = sessionIds.map(() => '?').join(', ');
 
   const entryRows = await query.getAll<ExerciseEntryRow>(
-    `SELECT id, session_id, exercise_id, exercise_name, unit, entry_order
+    `SELECT *
      FROM exercise_entries
      WHERE session_id IN (${sessionPlaceholders})
      ORDER BY entry_order ASC, id ASC;`,
@@ -181,7 +187,7 @@ async function hydrateSessions(
     const entryIds = entryRows.map((row) => row.id);
     const entryPlaceholders = entryIds.map(() => '?').join(', ');
     const setRows = await query.getAll<SessionSetRow>(
-      `SELECT id, exercise_entry_id, set_order, weight, reps, category, completed
+      `SELECT *
        FROM session_sets
        WHERE exercise_entry_id IN (${entryPlaceholders})
        ORDER BY set_order ASC, id ASC;`,
@@ -202,6 +208,8 @@ async function hydrateSessions(
       sessionId: row.session_id,
       exerciseId: row.exercise_id,
       exerciseName: row.exercise_name,
+      ...(row.source_log_id && { sourceLogId: row.source_log_id }),
+      ...(row.note != null && { note: row.note }),
       unit: row.unit,
       entryOrder: row.entry_order,
       sets: setsByEntryId.get(row.id) ?? [],
@@ -241,14 +249,14 @@ async function readEntryById(
   entryId: string
 ): Promise<ExerciseEntry | null> {
   const row = await query.getFirst<ExerciseEntryRow>(
-    `SELECT id, session_id, exercise_id, exercise_name, unit, entry_order
+    `SELECT *
      FROM exercise_entries
      WHERE id = ?;`,
     [entryId]
   );
   if (!row) return null;
   const setRows = await query.getAll<SessionSetRow>(
-    `SELECT id, exercise_entry_id, set_order, weight, reps, category, completed
+    `SELECT *
      FROM session_sets
      WHERE exercise_entry_id = ?
      ORDER BY set_order ASC, id ASC;`,
@@ -259,6 +267,8 @@ async function readEntryById(
     sessionId: row.session_id,
     exerciseId: row.exercise_id,
     exerciseName: row.exercise_name,
+    ...(row.source_log_id && { sourceLogId: row.source_log_id }),
+    ...(row.note != null && { note: row.note }),
     unit: row.unit,
     entryOrder: row.entry_order,
     sets: setRows.map(mapSetRow),
@@ -306,17 +316,7 @@ async function insertData(
   const now = Date.now();
   for (const [i, e] of data.customExercises.entries()) {
     const created = new Date(now - i).toISOString();
-    await txn.run('INSERT INTO custom_exercises VALUES(?,?,?,?,?,?,?,?,?)', [
-      e.id,
-      e.name,
-      e.primaryMuscle,
-      JSON.stringify(e.secondaryMuscles),
-      e.equipment,
-      Number(e.isBodyweight),
-      created,
-      created,
-      e.archivedAt,
-    ]);
+    await insertCustomExercise(txn, e, created);
   }
   for (const r of data.routines) await writeRoutine(txn, r);
   for (const s of data.sessions) {
@@ -372,16 +372,18 @@ async function removeEntries(txn: SqlQueryExecutor, id: string) {
 
 async function insertEntries(txn: SqlQueryExecutor, entries: ExerciseEntry[]) {
   for (const e of entries) {
-    await txn.run('INSERT INTO exercise_entries VALUES(?,?,?,?,?,?)', [
+    await txn.run('INSERT INTO exercise_entries VALUES(?,?,?,?,?,?,?,?)', [
       e.id,
       e.sessionId,
       e.exerciseId,
       e.exerciseName,
       e.unit,
       e.entryOrder,
+      e.sourceLogId ?? null,
+      e.note ?? null,
     ]);
     for (const s of e.sets)
-      await txn.run('INSERT INTO session_sets VALUES(?,?,?,?,?,?,?)', [
+      await txn.run('INSERT INTO session_sets VALUES(?,?,?,?,?,?,?,?)', [
         s.id,
         e.id,
         s.setOrder,
@@ -389,6 +391,7 @@ async function insertEntries(txn: SqlQueryExecutor, entries: ExerciseEntry[]) {
         s.reps,
         s.category,
         Number(s.completed),
+        s.sourceSetNumber ?? null,
       ]);
   }
 }
@@ -523,36 +526,14 @@ export function createSqliteRepository(
 
     async createCustomExercise(input: CustomExerciseInput) {
       await ensureInit();
-      const normalized = validateCustomExerciseInput(input);
-      const id = nextId('custom');
-      const now = new Date().toISOString();
-
-      await executor.run(
-        `INSERT INTO custom_exercises (
-          id, name, primary_muscle, secondary_muscles_json, equipment, is_bodyweight, created_at, updated_at, archived_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL);`,
-        [
-          id,
-          normalized.name,
-          normalized.primaryMuscle,
-          JSON.stringify(normalized.secondaryMuscles),
-          normalized.equipment,
-          normalized.isBodyweight ? 1 : 0,
-          now,
-          now,
-        ]
-      );
-
-      return {
-        id,
-        name: normalized.name,
-        primaryMuscle: normalized.primaryMuscle,
-        secondaryMuscles: normalized.secondaryMuscles,
-        equipment: normalized.equipment,
-        isBodyweight: normalized.isBodyweight,
+      const exercise = {
+        ...validateCustomExerciseInput(input),
+        id: nextId('custom'),
         isCustom: true,
         archivedAt: null,
       };
+      await insertCustomExercise(executor, exercise, new Date().toISOString());
+      return exercise;
     },
 
     async updateCustomExercise(id: string, input: CustomExerciseInput) {
@@ -1037,7 +1018,7 @@ export function createSqliteRepository(
       await ensureInit();
       return executor.withTransaction(async (txn) => {
         const existing = await txn.getFirst<SessionSetRow>(
-          `SELECT id, exercise_entry_id, set_order, weight, reps, category, completed
+          `SELECT *
            FROM session_sets
            WHERE id = ?;`,
           [setId]
@@ -1070,9 +1051,7 @@ export function createSqliteRepository(
         );
 
         return {
-          id: existing.id,
-          exerciseEntryId: existing.exercise_entry_id,
-          setOrder: existing.set_order,
+          ...mapSetRow(existing),
           weight: nextWeight,
           reps: nextReps,
           category: nextCategory,
