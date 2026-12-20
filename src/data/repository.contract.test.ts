@@ -666,14 +666,15 @@ function repositoryContract(
       };
       assert.deepEqual(await repository.getActiveSession(), compacted);
       const note = 'Keep the same tempo.\nPause at the bottom.';
-      assert.deepEqual(await repository.updateSessionNote(active.id, note), {
-        ...compacted,
-        note,
-      });
+      await repository.updateSessionNote(active.id, note);
       assert.deepEqual(await repository.getActiveSession(), {
         ...compacted,
         note,
       });
+      await assert.rejects(
+        repository.updateSessionNote('missing-session', 'x'),
+        /session not found/i
+      );
     });
 
     test('finishes only after a Set is completed and saves the compacted Session to history', async (context) => {

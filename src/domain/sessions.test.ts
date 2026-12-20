@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import {
   formatElapsedDuration,
   getElapsedSeconds,
-  isSetCompleteable,
   nextSetCategory,
   parseRepsInput,
   parseWeightInput,
@@ -75,22 +74,6 @@ test('validateSetState rejects invalid categories and invalid values even on inc
     () => validateSetState({ ...incomplete, category: 'other' as SetCategory }),
     /invalid set category/i,
   );
-});
-
-test('isSetCompleteable treats a blank bodyweight load as zero and still requires valid reps', () => {
-  assert.equal(isSetCompleteable(validSet), true);
-  assert.equal(isSetCompleteable({ weight: 0, reps: 8 }), true);
-  assert.equal(isSetCompleteable({ weight: null, reps: 8 }), false);
-  assert.equal(isSetCompleteable({ weight: null, reps: 8 }, true), true);
-
-  for (const weight of [-1, Infinity, NaN]) {
-    assert.equal(isSetCompleteable({ weight, reps: 8 }), false, String(weight));
-    assert.equal(isSetCompleteable({ weight, reps: 8 }, true), false, String(weight));
-  }
-  for (const reps of [null, 0, -1, 8.5, Number.MAX_SAFE_INTEGER + 1]) {
-    assert.equal(isSetCompleteable({ weight: 0, reps }), false, String(reps));
-    assert.equal(isSetCompleteable({ weight: null, reps }, true), false, String(reps));
-  }
 });
 
 test('formatElapsedDuration pads minutes and seconds, adds hours, and clamps negatives', () => {

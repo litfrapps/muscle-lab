@@ -68,7 +68,7 @@ export interface MuscleLabRepository {
   deleteCompletedSession(id: string): Promise<void>;
   listCompletedSessions(): Promise<Session[]>;
   startActiveSession(input?: StartSessionInput): Promise<Session>;
-  updateSessionNote(sessionId: string, note: string): Promise<Session>;
+  updateSessionNote(sessionId: string, note: string): Promise<void>;
   addExerciseEntry(
     sessionId: string,
     input: AddExerciseEntryInput

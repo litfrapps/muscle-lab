@@ -8,7 +8,11 @@ import {
 } from '../domain/routines.ts';
 import { validateRest, type RestTimer } from '../domain/rest.ts';
 import { validateCustomExerciseInput } from '../domain/exercises.ts';
-import { validateSetState } from '../domain/sessions.ts';
+import {
+  validateSetState,
+  validateSettingsUpdate,
+  validateWeightUnit,
+} from '../domain/sessions.ts';
 import {
   DEFAULT_SETTINGS,
   type AddExerciseEntryInput,
@@ -65,41 +69,6 @@ function cloneSession(session: Session): Session {
   return {
     ...session,
     entries: session.entries.map(cloneEntry),
-  };
-}
-
-function validateWeightUnit(unit: WeightUnit): WeightUnit {
-  if (unit !== 'kg' && unit !== 'lbs') {
-    throw new Error(`Invalid weight unit: ${String(unit)}`);
-  }
-  return unit;
-}
-
-function validateSettingsUpdate(
-  current: AppSettings,
-  patch: Partial<AppSettings>
-): AppSettings {
-  const preferredUnit = validateWeightUnit(
-    patch.preferredUnit ?? current.preferredUnit
-  );
-
-  const defaultRestSeconds =
-    patch.defaultRestSeconds ?? current.defaultRestSeconds;
-  if (
-    !Number.isInteger(defaultRestSeconds) ||
-    defaultRestSeconds <= 0 ||
-    defaultRestSeconds > 3600
-  ) {
-    throw new Error(
-      'Default rest duration must be a positive integer up to 3600 seconds.'
-    );
-  }
-
-  return {
-    preferredUnit,
-    defaultRestSeconds,
-    soundEnabled: patch.soundEnabled ?? current.soundEnabled,
-    hapticsEnabled: patch.hapticsEnabled ?? current.hapticsEnabled,
   };
 }
 
@@ -431,7 +400,6 @@ export function createMemoryRepository(
         throw new Error(`Session not found: ${sessionId}`);
       }
       session.note = note;
-      return cloneSession(session);
     },
 
     async addExerciseEntry(sessionId: string, input: AddExerciseEntryInput) {

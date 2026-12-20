@@ -8,7 +8,11 @@ import {
 } from '../domain/routines.ts';
 import { validateRest, type RestTimer } from '../domain/rest.ts';
 import { validateCustomExerciseInput } from '../domain/exercises.ts';
-import { validateSetState } from '../domain/sessions.ts';
+import {
+  validateSetState,
+  validateSettingsUpdate,
+  validateWeightUnit,
+} from '../domain/sessions.ts';
 import {
   DEFAULT_SETTINGS,
   type AddExerciseEntryInput,
@@ -127,41 +131,6 @@ function mapSetRow(row: SessionSetRow): SessionSet {
     reps: row.reps,
     category: row.category,
     completed: row.completed === 1,
-  };
-}
-
-function validateWeightUnit(unit: WeightUnit): WeightUnit {
-  if (unit !== 'kg' && unit !== 'lbs') {
-    throw new Error(`Invalid weight unit: ${String(unit)}`);
-  }
-  return unit;
-}
-
-function validateSettingsUpdate(
-  current: AppSettings,
-  patch: Partial<AppSettings>
-): AppSettings {
-  const preferredUnit = validateWeightUnit(
-    patch.preferredUnit ?? current.preferredUnit
-  );
-
-  const defaultRestSeconds =
-    patch.defaultRestSeconds ?? current.defaultRestSeconds;
-  if (
-    !Number.isInteger(defaultRestSeconds) ||
-    defaultRestSeconds <= 0 ||
-    defaultRestSeconds > 3600
-  ) {
-    throw new Error(
-      'Default rest duration must be a positive integer up to 3600 seconds.'
-    );
-  }
-
-  return {
-    preferredUnit,
-    defaultRestSeconds,
-    soundEnabled: patch.soundEnabled ?? current.soundEnabled,
-    hapticsEnabled: patch.hapticsEnabled ?? current.hapticsEnabled,
   };
 }
 
@@ -421,7 +390,7 @@ export function createSqliteRepository(
     }
     return {
       preferredUnit: row.preferred_unit,
-      defaultRestSeconds: row.default_rest_seconds,
+      defaultRestSeconds: Math.min(3600, Math.max(1, row.default_rest_seconds)),
       soundEnabled: row.sound_enabled === 1,
       hapticsEnabled: row.haptics_enabled === 1,
     };
@@ -781,7 +750,7 @@ export function createSqliteRepository(
 
     async updateSessionNote(sessionId: string, note: string) {
       await ensureInit();
-      return executor.withTransaction(async (txn) => {
+      await executor.withTransaction(async (txn) => {
         const result = await txn.run(
           'UPDATE sessions SET note = ? WHERE id = ?;',
           [note, sessionId]
@@ -789,11 +758,6 @@ export function createSqliteRepository(
         if (result.changes === 0) {
           throw new Error(`Session not found: ${sessionId}`);
         }
-        const updated = await readSessionById(txn, sessionId);
-        if (!updated) {
-          throw new Error(`Session not found: ${sessionId}`);
-        }
-        return updated;
       });
     },
 

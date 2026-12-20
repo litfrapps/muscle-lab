@@ -1,8 +1,9 @@
 import {
   SET_CATEGORIES,
+  type AppSettings,
   type Session,
-  type SessionSet,
   type SetCategory,
+  type WeightUnit,
 } from './types.ts';
 
 const SET_CATEGORY_SET = new Set<string>(SET_CATEGORIES);
@@ -37,8 +38,43 @@ export function nextSetCategory(current: SetCategory): SetCategory {
   return SET_CATEGORIES[(index + 1) % SET_CATEGORIES.length];
 }
 
-export function isValidSetCategory(value: unknown): value is SetCategory {
+function isValidSetCategory(value: unknown): value is SetCategory {
   return typeof value === 'string' && SET_CATEGORY_SET.has(value);
+}
+
+export function validateWeightUnit(unit: WeightUnit): WeightUnit {
+  if (unit !== 'kg' && unit !== 'lbs') {
+    throw new Error(`Invalid weight unit: ${String(unit)}`);
+  }
+  return unit;
+}
+
+export function validateSettingsUpdate(
+  current: AppSettings,
+  patch: Partial<AppSettings>
+): AppSettings {
+  const preferredUnit = validateWeightUnit(
+    patch.preferredUnit ?? current.preferredUnit
+  );
+
+  const defaultRestSeconds =
+    patch.defaultRestSeconds ?? current.defaultRestSeconds;
+  if (
+    !Number.isInteger(defaultRestSeconds) ||
+    defaultRestSeconds <= 0 ||
+    defaultRestSeconds > 3600
+  ) {
+    throw new Error(
+      'Default rest duration must be a positive integer up to 3600 seconds.'
+    );
+  }
+
+  return {
+    preferredUnit,
+    defaultRestSeconds,
+    soundEnabled: patch.soundEnabled ?? current.soundEnabled,
+    hapticsEnabled: patch.hapticsEnabled ?? current.hapticsEnabled,
+  };
 }
 
 export function validateSetState(state: {
@@ -68,21 +104,6 @@ export function validateSetState(state: {
   if (state.completed && (state.weight === null || state.reps === null)) {
     throw new Error('Completed Sets must have valid weight and reps.');
   }
-}
-
-export function isSetCompleteable(
-  set: Pick<SessionSet, 'weight' | 'reps'>,
-  isBodyweight: boolean = false
-): boolean {
-  const effectiveWeight = set.weight === null && isBodyweight ? 0 : set.weight;
-  return (
-    effectiveWeight !== null &&
-    Number.isFinite(effectiveWeight) &&
-    effectiveWeight >= 0 &&
-    set.reps !== null &&
-    Number.isSafeInteger(set.reps) &&
-    set.reps >= 1
-  );
 }
 
 export function formatElapsedDuration(totalSeconds: number): string {
