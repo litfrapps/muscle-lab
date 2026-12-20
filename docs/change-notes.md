@@ -8,6 +8,8 @@
 
 **Verified.** Type-check, lint and 83 tests passed. The SQLite and memory tests check that the routine list starts empty and saved routines can still be edited and launched. Device verification is pending.
 
+**2026-12-21 follow-up.** The user requested a push to GitHub. The ten project commits through `54e74bf` are on `main`. Design assets and references remain local.
+
 ## 2026-12-21 — Trim Exercises and verify Hypertrophy Lab imports
 
 **User request.** Remove the CUSTOM tag in reference 02, keep common exercises in the library, and list newly created custom exercises after imports. Check Hypertrophy Lab exports against the supplied backup and verify the workout history in Muscle Lab.
