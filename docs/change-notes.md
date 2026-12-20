@@ -1,5 +1,57 @@
 # Muscle Lab change notes
 
+## 2026-12-21 — Routine exercise drag handle and trash remove button
+
+**User request.** Update the New/Edit Routine modal (reference `06.jpg`) to put a drag/reposition handle on the left, keep `− N Sets +` centered in the middle, and convert Remove to an icon button on the right (choosing X or trash).
+
+**Implemented.**
+- Replaced the `↑` and `Remove` buttons in `src/components/Routines.tsx` with a left `GripVertical` drag handle (built with `PanResponder`, locking sheet scroll during drag and deferring reorder until release) and a right `Trash2` icon button (matching `ActiveSessionView`, `ExerciseEntryCard`, and `SetRow`, since `X` is used for closing modals and clearing search).
+- Centered the `− N Sets +` stepper in a single non-wrapping row sized to fit down to 320 px width (44 px minimum touch targets, neutral charcoal button with danger icon color per `DESIGN.md`).
+- Added an optional `scrollEnabled` prop to `Sheet` in `src/components/Controls.tsx` so dragging locks the modal `ScrollView`.
+
+**Verified.** `npm run type-check`, `npm run lint`, and `npm test` (87 tests) passed. Browser verification at `http://localhost:8082` was blocked because Chrome remote debugging (`DevToolsActivePort`) was unavailable; manual browser and physical Android drag testing are pending.
+
+## 2026-12-21 — Fix Ponytail audit nice-to-haves
+
+**User request.** Fix the nice-to-have items (13–15) from `/ponytail-audit`.
+
+**Implemented.**
+- Loaded `repository.getFavoriteExerciseIds()` in `src/components/SessionDetail.tsx` and passed them to `ExercisePickerModal` so starred favorites appear when editing completed sessions (item 14).
+- Cleared `dbPromise` on rejection in `src/data/expo-sqlite-executor.ts` and added `retry` recovery in `RepositoryProvider`/`ActiveSessionProvider` so transient SQLite startup failures can recover all consumers (item 15).
+- Item 13 (stale timer flash on new workouts) was already resolved by keying `ActiveSessionView` on `activeSession.id` in the previous change.
+
+**Pre-push review fixes.** Kept pending session notes until writes succeed and awaited in-flight saves before Finish; serialized `updateSessionNote` through SQLite's transaction queue; made mixed-unit `recentPRs` independent of entry order (ignoring warmup-only units); restricted blur snap-back in `SetRow` to completed sets; bounded native `Animated.timing` rest-bar updates to 450 ms ticks from `useRemaining`; and clamped legacy `defaultRestSeconds` reads to `1–3600` (with Settings `−15s` clamping down into range).
+
+**Verified.** `npm run type-check`, `npm run lint`, and `npm test` (87 tests) passed. Browser QA at `http://localhost:8082` (390×844) confirmed all 5 seeded favorites appear at the top with gold stars and under the Favorites filter inside Progress → Edit Session → Add Exercise with zero console errors. Physical Android testing of SQLite open recovery is pending.
+
+## 2026-12-21 — Fix 5 Ponytail audit should-fixes
+
+**User request.** Fix all 5 should-fix items (8–12) identified by `/ponytail-audit`.
+
+**Implemented.**
+- Removed direct dependencies on `react-native-gesture-handler`, `react-native-reanimated`, and `react-native-worklets`: replaced `GestureHandlerRootView` with `View` in `src/app/_layout.tsx` and replaced Reanimated in `src/components/RestControls.tsx` with built-in `Animated.timing` (respecting reduced motion via `AccessibilityInfo`). Note: transitive resolution via Expo Router's drawer layout remains in `package-lock.json` and Android autolinking.
+- Made `updateSessionNote` return `Promise<void>` with a direct SQL `UPDATE` (no transaction or 3-table re-hydration) and debounced Session note saves (`300 ms`, flushing on blur, unmount, and before Finish; canceled on Discard).
+- Moved duplicated `validateWeightUnit` and `validateSettingsUpdate` into `src/domain/sessions.ts` and imported them in both `sqlite-repository.ts` and `memory-repository.ts`.
+- Split the live Active Session logger out of `src/app/(tabs)/workout.tsx` into `src/components/ActiveSessionView.tsx` keyed by `activeSession.id`, initializing `elapsedSeconds` from `session.startedAt` so new sessions start at `00:00`.
+- Deleted dead `isSetCompleteable` (and its test) and un-exported `isValidSetCategory` in `src/domain/sessions.ts`.
+
+**Verified.** `npm run type-check`, `npm run lint`, and `npm test` (87 tests) passed. Exported both web and Android Expo bundles cleanly without the three removed native packages. Verified Workout start timer, Rest Timer shrinking progress bar, immediate Finish flushing a typed Session note (`Tempo 3-1-1 pause`) into Progress, and desktop layout at `http://localhost:8082` with zero console errors or `useNativeDriver` warnings. Physical Android testing is pending.
+
+## 2026-12-21 — Fix 7 Ponytail audit must-fixes
+
+**User request.** Fix all 7 must-fix items identified by `/ponytail-audit`.
+
+**Implemented.**
+- Kept archived custom exercises in `WorkoutScreen`'s lookup map via `listCustomExercises({ includeArchived: true })` so existing routines and active sessions retain muscle labels and bodyweight behavior (`ExercisePickerModal` still hides archived items).
+- Synced invalid or blank completed-set inputs back to saved `set.weight`/`set.reps` on blur and before uncompleting in `SetRow`.
+- Lowercased CSV `Unit` values with a clean `Invalid CSV weight unit.` error, and rounded/clamped Hevy `end_time - start_time` durations to nonnegative integer seconds in `legacy.ts`.
+- Surfaced startup storage and repository load errors in a global alert banner from `ActiveSessionProvider` (removing the duplicate error banner in `ExercisesScreen`).
+- Rewrote `recentPRs` in `volume.ts` as a single oldest-to-newest pass with per-exercise best tracking in both `kg` and `lbs`, grouping repeated entries per session and returning up to the 3 newest PRs.
+- Aligned the 3600s `defaultRestSeconds` cap in `validateBackup` (`.max(3600)`) and disabled/clamped the Settings `+15s` button at `3600`.
+- Excluded archived custom exercises from the `Exercises` subtitle favorite count so it matches the Favorites filter.
+
+**Verified.** Added unit tests in `src/domain/backup.test.ts` and `src/domain/volume.test.ts`. `npm run type-check`, `npm run lint`, and `npm test` (88 tests) passed. Verified Home, Workout (completed-set clear/decimal blur and direct uncomplete snap-back), Exercises (archive favorite count), Settings (`+15s`/`−15s`), and desktop layout at `http://localhost:8082` with zero console or storage errors. Physical Android testing is pending.
+
 ## 2026-12-21 — Implement Muscle coverage on Home
 
 **User request.** Implement the approved B map and C rows with the revised spacing and shared focus colors, commit the changes separately and push to GitHub.
