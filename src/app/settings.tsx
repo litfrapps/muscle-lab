@@ -62,11 +62,16 @@ export default function SettingsScreen() {
           <Action
             label="−15s"
             disabled={seconds <= 15}
-            onPress={() => update({ defaultRestSeconds: seconds - 15 })}
+            onPress={() =>
+              update({ defaultRestSeconds: Math.min(3600, seconds - 15) })
+            }
           />
           <Action
             label="+15s"
-            onPress={() => update({ defaultRestSeconds: seconds + 15 })}
+            disabled={seconds >= 3600}
+            onPress={() =>
+              update({ defaultRestSeconds: Math.min(3600, seconds + 15) })
+            }
           />
         </View>
         <Action

@@ -74,6 +74,7 @@ test('V2 requires the version, valid settings and a single Active Session', () =
   for (const bad of [
     { version: 1 },
     { settings: { ...DEFAULT_SETTINGS, hapticsEnabled: 1 } },
+    { settings: { ...DEFAULT_SETTINGS, defaultRestSeconds: 3601 } },
     { restDurations: { x: -1 } },
     { sessions: [{}] },
   ])
@@ -115,6 +116,47 @@ test('Hevy and Strong headers, alias matching, RFC 4180 quoting and scoped dupli
   assert.equal(planLegacy(json.replace('60', '90'), b).duplicates, 1);
   assert.throws(() => csvRows('"bad'));
 });
+test('CSV normalizes uppercase units, rejects unknown units cleanly, and rounds/clamps end-time durations', () => {
+  const header = 'Date,Workout ID,Exercise Name,Set Order,Weight,Unit,Reps';
+  const csv = [
+    header,
+    `${date},U,Bench Press,1,80,KG,8`,
+    `${date},U,Bench Press,2,175,LBS,8`,
+    `${date},U,Bench Press,3,180,LB,6`,
+  ].join('\n');
+  const units = planLegacy(csv, empty).sessions[0].entries.map((e) => e.unit);
+  assert.deepEqual(units, ['kg', 'lbs']);
+  assert.throws(
+    () =>
+      planLegacy(
+        [header, `${date},U,Bench Press,1,10,stone,5`].join('\n'),
+        empty
+      ),
+    (err: unknown) =>
+      err instanceof Error &&
+      err.name === 'Error' &&
+      err.message === 'Invalid CSV weight unit.'
+  );
+  const hevyHeader =
+    'title,start_time,end_time,exercise_title,set_type,weight_kg,reps';
+  const rounded = planLegacy(
+    [
+      hevyHeader,
+      'Push,2026-12-01T10:00:00.500Z,2026-12-01T10:30:00.000Z,Bench Press (Barbell),normal,80,8',
+    ].join('\n'),
+    empty
+  );
+  assert.equal(rounded.sessions[0].durationSeconds, 1800);
+  const clamped = planLegacy(
+    [
+      hevyHeader,
+      'Push,2026-12-01T10:30:00.000Z,2026-12-01T10:29:00.000Z,Bench Press (Barbell),normal,80,8',
+    ].join('\n'),
+    empty
+  );
+  assert.equal(clamped.sessions[0].durationSeconds, 0);
+});
+
 test('Unmapped names reuse normalized Custom Exercises', () => {
   const csv =
     'Date,Exercise Name,Weight,Reps\n' + date + ',Unusual Press,80,10';

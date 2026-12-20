@@ -132,7 +132,7 @@ function fromCsv(text: string) {
     const end = get('end time');
     const duration = raw.match(/^(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+)s)?$/);
     const durationSeconds = end
-      ? (+timestamp(end) - Date.parse(date)) / 1000
+      ? Math.max(0, Math.round((+timestamp(end) - Date.parse(date)) / 1000))
       : !raw
         ? null
         : duration
@@ -162,10 +162,12 @@ function fromCsv(text: string) {
           : 'working';
     const weightCol = header.findIndex((v) => /^weight( |$)/.test(v));
     if (weightCol < 0) throw Error('Missing weight column.');
-    const loggedUnit = unit.parse(
-      get('unit').replace(/^lb$/, 'lbs') ||
+    const parsedUnit = unit.safeParse(
+      get('unit').toLowerCase().replace(/^lb$/, 'lbs') ||
         (header[weightCol].includes('lb') ? 'lbs' : 'kg')
     );
+    if (!parsedUnit.success) throw Error('Invalid CSV weight unit.');
+    const loggedUnit = parsedUnit.data;
     let log = s.logs.at(-1);
     // shortcut: CSV has no log IDs, use JSON to distinguish consecutive one-set logs.
     if (

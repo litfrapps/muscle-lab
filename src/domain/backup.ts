@@ -69,7 +69,7 @@ const schema = z.strictObject({
   exportedAt: date,
   settings: z.strictObject({
     preferredUnit: unit,
-    defaultRestSeconds: positive,
+    defaultRestSeconds: positive.max(3600),
     soundEnabled: z.boolean(),
     hapticsEnabled: z.boolean(),
   }),
