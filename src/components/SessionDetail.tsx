@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { TextInput, Text, View } from 'react-native';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { useRepository } from '@/data/RepositoryProvider';
@@ -41,7 +41,21 @@ export function SessionDetail({
   const [editing, setEditing] = useState(false);
   const [deleting, confirm] = useState(false);
   const [picker, pick] = useState(false);
+  const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    void repository
+      .getFavoriteExerciseIds()
+      .then((ids) => {
+        if (active) setFavoriteIds(ids);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [repository]);
   const { entries } = draft;
   function replace(entry: ExerciseEntry) {
     edit({
@@ -63,7 +77,7 @@ export function SessionDetail({
     return (
       <ExercisePickerModal
         visible
-        favoriteIds={[]}
+        favoriteIds={favoriteIds}
         customExercises={Array.from(catalog.values()).filter(
           (e) => e.isCustom && !e.archivedAt
         )}
