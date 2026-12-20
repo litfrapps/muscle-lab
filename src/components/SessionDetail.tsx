@@ -124,6 +124,7 @@ export function SessionDetail({
           <Text style={ui.label}>
             {entry.exerciseName} · {entry.unit}
           </Text>
+          {!!entry.note && <Text style={ui.meta}>{entry.note}</Text>}
           {entry.sets.map((set) =>
             editing ? (
               <SetRow

@@ -56,6 +56,77 @@ function repositoryContract(
   createRepository: (context: TestContext) => MuscleLabRepository
 ) {
   describe(name, () => {
+    test('v1 retains log details, repeated numbers and retired exercise history through v2', async (context) => {
+      const repo = createRepository(context);
+      const exerciseId = 'dragon-flag';
+      const log = {
+        id: 'log-a',
+        sessionId: 'workout',
+        exerciseId,
+        exerciseName: 'Dragon Flag',
+        unit: 'kg',
+        notes: 'Slow negative',
+        sets: [
+          { setNumber: 1, weight: 0, reps: 9, category: 'working' },
+          { setNumber: 1, weight: 0, reps: 6, category: 'failure' },
+        ],
+      };
+      const text = JSON.stringify({
+        version: 1,
+        totalSessions: 1,
+        totalRoutines: 1,
+        sessions: [
+          {
+            id: 'workout',
+            date: startedAt,
+            durationSeconds: 127,
+            routineName: 'Core',
+            notes: 'Evening',
+            logs: [log, { ...log, id: 'log-b' }],
+          },
+        ],
+        routines: [{ name: 'Core', exerciseIds: [exerciseId, 'svend-press'] }],
+      });
+      const result = await repo.legacyImport(text, true);
+      assert.deepEqual(
+        result.customExercises.map((e) => e.id),
+        [exerciseId, 'svend-press']
+      );
+      assert.equal(result.customExercises[0].isBodyweight, true);
+      assert.equal(
+        result.routines[0].items[1].exerciseName,
+        'Plate Svend Press'
+      );
+      const backup = await repo.exportBackup();
+      await repo.restoreBackup(JSON.parse(JSON.stringify(backup)));
+      const [s] = await repo.listCompletedSessions();
+      assert.equal(s.routineName, 'Core');
+      assert.equal(s.note, 'Evening');
+      assert.equal(s.durationSeconds, 127);
+      assert.deepEqual(
+        s.entries.map((e) => e.sourceLogId),
+        ['log-a', 'log-b']
+      );
+      for (const entry of s.entries) {
+        assert.equal(entry.exerciseName, log.exerciseName);
+        assert.equal(entry.note, log.notes);
+        assert.equal(entry.exerciseId, exerciseId);
+        assert.deepEqual(
+          entry.sets.map(({ sourceSetNumber, weight, reps, category }) => ({
+            setNumber: sourceSetNumber,
+            weight,
+            reps,
+            category,
+          })),
+          log.sets
+        );
+      }
+      const again = await repo.legacyImport(text, true);
+      assert.equal(again.duplicates, 1);
+      assert.equal(again.customExercises.length, 0);
+      assert.equal(again.routines.length, 0);
+    });
+
     test('old native backups recover missing exercise definitions by ID exactly once', async (context) => {
       const repo = createRepository(context);
       const active = await repo.startActiveSession();

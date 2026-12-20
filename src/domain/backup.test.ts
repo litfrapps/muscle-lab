@@ -6,6 +6,59 @@ import { DEFAULT_SETTINGS } from './types.ts';
 
 const empty = { customExercises: [], importKeys: [], routines: [] };
 const date = '2025-03-01T10:00:00.000Z';
+test('Hypertrophy Lab CSV retains duration, original exercise ID and distinct repeated logs', () => {
+  const header =
+    'Date,Workout ID,Duration (Seconds),Exercise ID,Exercise Name,Set Order,Weight,Unit,Reps,Category,Notes';
+  const rows = [1, 2, 1, 2].map(
+    (n) => `${date},A,180,dragon-flag,Dragon Flag,${n},0,lbs,8,working,Evening`
+  );
+  const plan = planLegacy([header, ...rows].join('\r\n'), empty);
+  const [session] = plan.sessions;
+  assert.equal(session.durationSeconds, 180);
+  assert.equal(session.note, 'Evening');
+  assert.deepEqual(
+    session.entries.map((e) => e.sets.length),
+    [2, 2]
+  );
+  assert.equal(plan.customExercises.length, 1);
+  assert.equal(plan.customExercises[0].id, 'dragon-flag');
+  assert.equal(plan.customExercises[0].primaryMuscle, 'Core');
+  const separate = [
+    header,
+    rows[0],
+    rows[1],
+    rows[2].replace('Evening', 'Tempo'),
+  ].join('\n');
+  assert.deepEqual(
+    planLegacy(separate, empty).sessions[0].entries.map((e) => e.note),
+    ['Evening', 'Tempo']
+  );
+});
+
+test('v1 rejects incomplete totals and logs linked to another session', () => {
+  const session = {
+    id: 'A',
+    date,
+    logs: [
+      {
+        sessionId: 'B',
+        exerciseName: 'Squat',
+        sets: [{ weight: 60, reps: 8 }],
+      },
+    ],
+  };
+  for (const invalid of [
+    { totalSessions: 1 },
+    { totalRoutines: 1 },
+    { sessions: [session] },
+  ])
+    assert.throws(() =>
+      planLegacy(
+        JSON.stringify({ version: 1, sessions: [], ...invalid }),
+        empty
+      )
+    );
+});
 test('V2 requires the version, valid settings and a single Active Session', () => {
   const data = {
     ...empty,
