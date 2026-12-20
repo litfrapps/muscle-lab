@@ -1,11 +1,17 @@
 import {
+  calculateE1RM,
   convertWeight,
   qualifies,
   personalRecords,
-  previousBest,
-  exerciseHistory,
 } from './progression.ts';
-import { MUSCLE_GROUPS, type Exercise, type Session, type WeightUnit } from './types.ts';
+import {
+  MUSCLE_GROUPS,
+  type Exercise,
+  type ExerciseEntry,
+  type Session,
+  type SessionSet,
+  type WeightUnit,
+} from './types.ts';
 
 export function weekSessions(history: Session[], now: Date) {
   return coverageSessions(history, 'This week', now);
@@ -99,28 +105,109 @@ export function effectiveVolume(week: Session[], catalog: Map<string, Exercise>)
 }
 
 export function recentPRs(history: Session[], catalog: Map<string, Exercise>) {
-  const highlights: string[] = [];
-  for (const [i, s] of history.entries()) {
-    for (const entry of s.entries) {
-      const bw = catalog.get(entry.exerciseId)?.isBodyweight ?? false;
-      const best = previousBest(
-        exerciseHistory(history.slice(i + 1), entry.exerciseId),
-        entry.unit
-      );
-      const prs = personalRecords(entry.sets, best, bw);
-      for (const set of entry.sets) {
-        if (prs.has(set.id))
-          highlights.push(
-            [
-              entry.exerciseName,
-              prs.get(set.id),
-              bw
-                ? set.reps + ' reps'
-                : set.weight + ' ' + entry.unit + ' × ' + set.reps,
-            ].join(' · ')
-          );
-        if (highlights.length === 3) return highlights;
+  const ordered = history
+    .filter((s) => s.status === 'completed')
+    .reverse()
+    .sort(
+      (a, b) =>
+        Date.parse(a.completedAt ?? a.startedAt) -
+        Date.parse(b.completedAt ?? b.startedAt)
+    );
+  const bestByExercise = new Map<
+    string,
+    Record<WeightUnit, { weight: number; e1rm: number; reps: number }>
+  >();
+  const bySession: string[][] = [];
+
+  for (const session of ordered) {
+    const groups = new Map<string, ExerciseEntry[]>();
+    for (const entry of session.entries) {
+      const list = groups.get(entry.exerciseId) ?? [];
+      list.push(entry);
+      groups.set(entry.exerciseId, list);
+    }
+
+    const sessionHighlights: string[] = [];
+    for (const [exerciseId, entries] of groups) {
+      const prior = bestByExercise.get(exerciseId);
+      if (prior) {
+        const qualifyingUnits = new Set(
+          entries.filter((e) => e.sets.some(qualifies)).map((e) => e.unit)
+        );
+        if (qualifyingUnits.size > 0) {
+          const bw = catalog.get(exerciseId)?.isBodyweight ?? false;
+          const compareUnit: WeightUnit =
+            qualifyingUnits.size === 1 ? [...qualifyingUnits][0] : 'kg';
+          const originById = new Map<
+            string,
+            { entry: ExerciseEntry; set: SessionSet }
+          >();
+          const combinedSets: SessionSet[] = [];
+          for (const entry of entries) {
+            for (const set of entry.sets) {
+              originById.set(set.id, { entry, set });
+              combinedSets.push(
+                entry.unit === compareUnit || set.weight === null
+                  ? set
+                  : {
+                      ...set,
+                      weight: convertWeight(
+                        set.weight,
+                        entry.unit,
+                        compareUnit
+                      ),
+                    }
+              );
+            }
+          }
+          const prs = personalRecords(combinedSets, prior[compareUnit], bw);
+          for (const set of combinedSets) {
+            const kind = prs.get(set.id);
+            if (!kind) continue;
+            const orig = originById.get(set.id)!;
+            sessionHighlights.push(
+              [
+                orig.entry.exerciseName,
+                kind,
+                bw
+                  ? orig.set.reps + ' reps'
+                  : orig.set.weight +
+                    ' ' +
+                    orig.entry.unit +
+                    ' × ' +
+                    orig.set.reps,
+              ].join(' · ')
+            );
+          }
+        }
       }
+
+      const best = prior ?? {
+        kg: { weight: 0, e1rm: 0, reps: 0 },
+        lbs: { weight: 0, e1rm: 0, reps: 0 },
+      };
+      for (const entry of entries) {
+        for (const set of entry.sets) {
+          if (!qualifies(set)) continue;
+          for (const u of ['kg', 'lbs'] as const) {
+            const load = convertWeight(set.weight, entry.unit, u);
+            best[u].weight = Math.max(best[u].weight, load);
+            best[u].reps = Math.max(best[u].reps, set.reps);
+            best[u].e1rm = Math.max(best[u].e1rm, calculateE1RM(load, set.reps));
+          }
+        }
+      }
+      bestByExercise.set(exerciseId, best);
+    }
+
+    if (sessionHighlights.length) bySession.push(sessionHighlights);
+  }
+
+  const highlights: string[] = [];
+  for (let i = bySession.length - 1; i >= 0; i--) {
+    for (const item of bySession[i]) {
+      highlights.push(item);
+      if (highlights.length === 3) return highlights;
     }
   }
   return highlights;

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  coverageSessions, effectiveVolume, focusLevel, muscleCoverage, weekSessions, weeklyStats,
+  coverageSessions, effectiveVolume, focusLevel, muscleCoverage, recentPRs, weekSessions, weeklyStats,
 } from './volume.ts';
+import type { Session, WeightUnit } from './types.ts';
 import { createMemoryRepository } from '../data/memory-repository.ts';
 import { BUILTIN_EXERCISES } from './exercises.ts';
 test('Local Monday inclusive through Sunday 23:59:59.999, including secondary credit', async () => {
@@ -94,4 +95,136 @@ test('empty coverage and exact focus boundaries', () => {
   assert.ok(empty.rows.every(row => row.share === 0 && row.total === 0));
   assert.deepEqual([0, 0.079, 0.08, 0.179, 0.18, 1].map(focusLevel),
     ['No direct sets', 'Light', 'Moderate', 'Moderate', 'High', 'High']);
+});
+
+test('recentPRs dedupes repeated entries per session, handles mixed units, skips active sessions, and caps at 3', () => {
+  const makeSession = (
+    id: string,
+    startedAt: string,
+    status: 'completed' | 'in_progress',
+    entries: { id: string; unit: WeightUnit; weight: number; reps: number; exerciseId?: string; exerciseName?: string }[]
+  ): Session => ({
+    id,
+    status,
+    startedAt,
+    completedAt: status === 'completed' ? startedAt : null,
+    durationSeconds: 1800,
+    note: '',
+    routineName: null,
+    entries: entries.map((e, entryOrder) => ({
+      id: e.id,
+      sessionId: id,
+      exerciseId: e.exerciseId ?? 'flat-barbell-bench-press',
+      exerciseName: e.exerciseName ?? 'Bench',
+      unit: e.unit,
+      entryOrder,
+      sets: [
+        {
+          id: e.id + '-s1',
+          exerciseEntryId: e.id,
+          setOrder: 1,
+          weight: e.weight,
+          reps: e.reps,
+          category: 'working',
+          completed: true,
+        },
+      ],
+    })),
+  });
+
+  const base = makeSession('s1', '2026-12-01T10:00:00Z', 'completed', [
+    { id: 'e1', unit: 'kg', weight: 80, reps: 8 },
+  ]);
+  const dupDesc = makeSession('s2', '2026-12-02T10:00:00Z', 'completed', [
+    { id: 'e2a', unit: 'kg', weight: 90, reps: 8 },
+    { id: 'e2b', unit: 'kg', weight: 85, reps: 8 },
+  ]);
+  assert.deepEqual(recentPRs([dupDesc, base], new Map()), ['Bench · Rep PR · 90 kg × 8']);
+
+  const dupAsc = makeSession('s2-asc', '2026-12-02T10:00:00Z', 'completed', [
+    { id: 'e2c', unit: 'kg', weight: 85, reps: 8 },
+    { id: 'e2d', unit: 'kg', weight: 90, reps: 8 },
+  ]);
+  assert.deepEqual(recentPRs([dupAsc, base], new Map()), ['Bench · Rep PR · 90 kg × 8']);
+
+  const mixedUnits = makeSession('s3', '2026-12-03T10:00:00Z', 'completed', [
+    { id: 'e3a', unit: 'kg', weight: 92, reps: 8 },
+    { id: 'e3b', unit: 'lbs', weight: 210, reps: 8 },
+  ]);
+  assert.deepEqual(recentPRs([mixedUnits, dupDesc, base], new Map()), [
+    'Bench · Rep PR · 210 lbs × 8',
+    'Bench · Rep PR · 90 kg × 8',
+  ]);
+
+  const newer1 = makeSession('s4', '2026-12-04T10:00:00Z', 'completed', [
+    { id: 'e4', unit: 'kg', weight: 100, reps: 8 },
+  ]);
+  const newer2 = makeSession('s5', '2026-12-05T10:00:00Z', 'completed', [
+    { id: 'e5', unit: 'kg', weight: 105, reps: 8 },
+  ]);
+  const active = makeSession('s6', '2026-12-06T10:00:00Z', 'in_progress', [
+    { id: 'e6', unit: 'kg', weight: 200, reps: 8 },
+  ]);
+  assert.deepEqual(
+    recentPRs([active, newer2, newer1, mixedUnits, dupDesc, base], new Map()),
+    [
+      'Bench · Rep PR · 105 kg × 8',
+      'Bench · Rep PR · 100 kg × 8',
+      'Bench · Rep PR · 210 lbs × 8',
+    ]
+  );
+
+  // Warmup-only entry in lbs must not flip rounding on an equal-E1RM kg lift.
+  const prior50 = makeSession('p1', '2026-12-01T10:00:00Z', 'completed', [
+    { id: 'pe1', unit: 'kg', weight: 50, reps: 12 },
+  ]);
+  const equalWithLbsWarmup = (order: 'kg-first' | 'lbs-first'): Session => {
+    const kgEntry = {
+      id: 'eq-kg',
+      sessionId: 'eq',
+      exerciseId: 'flat-barbell-bench-press',
+      exerciseName: 'Bench',
+      unit: 'kg' as const,
+      entryOrder: order === 'kg-first' ? 0 : 1,
+      sets: [
+        {
+          id: 'eq-kg-s1',
+          exerciseEntryId: 'eq-kg',
+          setOrder: 1,
+          weight: 60,
+          reps: 5,
+          category: 'working' as const,
+          completed: true,
+        },
+      ],
+    };
+    const lbsWarmup = {
+      id: 'eq-lbs',
+      sessionId: 'eq',
+      exerciseId: 'flat-barbell-bench-press',
+      exerciseName: 'Bench',
+      unit: 'lbs' as const,
+      entryOrder: order === 'kg-first' ? 1 : 0,
+      sets: [
+        {
+          id: 'eq-lbs-s1',
+          exerciseEntryId: 'eq-lbs',
+          setOrder: 1,
+          weight: 95,
+          reps: 5,
+          category: 'warmup' as const,
+          completed: true,
+        },
+      ],
+    };
+    return {
+      ...prior50,
+      id: 'eq',
+      startedAt: '2026-12-02T10:00:00Z',
+      completedAt: '2026-12-02T10:00:00Z',
+      entries: order === 'kg-first' ? [kgEntry, lbsWarmup] : [lbsWarmup, kgEntry],
+    };
+  };
+  assert.deepEqual(recentPRs([equalWithLbsWarmup('kg-first'), prior50], new Map()), []);
+  assert.deepEqual(recentPRs([equalWithLbsWarmup('lbs-first'), prior50], new Map()), []);
 });
