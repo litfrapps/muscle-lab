@@ -27,6 +27,7 @@ yarn-error.*
 *.tsbuildinfo
 
 # Local tooling
+.scratch/references/*backup*.json
 graphify-out/
 .DS_Store
 Thumbs.db
