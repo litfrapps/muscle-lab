@@ -1,5 +1,15 @@
 # Muscle Lab change notes
 
+## 2026-12-21 — Ignore local design assets in Git
+
+**User request.** Ignore the `assets/` folder so its contents are not committed or pushed.
+
+**User preference.** Keep `assets/muscle_lab_logo_black.png` and `assets/muscle_lab_logo_transparent.png` tracked because `app.json` and `src/app/(tabs)/index.tsx` require them for app/APK builds; ignore everything else in `/assets/`.
+
+**Implemented.** Added `/assets/*` with negation rules for those two logo PNGs in `.gitignore` above the `# @generated expo-cli` section.
+
+**Verified.** Confirmed with `git check-ignore --no-index -v` that teaser/PSD files match `/assets/*` and both logo PNGs match their negation rules. `git status --short` shows zero `assets/` entries and `git ls-files assets` still lists both logos.
+
 ## 2026-12-21 — Remove prebuilt routines
 
 **User request.** Show only personal routines in Workout, reversing the earlier decision to keep 12 starter templates. Commit pending app, documentation and project rule changes separately. Leave the design assets and reference files untracked.
