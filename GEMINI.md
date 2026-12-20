@@ -1,5 +1,7 @@
 # Muscle Lab — Project Rules
 
+@./AGENTS.md
+
 ## 1. Project Summary
 - **Name:** Muscle Lab (`com.litfrapps.musclelab`)
 - **Purpose:** Fast, local-only hypertrophy workout logger and progressive overload tracker rebuilt from the ground up as the v2 successor to `hypertrophy-lab`, with zero cloud auth or backend dependencies.
