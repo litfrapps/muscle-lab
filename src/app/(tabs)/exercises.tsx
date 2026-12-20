@@ -41,7 +41,7 @@ import {
 } from '@/theme/tokens';
 
 export default function ExercisesScreen() {
-  const { repository, ready, error } = useRepository();
+  const { repository, ready } = useRepository();
 
   const [customExercises, setCustomExercises] = useState<Exercise[]>([]);
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
@@ -88,6 +88,11 @@ export default function ExercisesScreen() {
   const allActiveExercises = useMemo(
     () => [...customExercises, ...BUILTIN_EXERCISES],
     [customExercises]
+  );
+
+  const activeFavoriteCount = useMemo(
+    () => allActiveExercises.filter((e) => favoriteSet.has(e.id)).length,
+    [allActiveExercises, favoriteSet]
   );
 
   const filteredExercises = useMemo(
@@ -275,7 +280,7 @@ export default function ExercisesScreen() {
             <Text style={styles.title}>EXERCISES</Text>
             <Text style={styles.subtitle}>
               {filteredExercises.length} of {allActiveExercises.length} shown ·{' '}
-              {favoriteIds.length} favorites
+              {activeFavoriteCount} favorites
             </Text>
           </View>
           <Pressable
@@ -292,9 +297,9 @@ export default function ExercisesScreen() {
           </Pressable>
         </View>
 
-        {error || actionError ? (
+        {actionError ? (
           <Text accessibilityRole="alert" style={ui.error}>
-            {error ? `Storage unavailable: ${error.message}` : actionError}
+            {actionError}
           </Text>
         ) : null}
 
