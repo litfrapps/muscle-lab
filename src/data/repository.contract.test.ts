@@ -233,6 +233,7 @@ function repositoryContract(
 
     test('Routine order and targets survive edits, deletion and atomic Session launch', async (context) => {
       const repo = createRepository(context);
+      assert.deepEqual(await repo.listRoutines(), []);
       const r = await repo.saveRoutine({
         id: '',
         name: 'Upper',

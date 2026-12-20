@@ -2,11 +2,7 @@ import { colors } from '@/theme/tokens';
 import { useState, useCallback } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
-import {
-  fromSession,
-  STARTER_TEMPLATES,
-  type Routine,
-} from '@/domain/routines';
+import { fromSession, type Routine } from '@/domain/routines';
 import type { Session, Exercise } from '@/domain/types';
 import { useRepository } from '@/data/RepositoryProvider';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
@@ -76,7 +72,7 @@ export function Routines({
       setError(e instanceof Error ? e.message : 'Unable to save changes.');
     }
   }
-  function card(r: Routine, template: boolean) {
+  function card(r: Routine) {
     return (
       <SurfaceCard key={r.id} label={r.name}>
         <Text style={ui.meta}>
@@ -100,20 +96,16 @@ export function Routines({
             hint={'Duplicate ' + r.name}
             onPress={() => edit({ ...r, id: '', name: r.name + ' copy' })}
           />
-          {!template && (
-            <>
-              <Action
-                label="Edit"
-                hint={'Edit ' + r.name}
-                onPress={() => edit(r)}
-              />
-              <Action
-                label="Delete"
-                hint={'Delete ' + r.name}
-                onPress={() => setRemove(r)}
-              />
-            </>
-          )}
+          <Action
+            label="Edit"
+            hint={'Edit ' + r.name}
+            onPress={() => edit(r)}
+          />
+          <Action
+            label="Delete"
+            hint={'Delete ' + r.name}
+            onPress={() => setRemove(r)}
+          />
         </View>
       </SurfaceCard>
     );
@@ -142,9 +134,7 @@ export function Routines({
         />
       </View>
       {warning}
-      {list.map((r) => card(r, false))}
-      <Text style={ui.title}>Starter Templates</Text>
-      {STARTER_TEMPLATES.map((r) => card(r, true))}
+      {list.map(card)}
       {remove && (
         <Sheet
           title={'Delete ' + remove.name + '?'}

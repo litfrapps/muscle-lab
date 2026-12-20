@@ -36,10 +36,6 @@ _Avoid_: Synergist, helper muscle
 A reusable ordered list of **Exercises**, each paired with a target working **Set** count, used to start a **Session**.
 _Avoid_: Workout plan, program, split
 
-**Starter Template**:
-A read-only prebuilt **Routine** bundled with the app to help lifters begin quickly.
-_Avoid_: Preset routine, sample workout
-
 **Session**:
 A single workout instance containing a timestamp, optional duration, optional note, optional source **Routine** name, and one or more **Exercise Entries**.
 _Avoid_: Workout, workout entry, log

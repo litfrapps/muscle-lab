@@ -1,5 +1,13 @@
 # Muscle Lab change notes
 
+## 2026-12-21 — Remove prebuilt routines
+
+**User request.** Show only personal routines in Workout, reversing the earlier decision to keep 12 starter templates. Commit pending app, documentation and project rule changes separately. Leave the design assets and reference files untracked.
+
+**Implemented.** Removed the bundled routines and the Starter Templates section. Saved copies, imported routines, workout history and the exercise library remain intact. The templates were bundled in code, so no database changes were needed for removal.
+
+**Verified.** Type-check, lint and 83 tests passed. The SQLite and memory tests check that the routine list starts empty and saved routines can still be edited and launched. Device verification is pending.
+
 ## 2026-12-21 — Trim Exercises and verify Hypertrophy Lab imports
 
 **User request.** Remove the CUSTOM tag in reference 02, keep common exercises in the library, and list newly created custom exercises after imports. Check Hypertrophy Lab exports against the supplied backup and verify the workout history in Muscle Lab.
