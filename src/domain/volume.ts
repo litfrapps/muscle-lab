@@ -1,15 +1,25 @@
 import {
+  convertWeight,
   qualifies,
   personalRecords,
   previousBest,
   exerciseHistory,
 } from './progression.ts';
-import type { Exercise, MuscleGroup, Session } from './types.ts';
+import { MUSCLE_GROUPS, type Exercise, type Session, type WeightUnit } from './types.ts';
 
 export function weekSessions(history: Session[], now: Date) {
+  return coverageSessions(history, 'This week', now);
+}
+
+export const COVERAGE_PERIODS = ['This week', 'Last 7 days', 'All time'] as const;
+export type CoveragePeriod = (typeof COVERAGE_PERIODS)[number];
+
+export function coverageSessions(history: Session[], period: CoveragePeriod, now: Date) {
+  if (period === 'All time') return history.filter(s => s.status === 'completed');
   const start = new Date(now);
   start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+  const daysBack = period === 'Last 7 days' ? 6 : (start.getDay() + 6) % 7;
+  start.setDate(start.getDate() - daysBack);
   const end = new Date(start);
   end.setDate(end.getDate() + 7);
   return history.filter(
@@ -36,36 +46,56 @@ export function weeklyStats(week: Session[]) {
   return { days: days.size, workingSets, byExercise };
 }
 
-export function effectiveVolume(
-  week: Session[],
-  catalog: Map<string, Exercise>
-) {
-  const groups = new Map<MuscleGroup, Map<string, number>>();
-  for (const session of week) {
+export function focusLevel(share: number) {
+  return share === 0 ? 'No direct sets' : share < 0.08 ? 'Light' : share < 0.18 ? 'Moderate' : 'High';
+}
+
+export function muscleCoverage(sessions: Session[], catalog: Map<string, Exercise>, unit: WeightUnit) {
+  const groups = new Map(MUSCLE_GROUPS.map(group => [group, {
+    group, direct: 0, secondary: 0, tonnage: 0,
+    details: new Map<string, { direct: number; secondary: number }>(),
+  }]));
+  let workingSets = 0, tonnage = 0, unmapped = 0;
+  for (const session of sessions) {
     if (session.status !== 'completed') continue;
     for (const entry of session.entries) {
       const exercise = catalog.get(entry.exerciseId);
-      const count = entry.sets.filter(qualifies).length;
-      if (!exercise || !count) continue;
-      for (const group of [
-        exercise.primaryMuscle,
-        ...exercise.secondaryMuscles,
-      ]) {
-        const details = groups.get(group) ?? new Map<string, number>();
-        details.set(
-          exercise.name,
-          (details.get(exercise.name) ?? 0) +
-            count * (group === exercise.primaryMuscle ? 1 : 0.5)
-        );
-        groups.set(group, details);
+      const sets = entry.sets.filter(qualifies);
+      if (!sets.length) continue;
+      const load = convertWeight(sets.reduce((sum, s) => sum + s.weight * s.reps, 0), entry.unit, unit);
+      workingSets += sets.length;
+      tonnage += load;
+      if (!exercise) {
+        unmapped += sets.length;
+        continue;
+      }
+      const { primaryMuscle, secondaryMuscles, name } = exercise;
+      for (const group of new Set([primaryMuscle, ...secondaryMuscles])) {
+        const row = groups.get(group)!;
+        const role = group === primaryMuscle ? 'direct' : 'secondary';
+        row[role] += sets.length;
+        if (role === 'direct') row.tonnage += load;
+        const detail = row.details.get(name) ?? { direct: 0, secondary: 0 };
+        detail[role] += sets.length;
+        row.details.set(name, detail);
       }
     }
   }
-  return Array.from(groups, ([group, details]) => ({
-    group,
-    details,
-    total: Array.from(details.values()).reduce((a, b) => a + b, 0),
-  })).sort((a, b) => b.total - a.total);
+  const rows = Array.from(groups.values(), row => {
+    const share = workingSets ? row.direct / workingSets : 0;
+    return { ...row, share, level: focusLevel(share), total: row.direct + row.secondary / 2 };
+  }).sort((a, b) => b.direct - a.direct);
+  return { rows, workingSets, tonnage, unmapped };
+}
+
+export function effectiveVolume(week: Session[], catalog: Map<string, Exercise>) {
+  return muscleCoverage(week, catalog, 'kg').rows
+    .filter(row => row.total > 0)
+    .sort((a, b) => b.total - a.total)
+    .map(({ group, total, details }) => ({
+      group, total,
+      details: new Map(Array.from(details, ([name, d]) => [name, d.direct + d.secondary / 2])),
+    }));
 }
 
 export function recentPRs(history: Session[], catalog: Map<string, Exercise>) {
