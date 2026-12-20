@@ -2,6 +2,7 @@ import { useMemo, useState, useCallback, type ReactNode } from 'react';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCatalog } from '@/data/useCatalog';
 import { Action, Sheet, ui } from '@/components/Controls';
+import { MuscleCoverage } from '@/components/MuscleCoverage';
 import { MUSCLE_GROUPS, type Session } from '@/domain/types';
 import {
   weekSessions,
@@ -34,9 +35,10 @@ function WeeklyStat({
 }: {
   label: string;
   value: string;
-  children: ReactNode;
+  children: ReactNode | ((close: () => void) => ReactNode);
 }) {
   const [open, setOpen] = useState(false);
+  const close = () => setOpen(false);
   return (
     <>
       <Pressable
@@ -51,10 +53,8 @@ function WeeklyStat({
         </View>
         <Text style={ui.meta}>{label}</Text>
       </Pressable>
-      {open && (
-        <Sheet title={label} close={() => setOpen(false)}>
-          {children}
-        </Sheet>
+      {open && (typeof children === 'function' ? children(close) :
+        <Sheet title={label} close={close}>{children}</Sheet>
       )}
     </>
   );
@@ -97,9 +97,6 @@ export default function HomeScreen() {
   const week = weekSessions(completedSessions, now);
   const { days, workingSets, byExercise } = weeklyStats(week);
   const groups = effectiveVolume(week, catalog);
-  const untrained = MUSCLE_GROUPS.filter(
-    (muscle) => !groups.some(({ group }) => group === muscle)
-  );
   const workoutLabel = activeSession ? 'Resume Workout' : 'Start Workout';
   const prs = useMemo(
     () => recentPRs(completedSessions, catalog),
@@ -173,16 +170,7 @@ export default function HomeScreen() {
             label="Muscle coverage"
             value={groups.length + ' / ' + MUSCLE_GROUPS.length}
           >
-            <Text style={ui.label}>Trained this week</Text>
-            <Text style={ui.body}>
-              {groups.map(({ group }) => group).join(', ') || 'None yet'}
-            </Text>
-            <Text style={ui.label}>No sets this week</Text>
-            <Text style={ui.body}>{untrained.join(', ') || 'None'}</Text>
-            <Text style={ui.meta}>
-              Each working set counts as 1 set for the primary muscle and ½ for
-              each secondary muscle.
-            </Text>
+            {close => <MuscleCoverage catalog={catalog} now={now} close={close} />}
           </WeeklyStat>
           <WeeklyStat label="Working sets" value={String(workingSets)}>
             <Text style={ui.label}>

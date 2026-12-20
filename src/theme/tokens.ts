@@ -17,6 +17,10 @@ export const colors = {
   failureOrange: '#FB923C',
   dropsetViolet: '#A78BFA',
   danger: '#FF646B',
+  anatomyBase: '#464651',
+  noDirectSets: '#747481',
+  lightFocus: '#FFD1AC',
+  moderateFocus: '#FF8056',
 } as const;
 
 export const fonts = {

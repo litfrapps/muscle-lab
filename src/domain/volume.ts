@@ -83,7 +83,7 @@ export function muscleCoverage(sessions: Session[], catalog: Map<string, Exercis
   }
   const rows = Array.from(groups.values(), row => {
     const share = workingSets ? row.direct / workingSets : 0;
-    return { ...row, share, level: focusLevel(share), total: row.direct + row.secondary / 2 };
+    return { ...row, share, level: focusLevel(share), total: row.direct + row.secondary / 2 } as const;
   }).sort((a, b) => b.direct - a.direct);
   return { rows, workingSets, tonnage, unmapped };
 }
