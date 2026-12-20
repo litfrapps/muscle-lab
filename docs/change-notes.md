@@ -1,5 +1,17 @@
 # Muscle Lab change notes
 
+## 2026-12-21 — Trim Exercises and verify Hypertrophy Lab imports
+
+**User request.** Remove the CUSTOM tag in reference 02, keep common exercises in the library, and list newly created custom exercises after imports. Check Hypertrophy Lab exports against the supplied backup and verify the workout history in Muscle Lab.
+
+**Implementation choices.** Kept 120 of 317 built-ins covering all muscle groups and 12 starter templates. The edit pencil and bodyweight label remain. The SQLite upgrade and native restore retain referenced former built-ins as editable exercises with their original IDs and muscle data. Imports reuse known exercises and list new ones after saving. Unrecognized names without catalog metadata get an editable muscle estimate. Reference backup JSON is ignored by Git.
+
+**Integrity.** The v1 importer checks declared totals and log ownership, keeps historical names, routine names, exercise notes, source log IDs and original set numbers, and uses sequential display numbers. Lab CSV reads exercise IDs and durations in seconds. Hypertrophy Lab’s Data Management JSON includes saved routines. The dashboard JSON omits the saved routine list. CSV omits routine names, log IDs and separate note fields.
+
+**2026-12-21 follow-up.** The user asked where to download JSON. Hypertrophy Lab disables its Import & Backup menu on both mobile and desktop. Use Home (Dashboard on desktop) → Recent Sessions → Export to Muscle Lab beside Full history. This downloads all loaded sessions without the saved routine list. No app changes requested.
+
+**Verified.** Ran the original exporter locally, compared the supplied v1 file and fresh JSON and CSV imports with SQLite after reopening, then exported and restored a native backup. All 47 sessions, 314 logs and 644 sets matched the workout data in the file. All 52 exercises resolved, including 11 new custom exercises. Repeat imports skipped all 47 sessions. Repeated source records were retained. Type-check, lint and 84 tests passed. Checked import, repeat preview, Exercises and Progress in the mobile-width web preview. Live account completeness and physical Android behavior remain unverified.
+
 ## 2026-12-21 — Put Start Workout in the Home weekly grid
 
 **User request.** Replace the standalone Start Session button with Start Workout in the top-left tile. Put a weekly stat beside it and the remaining tiles below so the weekly card is useful directly from Home.

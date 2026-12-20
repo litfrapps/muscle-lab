@@ -5,7 +5,7 @@ import { ScreenShell, SurfaceCard } from '@/components/ScreenShell';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { useRepository } from '@/data/RepositoryProvider';
 import { csvExport, validateBackup, type Backup } from '@/domain/backup';
-import type { AppSettings } from '@/domain/types';
+import type { AppSettings, Exercise } from '@/domain/types';
 import type { ImportPlan } from '@/domain/legacy';
 import { saveText, pickText } from '@/utils/files';
 import { triggerWarningHaptic } from '@/utils/haptics';
@@ -17,6 +17,7 @@ export default function SettingsScreen() {
   const [message, report] = useState('');
   const [busy, setBusy] = useState(false);
   const [backup, restore] = useState<Backup | null>(null);
+  const [added, setAdded] = useState<Exercise[]>([]);
   const [preview, show] = useState<{ text: string; plan: ImportPlan } | null>(
     null
   );
@@ -115,8 +116,8 @@ export default function SettingsScreen() {
       </SurfaceCard>
       <SurfaceCard label="Legacy Import">
         <Text style={ui.meta}>
-          Add Hypertrophy Lab v1 JSON or Hevy and Strong CSV history. Review new
-          Exercises before importing.
+          Import Hypertrophy Lab, Hevy or Strong history. Choose Hypertrophy
+          Lab’s v1 JSON backup to keep routine names and exercise notes.
         </Text>
         <Action
           label="Choose Legacy Import"
@@ -143,12 +144,19 @@ export default function SettingsScreen() {
             primary
             onPress={() =>
               void run(async () => {
+                const existing = await repository.listCustomExercises({
+                  includeArchived: true,
+                });
+                const known = new Set(existing.map((e) => e.id));
                 await repository.restoreBackup(backup);
                 await rest.change({ type: 'skip' });
                 await rest.reload();
                 await refreshActiveSession();
                 restore(null);
                 report('Native Backup restored.');
+                setAdded(
+                  backup.customExercises.filter((e) => !known.has(e.id))
+                );
               })
             }
           />
@@ -180,13 +188,34 @@ export default function SettingsScreen() {
             primary
             onPress={() =>
               void run(async () => {
-                await repository.legacyImport(preview.text, true);
+                const result = await repository.legacyImport(
+                  preview.text,
+                  true
+                );
                 await refreshActiveSession();
                 show(null);
-                report('Legacy Import complete.');
+                report(
+                  `${result.sessions.length} sessions imported · ${result.duplicates} duplicates skipped`
+                );
+                setAdded(result.customExercises);
               })
             }
           />
+        </Sheet>
+      )}
+      {added.length > 0 && (
+        <Sheet title="Import complete" close={() => setAdded([])}>
+          <Text style={ui.body}>{message}</Text>
+          <Text style={ui.label}>New custom exercises · {added.length}</Text>
+          <Text style={ui.meta}>
+            Review muscle groups or change a name with the pencil in Exercises.
+          </Text>
+          {added.map((e) => (
+            <Text key={e.id} style={ui.body}>
+              {e.name} · {e.primaryMuscle}
+              {e.archivedAt ? ' · Archived' : ''}
+            </Text>
+          ))}
         </Sheet>
       )}
     </ScreenShell>
