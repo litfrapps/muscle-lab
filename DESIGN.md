@@ -104,7 +104,7 @@ touch-targets:
 - **4 Bottom Tabs:**
   1. **Home** — Quick Start CTA, weekly **Effective Volume** summary (with muscle-group drill-down), real workout stats, and recent **Completed Sessions** (header button opens **Settings**).
   2. **Workout** — Start empty **Session**, launch from saved **Routines** or **Starter Templates**, or resume the live **Active Session**.
-  3. **Exercises** — 317 **Built-in Exercises** + **Custom Exercises**, instant fuzzy search, **Muscle Group** / equipment / favorites filters, and "+ New Exercise".
+  3. **Exercises** — 317 **Built-in Exercises** + **Custom Exercises**, instant fuzzy search, **Muscle Group** / equipment / favorites filters, and "+ New Exercise". The edit pencil identifies custom exercises without a separate badge.
   4. **Progress** — Searchable **Exercise** analytics (all-time PR, E1RM, load/rep progression SVG chart with tap-to-inspect points, session history + workout calendar).
 - **Persistent Mini Active-Session Bar:** Whenever an **Active Session** exists and the user is on `Home`, `Exercises`, or `Progress`, a compact high-contrast bar docks directly above the bottom tab bar showing elapsed time + live **Rest Timer** countdown; tapping returns straight to `Workout`.
 - **Settings (pushed from Home header):** Preferred unit (`kg`/`lbs`), global default rest duration, sound & haptics toggles, **Native Backup** export/restore, and **Legacy Import** (v1 JSON + Hevy/Strong CSV) + CSV export.

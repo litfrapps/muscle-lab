@@ -212,11 +212,6 @@ export default function ExercisesScreen() {
               <Text style={styles.exerciseName} numberOfLines={2}>
                 {item.name}
               </Text>
-              {item.isCustom ? (
-                <View style={styles.customBadge}>
-                  <Text style={styles.customBadgeText}>CUSTOM</Text>
-                </View>
-              ) : null}
               {item.isBodyweight ? (
                 <View style={styles.bwBadge}>
                   <Text style={styles.bwBadgeText}>BW</Text>
@@ -793,18 +788,6 @@ const styles = StyleSheet.create({
     ...typography.bodyStrong,
     color: colors.inkPrimary,
     flexShrink: 1,
-  },
-  customBadge: {
-    backgroundColor: colors.crimsonWell,
-    borderWidth: 1,
-    borderColor: colors.crimsonBorder,
-    borderRadius: radii.badge,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 2,
-  },
-  customBadgeText: {
-    ...typography.micro,
-    color: colors.inkPrimary,
   },
   bwBadge: {
     backgroundColor: colors.surfaceElevated,
