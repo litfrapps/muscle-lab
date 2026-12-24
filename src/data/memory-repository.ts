@@ -7,7 +7,10 @@ import {
   type Routine,
 } from '../domain/routines.ts';
 import { validateRest, type RestTimer } from '../domain/rest.ts';
-import { validateCustomExerciseInput } from '../domain/exercises.ts';
+import {
+  isBuiltinExerciseId,
+  validateCustomExerciseInput,
+} from '../domain/exercises.ts';
 import {
   validateSetState,
   validateSettingsUpdate,
@@ -35,7 +38,9 @@ import type {
 export interface MemoryRepositorySeed {
   settings?: Partial<AppSettings>;
   customExercises?: Exercise[];
+  deletedBuiltinExerciseIds?: string[];
   favoriteExerciseIds?: string[];
+  exerciseNotes?: Record<string, string>;
   sessions?: Session[];
 }
 
@@ -82,6 +87,10 @@ export function createMemoryRepository(
   });
   let timer: RestTimer | null = null;
   const durations = new Map<string, number>();
+  const exerciseNotes = new Map<string, string>();
+  for (const [exerciseId, note] of Object.entries(seed.exerciseNotes ?? {})) {
+    if (note.length > 0) exerciseNotes.set(exerciseId, note);
+  }
   let settings: AppSettings = {
     ...DEFAULT_SETTINGS,
     ...seed.settings,
@@ -95,6 +104,9 @@ export function createMemoryRepository(
   }
 
   const favorites: string[] = [...new Set(seed.favoriteExerciseIds ?? [])];
+  const deletedBuiltinIds: string[] = [
+    ...new Set(seed.deletedBuiltinExerciseIds ?? []),
+  ];
 
   let importKeys: [string, string][] = [];
   const sessions = new Map<string, Session>();
@@ -151,7 +163,9 @@ export function createMemoryRepository(
         settings,
         customExercises: customOrder.map((id) => customExercises.get(id)),
         favoriteExerciseIds: favorites,
+        deletedBuiltinExerciseIds: deletedBuiltinIds,
         restDurations: Object.fromEntries(durations),
+        exerciseNotes: Object.fromEntries(exerciseNotes),
         routines: [...routines.values()],
         sessions: [...sessions.values()],
         importKeys,
@@ -169,9 +183,15 @@ export function createMemoryRepository(
       }
       favorites.length = 0;
       for (const id of data.favoriteExerciseIds) favorites.push(id);
+      deletedBuiltinIds.length = 0;
+      for (const id of data.deletedBuiltinExerciseIds)
+        deletedBuiltinIds.push(id);
       durations.clear();
       for (const [id, n] of Object.entries(data.restDurations))
         durations.set(id, n);
+      exerciseNotes.clear();
+      for (const [id, note] of Object.entries(data.exerciseNotes))
+        exerciseNotes.set(id, note);
       sessions.clear();
       for (const s of data.sessions) sessions.set(s.id, s);
       routines.clear();
@@ -272,6 +292,20 @@ export function createMemoryRepository(
       };
       customExercises.set(id, archived);
       return cloneExercise(archived);
+    },
+
+    async listDeletedBuiltinExerciseIds() {
+      return [...deletedBuiltinIds];
+    },
+
+    async deleteBuiltinExercise(exerciseId: string) {
+      const trimmed = exerciseId.trim();
+      if (!isBuiltinExerciseId(trimmed)) {
+        throw new Error(`Built-in Exercise not found: ${exerciseId}`);
+      }
+      if (!deletedBuiltinIds.includes(trimmed)) {
+        deletedBuiltinIds.push(trimmed);
+      }
     },
 
     async getFavoriteExerciseIds() {
@@ -388,18 +422,25 @@ export function createMemoryRepository(
           input.routine,
           created.id,
           settings.preferredUnit,
-          nextMemoryId
+          nextMemoryId,
+          Object.fromEntries(exerciseNotes)
         );
       sessions.set(created.id, created);
       return cloneSession(created);
     },
 
-    async updateSessionNote(sessionId: string, note: string) {
-      const session = sessions.get(sessionId);
-      if (!session) {
-        throw new Error(`Session not found: ${sessionId}`);
+    async updateExerciseEntryNote(entryId: string, note: string) {
+      const ctx = findEntryContext(entryId);
+      if (!ctx) {
+        throw new Error(`Exercise Entry not found: ${entryId}`);
       }
-      session.note = note;
+      if (note.length > 0) {
+        ctx.entry.note = note;
+        exerciseNotes.set(ctx.entry.exerciseId, note);
+      } else {
+        delete ctx.entry.note;
+        exerciseNotes.delete(ctx.entry.exerciseId);
+      }
     },
 
     async addExerciseEntry(sessionId: string, input: AddExerciseEntryInput) {
@@ -444,11 +485,13 @@ export function createMemoryRepository(
         });
       }
 
+      const savedNote = exerciseNotes.get(exerciseId);
       const entry: ExerciseEntry = {
         id: entryId,
         sessionId,
         exerciseId,
         exerciseName,
+        ...(savedNote ? { note: savedNote } : {}),
         unit,
         entryOrder: session.entries.length,
         sets,
@@ -649,6 +692,10 @@ export function createSeededWebRepository(): MuscleLabRepository {
       'pull-ups',
       'romanian-deadlift',
     ],
+    exerciseNotes: {
+      'flat-barbell-bench-press':
+        'Top set moved fast; ready for +2.5 kg next push Session.',
+    },
     customExercises: [
       {
         id: 'custom-pendulum-squat',
@@ -718,7 +765,7 @@ export function createSeededWebRepository(): MuscleLabRepository {
         startedAt: twoDaysAgoStart,
         completedAt: twoDaysAgoEnd,
         durationSeconds: 3120,
-        note: 'Top set moved fast; ready for +2.5 kg next push Session.',
+        note: '',
         routineName: 'Gym Push (Chest, Shoulders & Triceps)',
         entries: [
           {
@@ -726,6 +773,7 @@ export function createSeededWebRepository(): MuscleLabRepository {
             sessionId: 'seed-session-push-1',
             exerciseId: 'flat-barbell-bench-press',
             exerciseName: 'Flat Barbell Bench Press',
+            note: 'Top set moved fast; ready for +2.5 kg next push Session.',
             unit: 'kg',
             entryOrder: 0,
             sets: [

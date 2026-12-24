@@ -1,18 +1,23 @@
 import { useState, useCallback, useMemo } from 'react';
 import { useFocusEffect } from 'expo-router';
-import { BUILTIN_EXERCISES } from '@/domain/exercises';
+import { mergeExerciseCatalog } from '@/domain/exercises';
 import type { Exercise } from '@/domain/types';
 import { useRepository } from './RepositoryProvider';
 export function useCatalog() {
   const { repository } = useRepository();
   const [custom, setCustom] = useState<Exercise[]>([]);
+  const [deletedBuiltins, setDeletedBuiltins] = useState<string[]>([]);
   useFocusEffect(
     useCallback(() => {
       let mounted = true;
-      void repository
-        .listCustomExercises({ includeArchived: true })
-        .then((list) => {
-          if (mounted) setCustom(list);
+      void Promise.all([
+        repository.listCustomExercises({ includeArchived: true }),
+        repository.listDeletedBuiltinExerciseIds(),
+      ])
+        .then(([list, deleted]) => {
+          if (!mounted) return;
+          setCustom(list);
+          setDeletedBuiltins(deleted);
         })
         .catch(() => {});
       return () => {
@@ -21,7 +26,10 @@ export function useCatalog() {
     }, [repository])
   );
   return useMemo(
-    () => new Map([...BUILTIN_EXERCISES, ...custom].map((e) => [e.id, e])),
-    [custom]
+    () =>
+      new Map(
+        mergeExerciseCatalog(custom, deletedBuiltins).map((e) => [e.id, e])
+      ),
+    [custom, deletedBuiltins]
   );
 }

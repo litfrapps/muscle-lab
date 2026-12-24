@@ -32,17 +32,23 @@ export function routineEntries(
   r: Routine,
   sessionId: string,
   unit: WeightUnit,
-  id: (prefix: string) => string
+  id: (prefix: string) => string,
+  notes?: Readonly<Record<string, string>>
 ): ExerciseEntry[] {
   validateRoutine(r);
   return r.items.map(({ exerciseId, exerciseName, target }, entryOrder) => {
     const entryId = id('entry');
+    const savedNote =
+      notes && Object.prototype.hasOwnProperty.call(notes, exerciseId)
+        ? notes[exerciseId]
+        : undefined;
     return {
       id: entryId,
       sessionId,
       unit,
       exerciseId,
       exerciseName,
+      ...(savedNote ? { note: savedNote } : {}),
       entryOrder,
       sets: Array.from({ length: target }, (_, i) => ({
         id: id('set'),

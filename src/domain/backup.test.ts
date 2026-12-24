@@ -68,14 +68,32 @@ test('V2 requires the version, valid settings and a single Active Session', () =
     settings: DEFAULT_SETTINGS,
     sessions: [],
     favoriteExerciseIds: [],
+    deletedBuiltinExerciseIds: [],
     restDurations: {},
+    exerciseNotes: {},
   };
   assert.deepEqual(validateBackup(JSON.parse(JSON.stringify(data))), data);
+  const {
+    deletedBuiltinExerciseIds: _,
+    exerciseNotes: _notes,
+    ...withoutOptional
+  } = data;
+  assert.deepEqual(
+    validateBackup(JSON.parse(JSON.stringify(withoutOptional))),
+    data
+  );
   for (const bad of [
     { version: 1 },
     { settings: { ...DEFAULT_SETTINGS, hapticsEnabled: 1 } },
     { settings: { ...DEFAULT_SETTINGS, defaultRestSeconds: 3601 } },
+    {
+      deletedBuiltinExerciseIds: [
+        'flat-barbell-bench-press',
+        'flat-barbell-bench-press',
+      ],
+    },
     { restDurations: { x: -1 } },
+    { exerciseNotes: { x: '' } },
     { sessions: [{}] },
   ])
     assert.throws(() => validateBackup({ ...data, ...bad }));

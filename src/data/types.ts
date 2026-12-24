@@ -53,6 +53,8 @@ export interface MuscleLabRepository {
     input: CustomExerciseInput
   ): Promise<Exercise>;
   archiveCustomExercise(id: string): Promise<Exercise>;
+  listDeletedBuiltinExerciseIds(): Promise<string[]>;
+  deleteBuiltinExercise(exerciseId: string): Promise<void>;
   getFavoriteExerciseIds(): Promise<string[]>;
   toggleFavoriteExercise(exerciseId: string): Promise<boolean>;
 
@@ -68,7 +70,7 @@ export interface MuscleLabRepository {
   deleteCompletedSession(id: string): Promise<void>;
   listCompletedSessions(): Promise<Session[]>;
   startActiveSession(input?: StartSessionInput): Promise<Session>;
-  updateSessionNote(sessionId: string, note: string): Promise<void>;
+  updateExerciseEntryNote(entryId: string, note: string): Promise<void>;
   addExerciseEntry(
     sessionId: string,
     input: AddExerciseEntryInput

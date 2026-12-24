@@ -74,7 +74,9 @@ const schema = z.strictObject({
     hapticsEnabled: z.boolean(),
   }),
   favoriteExerciseIds: z.array(id),
+  deletedBuiltinExerciseIds: z.array(id).default([]),
   restDurations: z.record(id, positive),
+  exerciseNotes: z.record(id, z.string().min(1)).default({}),
   sessions: z.array(session),
   routines: z.array(routine),
   customExercises: z.array(exercise),
@@ -99,6 +101,7 @@ export function validateBackup(raw: unknown): Backup {
   distinct(data.sessions.map((s) => s.id));
   distinct(data.routines.map((r) => r.id));
   distinct(data.favoriteExerciseIds);
+  distinct(data.deletedBuiltinExerciseIds);
   distinct([...BUILTIN_EXERCISES, ...data.customExercises].map((e) => e.id));
   for (const ex of data.customExercises)
     distinct([ex.primaryMuscle, ...ex.secondaryMuscles]);
@@ -150,6 +153,7 @@ export function validateBackup(raw: unknown): Backup {
   for (const key of [
     ...data.favoriteExerciseIds,
     ...Object.keys(data.restDurations),
+    ...Object.keys(data.exerciseNotes),
   ])
     include(key);
   return data;

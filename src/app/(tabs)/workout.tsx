@@ -4,16 +4,16 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CheckCircle2, Play, X } from 'lucide-react-native';
 import { ActiveSessionView } from '@/components/ActiveSessionView';
-import { ui } from '@/components/Controls';
+import { AlertDialog } from '@/components/Controls';
 import { Routines } from '@/components/Routines';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { useRepository } from '@/data/RepositoryProvider';
-import { BUILTIN_EXERCISES } from '@/domain/exercises';
+import { mergeExerciseCatalog } from '@/domain/exercises';
 import {
   formatElapsedDuration,
   summarizeCompletedSession,
 } from '@/domain/sessions';
-import type { Exercise } from '@/domain/types';
+import type { CustomExerciseInput, Exercise } from '@/domain/types';
 import {
   colors,
   radii,
@@ -32,8 +32,9 @@ export default function WorkoutScreen() {
   } = useActiveSession();
 
   const [customExercises, setCustomExercises] = useState<Exercise[]>([]);
+  const [deletedBuiltinIds, setDeletedBuiltinIds] = useState<string[]>([]);
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
-  const [bannerMessage, setBannerMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -41,11 +42,13 @@ export default function WorkoutScreen() {
       let mounted = true;
       Promise.all([
         repository.listCustomExercises({ includeArchived: true }),
+        repository.listDeletedBuiltinExerciseIds(),
         repository.getFavoriteExerciseIds(),
       ])
-        .then(([customs, favs]) => {
+        .then(([customs, deletedBuiltins, favs]) => {
           if (!mounted) return;
           setCustomExercises(customs);
+          setDeletedBuiltinIds(deletedBuiltins);
           setFavoriteIds(favs);
         })
         .catch(() => {});
@@ -55,16 +58,25 @@ export default function WorkoutScreen() {
     }, [ready, repository])
   );
 
-  const exerciseById = useMemo(() => {
-    const map = new Map<string, Exercise>();
-    for (const exercise of BUILTIN_EXERCISES) {
-      map.set(exercise.id, exercise);
-    }
-    for (const exercise of customExercises) {
-      map.set(exercise.id, exercise);
-    }
-    return map;
-  }, [customExercises]);
+  const exerciseById = useMemo(
+    () =>
+      new Map(
+        mergeExerciseCatalog(customExercises, deletedBuiltinIds).map((e) => [
+          e.id,
+          e,
+        ])
+      ),
+    [customExercises, deletedBuiltinIds]
+  );
+
+  const handleCreateCustomExercise = useCallback(
+    async (input: CustomExerciseInput) => {
+      const created = await repository.createCustomExercise(input);
+      setCustomExercises((prev) => [created, ...prev]);
+      return created;
+    },
+    [repository]
+  );
 
   const completedSummary = useMemo(
     () =>
@@ -76,10 +88,9 @@ export default function WorkoutScreen() {
 
   async function handleStartEmpty() {
     try {
-      setBannerMessage(null);
       await startEmptySession();
     } catch (err) {
-      setBannerMessage(
+      setErrorMessage(
         err instanceof Error ? err.message : 'Unable to start Active Session.'
       );
     }
@@ -91,8 +102,10 @@ export default function WorkoutScreen() {
         key={activeSession.id}
         session={activeSession}
         customExercises={customExercises}
+        deletedBuiltinIds={deletedBuiltinIds}
         favoriteIds={favoriteIds}
         exerciseById={exerciseById}
+        onCreateExercise={handleCreateCustomExercise}
       />
     );
   }
@@ -110,12 +123,6 @@ export default function WorkoutScreen() {
             Start an Active Session or launch from Routines
           </Text>
         </View>
-
-        {bannerMessage ? (
-          <Text accessibilityRole="alert" style={ui.error}>
-            {bannerMessage}
-          </Text>
-        ) : null}
 
         {lastCompletedSession && completedSummary ? (
           <View style={styles.summaryCard}>
@@ -179,9 +186,18 @@ export default function WorkoutScreen() {
 
         <Routines
           customExercises={customExercises}
+          deletedBuiltinIds={deletedBuiltinIds}
           favoriteIds={favoriteIds}
+          onCreateExercise={handleCreateCustomExercise}
         />
       </ScrollView>
+
+      <AlertDialog
+        visible={errorMessage !== null}
+        title="Can't Start Session"
+        message={errorMessage ?? ''}
+        onDismiss={() => setErrorMessage(null)}
+      />
     </SafeAreaView>
   );
 }

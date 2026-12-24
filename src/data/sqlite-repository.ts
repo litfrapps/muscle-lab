@@ -7,7 +7,10 @@ import {
   type Routine,
 } from '../domain/routines.ts';
 import { validateRest, type RestTimer } from '../domain/rest.ts';
-import { validateCustomExerciseInput } from '../domain/exercises.ts';
+import {
+  isBuiltinExerciseId,
+  validateCustomExerciseInput,
+} from '../domain/exercises.ts';
 import {
   validateSetState,
   validateSettingsUpdate,
@@ -410,6 +413,17 @@ export function createSqliteRepository(
     return row ? mapCustomExerciseRow(row) : null;
   }
 
+  async function readExerciseNotes(
+    query: Pick<SqlExecutor, 'getAll'>
+  ): Promise<Record<string, string>> {
+    const rows = await query.getAll<{ exercise_id: string; note: string }>(
+      'SELECT exercise_id, note FROM exercise_notes;'
+    );
+    return Object.fromEntries(
+      rows.filter((r) => r.note.length > 0).map((r) => [r.exercise_id, r.note])
+    );
+  }
+
   return {
     async init() {
       await ensureInit();
@@ -424,6 +438,9 @@ export function createSqliteRepository(
         const favorites = await txn.getAll<{ exercise_id: string }>(
           'SELECT exercise_id FROM favorite_exercises ORDER BY created_at,exercise_id'
         );
+        const deletedBuiltins = await txn.getAll<{ exercise_id: string }>(
+          'SELECT exercise_id FROM deleted_builtin_exercises ORDER BY deleted_at,exercise_id'
+        );
         const durations = await txn.getAll<{
           exercise_id: string;
           seconds: number;
@@ -434,9 +451,11 @@ export function createSqliteRepository(
           exportedAt: new Date().toISOString(),
           settings: await readSettings(txn),
           favoriteExerciseIds: favorites.map((f) => f.exercise_id),
+          deletedBuiltinExerciseIds: deletedBuiltins.map((d) => d.exercise_id),
           restDurations: Object.fromEntries(
             durations.map((d) => [d.exercise_id, d.seconds])
           ),
+          exerciseNotes: await readExerciseNotes(txn),
           sessions: await hydrateSessions(txn, rows),
           ...(await importContext(txn)),
         });
@@ -447,7 +466,7 @@ export function createSqliteRepository(
       await ensureInit();
       await executor.withTransaction(async (txn) => {
         await txn.exec(
-          'DELETE FROM rest_timer; DELETE FROM rest_durations; DELETE FROM import_keys; DELETE FROM session_sets; DELETE FROM exercise_entries; DELETE FROM sessions; DELETE FROM routine_items; DELETE FROM routines; DELETE FROM custom_exercises; DELETE FROM favorite_exercises;'
+          'DELETE FROM rest_timer; DELETE FROM rest_durations; DELETE FROM exercise_notes; DELETE FROM import_keys; DELETE FROM session_sets; DELETE FROM exercise_entries; DELETE FROM sessions; DELETE FROM routine_items; DELETE FROM routines; DELETE FROM custom_exercises; DELETE FROM favorite_exercises; DELETE FROM deleted_builtin_exercises;'
         );
         await writeSettings(txn, data.settings);
         await insertData(txn, data);
@@ -457,8 +476,21 @@ export function createSqliteRepository(
             id,
             new Date(now + i).toISOString(),
           ]);
+        for (const [i, id] of data.deletedBuiltinExerciseIds.entries())
+          await txn.run('INSERT INTO deleted_builtin_exercises VALUES(?,?)', [
+            id,
+            new Date(now + i).toISOString(),
+          ]);
         for (const pair of Object.entries(data.restDurations))
           await txn.run('INSERT INTO rest_durations VALUES(?,?)', pair);
+        for (const [i, [exerciseId, note]] of Object.entries(
+          data.exerciseNotes
+        ).entries())
+          await txn.run('INSERT INTO exercise_notes VALUES(?,?,?)', [
+            exerciseId,
+            note,
+            new Date(now + i).toISOString(),
+          ]);
       });
     },
     async legacyImport(text, commit = false) {
@@ -557,6 +589,26 @@ export function createSqliteRepository(
         ...existing,
         archivedAt: now,
       };
+    },
+
+    async listDeletedBuiltinExerciseIds() {
+      await ensureInit();
+      const rows = await executor.getAll<{ exercise_id: string }>(
+        'SELECT exercise_id FROM deleted_builtin_exercises ORDER BY deleted_at ASC, exercise_id ASC;'
+      );
+      return rows.map((row) => row.exercise_id);
+    },
+
+    async deleteBuiltinExercise(exerciseId: string) {
+      await ensureInit();
+      const trimmed = exerciseId.trim();
+      if (!isBuiltinExerciseId(trimmed)) {
+        throw new Error(`Built-in Exercise not found: ${exerciseId}`);
+      }
+      await executor.run(
+        'INSERT OR IGNORE INTO deleted_builtin_exercises (exercise_id, deleted_at) VALUES (?, ?);',
+        [trimmed, new Date().toISOString()]
+      );
     },
 
     async getFavoriteExerciseIds() {
@@ -731,7 +783,8 @@ export function createSqliteRepository(
               input.routine,
               id,
               (await readSettings(txn)).preferredUnit,
-              nextId
+              nextId,
+              await readExerciseNotes(txn)
             )
           : [];
         await insertEntries(txn, entries);
@@ -748,15 +801,33 @@ export function createSqliteRepository(
       });
     },
 
-    async updateSessionNote(sessionId: string, note: string) {
+    async updateExerciseEntryNote(entryId: string, note: string) {
       await ensureInit();
       await executor.withTransaction(async (txn) => {
-        const result = await txn.run(
-          'UPDATE sessions SET note = ? WHERE id = ?;',
-          [note, sessionId]
+        const existing = await txn.getFirst<{ exercise_id: string }>(
+          'SELECT exercise_id FROM exercise_entries WHERE id = ?;',
+          [entryId]
         );
-        if (result.changes === 0) {
-          throw new Error(`Session not found: ${sessionId}`);
+        if (!existing) {
+          throw new Error(`Exercise Entry not found: ${entryId}`);
+        }
+        if (note.length > 0) {
+          await txn.run('UPDATE exercise_entries SET note = ? WHERE id = ?;', [
+            note,
+            entryId,
+          ]);
+          await txn.run(
+            'INSERT OR REPLACE INTO exercise_notes (exercise_id, note, updated_at) VALUES (?, ?, ?);',
+            [existing.exercise_id, note, new Date().toISOString()]
+          );
+        } else {
+          await txn.run(
+            'UPDATE exercise_entries SET note = NULL WHERE id = ?;',
+            [entryId]
+          );
+          await txn.run('DELETE FROM exercise_notes WHERE exercise_id = ?;', [
+            existing.exercise_id,
+          ]);
         }
       });
     },
@@ -803,11 +874,28 @@ export function createSqliteRepository(
         const entryOrder =
           maxRow && maxRow.max_order !== null ? maxRow.max_order + 1 : 0;
 
+        const savedNoteRow = await txn.getFirst<{ note: string }>(
+          'SELECT note FROM exercise_notes WHERE exercise_id = ?;',
+          [exerciseId]
+        );
+        const savedNote =
+          savedNoteRow && savedNoteRow.note.length > 0
+            ? savedNoteRow.note
+            : undefined;
+
         const entryId = nextId('entry');
         await txn.run(
-          `INSERT INTO exercise_entries (id, session_id, exercise_id, exercise_name, unit, entry_order)
-           VALUES (?, ?, ?, ?, ?, ?);`,
-          [entryId, sessionId, exerciseId, exerciseName, unit, entryOrder]
+          `INSERT INTO exercise_entries (id, session_id, exercise_id, exercise_name, unit, entry_order, note)
+           VALUES (?, ?, ?, ?, ?, ?, ?);`,
+          [
+            entryId,
+            sessionId,
+            exerciseId,
+            exerciseName,
+            unit,
+            entryOrder,
+            savedNote ?? null,
+          ]
         );
 
         const sets: SessionSet[] = [];
@@ -834,6 +922,7 @@ export function createSqliteRepository(
           sessionId,
           exerciseId,
           exerciseName,
+          ...(savedNote ? { note: savedNote } : {}),
           unit,
           entryOrder,
           sets,

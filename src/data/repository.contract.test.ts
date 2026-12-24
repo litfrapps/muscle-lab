@@ -158,10 +158,12 @@ function repositoryContract(
       const repo = createRepository(context);
       const ex = await repo.createCustomExercise(customInput);
       await repo.archiveCustomExercise(ex.id);
+      await repo.deleteBuiltinExercise('barbell-squat');
       await repo.toggleFavoriteExercise(ex.id);
       await repo.updateSettings({ preferredUnit: 'lbs' });
       const active = await repo.startActiveSession();
       const entry = await repo.addExerciseEntry(active.id, benchPress);
+      await repo.updateExerciseEntryNote(entry.id, 'Seat pin 4');
       await repo.setRestTimer(
         { entryId: entry.id, seconds: 75, endTime: 123, notificationId: 'old' },
         true
@@ -205,9 +207,14 @@ function repositoryContract(
       assert.equal(again.routines.length + again.customExercises.length, 0);
       const roundtrip = await repo.exportBackup();
       assert.deepEqual({ ...roundtrip, exportedAt: backup.exportedAt }, backup);
+      assert.deepEqual(roundtrip.exerciseNotes, {
+        [benchPress.exerciseId]: 'Seat pin 4',
+      });
       await assert.rejects(repo.legacyImport('not CSV', true));
       assert.equal((await repo.listCompletedSessions()).length, 1);
-      assert.deepEqual((await repo.getActiveSession())?.entries, [entry]);
+      assert.deepEqual((await repo.getActiveSession())?.entries, [
+        { ...entry, note: 'Seat pin 4' },
+      ]);
     });
 
     test('Completed Session edits are atomic and deletion removes children without touching the Active Session', async (context) => {
@@ -222,8 +229,12 @@ function repositoryContract(
       await assert.rejects(repo.editCompletedSession({ ...old, entries: [] }));
       assert.deepEqual(await repo.listCompletedSessions(), [old]);
       old.entries[0].sets[0].reps = 12;
-      old.note = 'Corrected';
+      old.entries[0].note = 'Corrected';
       await repo.editCompletedSession(old);
+      assert.deepEqual(await repo.listCompletedSessions(), [old]);
+      old.entries[0].note = '';
+      await repo.editCompletedSession(old);
+      delete old.entries[0].note;
       assert.deepEqual(await repo.listCompletedSessions(), [old]);
       await repo.deleteCompletedSession(old.id);
       await assert.rejects(repo.updateSet(id, { reps: 8 }));
@@ -399,6 +410,27 @@ function repositoryContract(
         await repository.listCustomExercises({ includeArchived: true }),
         []
       );
+    });
+
+    test('deletes built-in exercises idempotently and rejects unknown IDs', async (context) => {
+      const repository = createRepository(context);
+      await repository.init();
+      assert.deepEqual(await repository.listDeletedBuiltinExerciseIds(), []);
+
+      await repository.deleteBuiltinExercise('flat-barbell-bench-press');
+      await repository.deleteBuiltinExercise('flat-barbell-bench-press');
+      await repository.deleteBuiltinExercise('pull-ups');
+      assert.deepEqual(
+        (await repository.listDeletedBuiltinExerciseIds()).sort(),
+        ['flat-barbell-bench-press', 'pull-ups']
+      );
+
+      for (const badId of ['', '   ', 'not-a-builtin']) {
+        await assert.rejects(
+          repository.deleteBuiltinExercise(badId),
+          /built-in exercise not found/i
+        );
+      }
     });
 
     test('toggles built-in and custom favorites independently and rejects blank IDs', async (context) => {
@@ -606,7 +638,7 @@ function repositoryContract(
       }
     });
 
-    test('commits each Set edit and Session note immediately and compacts Set order after deletion', async (context) => {
+    test('commits each Set edit and Exercise Entry note immediately and compacts Set order after deletion', async (context) => {
       const repository = createRepository(context);
       const active = await repository.startActiveSession({ startedAt });
       const entry = await repository.addExerciseEntry(active.id, benchPress);
@@ -666,15 +698,58 @@ function repositoryContract(
       };
       assert.deepEqual(await repository.getActiveSession(), compacted);
       const note = 'Keep the same tempo.\nPause at the bottom.';
-      await repository.updateSessionNote(active.id, note);
+      await repository.updateExerciseEntryNote(entry.id, note);
       assert.deepEqual(await repository.getActiveSession(), {
-        ...compacted,
-        note,
+        ...active,
+        entries: [{ ...entry, note, sets: [{ ...edited, setOrder: 1 }] }],
       });
+      await repository.updateExerciseEntryNote(entry.id, '');
+      assert.deepEqual(await repository.getActiveSession(), compacted);
       await assert.rejects(
-        repository.updateSessionNote('missing-session', 'x'),
-        /session not found/i
+        repository.updateExerciseEntryNote('missing-entry', 'x'),
+        /exercise entry not found/i
       );
+    });
+
+    test('persists Exercise notes across new Sessions and Routine launches without overwriting history', async (context) => {
+      const repository = createRepository(context);
+      const s1 = await repository.startActiveSession({ startedAt });
+      const e1 = await repository.addExerciseEntry(s1.id, benchPress);
+      await repository.updateExerciseEntryNote(e1.id, 'Pin 4, paused reps');
+      await repository.updateSet(e1.sets[0].id, {
+        weight: 80,
+        reps: 8,
+        completed: true,
+      });
+      await repository.finishActiveSession(s1.id);
+
+      const s2 = await repository.startActiveSession({ startedAt });
+      const e2 = await repository.addExerciseEntry(s2.id, benchPress);
+      assert.equal(e2.note, 'Pin 4, paused reps');
+      await repository.updateExerciseEntryNote(e2.id, 'Pin 5, wider grip');
+      await repository.discardActiveSession(s2.id);
+
+      const routine = await repository.saveRoutine({
+        id: '',
+        name: 'Push',
+        items: [
+          { ...benchPress, target: 3 },
+          { ...squat, target: 2 },
+        ],
+      });
+      const s3 = await repository.startActiveSession({ routine, startedAt });
+      assert.equal(s3.entries[0].note, 'Pin 5, wider grip');
+      assert.equal(s3.entries[1].note, undefined);
+
+      await repository.updateExerciseEntryNote(s3.entries[0].id, '');
+      await repository.discardActiveSession(s3.id);
+
+      const s4 = await repository.startActiveSession({ startedAt });
+      const e4 = await repository.addExerciseEntry(s4.id, benchPress);
+      assert.equal(e4.note, undefined);
+
+      const [completed] = await repository.listCompletedSessions();
+      assert.equal(completed.entries[0].note, 'Pin 4, paused reps');
     });
 
     test('finishes only after a Set is completed and saves the compacted Session to history', async (context) => {
@@ -699,8 +774,9 @@ function repositoryContract(
         ...squat,
         initialSetCount: 2,
       });
-      const note = 'Strength session';
-      await repository.updateSessionNote(active.id, note);
+      const note = 'Pin 4, paused reps';
+      await repository.updateExerciseEntryNote(bench.id, note);
+      const benchWithNote = { ...bench, note };
       const completedAt = '2026-12-01T08:01:05.900Z';
 
       await assert.rejects(
@@ -709,8 +785,7 @@ function repositoryContract(
       );
       assert.deepEqual(await repository.getActiveSession(), {
         ...active,
-        note,
-        entries: [empty, bench, placeholdersOnly, legs],
+        entries: [empty, benchWithNote, placeholdersOnly, legs],
       });
       assert.deepEqual(await repository.listCompletedSessions(), []);
 
@@ -732,12 +807,15 @@ function repositoryContract(
       });
       const expected = {
         ...active,
-        note,
         status: 'completed',
         completedAt,
         durationSeconds: 65,
         entries: [
-          { ...bench, entryOrder: 0, sets: [first, { ...last, setOrder: 2 }] },
+          {
+            ...benchWithNote,
+            entryOrder: 0,
+            sets: [first, { ...last, setOrder: 2 }],
+          },
           { ...legs, entryOrder: 1, sets: [{ ...squatSet, setOrder: 1 }] },
         ],
       };
@@ -973,13 +1051,12 @@ describe('SQLite database constraints and migrations', () => {
       category: 'dropset',
     });
     const note = 'Resume here';
-    await repository.updateSessionNote(active.id, note);
+    await repository.updateExerciseEntryNote(entry.id, note);
 
     const fresh = createSqliteRepository(executor);
     assert.deepEqual(await fresh.getActiveSession(), {
       ...active,
-      note,
-      entries: [{ ...entry, sets: [completed, draft] }],
+      entries: [{ ...entry, note, sets: [completed, draft] }],
     });
     assert.deepEqual(await fresh.listCompletedSessions(), []);
   });
@@ -1006,7 +1083,7 @@ describe('SQLite database constraints and migrations', () => {
         category: 'working',
         completed: true,
       });
-      await firstRepo.updateSessionNote(active.id, 'Persisted on disk');
+      await firstRepo.updateExerciseEntryNote(entry.id, 'Persisted on disk');
       firstExecutor.close();
       firstExecutor = null;
 
@@ -1014,8 +1091,7 @@ describe('SQLite database constraints and migrations', () => {
       const secondRepo = createSqliteRepository(secondExecutor);
       assert.deepEqual(await secondRepo.getActiveSession(), {
         ...active,
-        note: 'Persisted on disk',
-        entries: [{ ...entry, sets: [completed] }],
+        entries: [{ ...entry, note: 'Persisted on disk', sets: [completed] }],
       });
     } finally {
       firstExecutor?.close();

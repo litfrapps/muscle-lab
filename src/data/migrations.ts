@@ -164,6 +164,31 @@ CREATE TABLE routine_items(routine_id TEXT NOT NULL REFERENCES routines(id) ON D
       }
     },
   },
+  {
+    version: 7,
+    name: 'deleted-builtin-exercises',
+    async up(txn) {
+      await txn.exec(`
+        CREATE TABLE IF NOT EXISTS deleted_builtin_exercises (
+          exercise_id TEXT PRIMARY KEY,
+          deleted_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
+  {
+    version: 8,
+    name: 'exercise-notes',
+    async up(txn) {
+      await txn.exec(`
+        CREATE TABLE IF NOT EXISTS exercise_notes (
+          exercise_id TEXT PRIMARY KEY,
+          note TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 export async function runMigrations(executor: SqlExecutor): Promise<void> {

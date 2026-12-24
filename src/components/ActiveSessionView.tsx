@@ -1,23 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import {
-  ChevronDown,
-  ChevronUp,
-  FileText,
-  Plus,
-  Trash2,
-} from 'lucide-react-native';
-import { ui } from '@/components/Controls';
+import { Plus, Trash2 } from 'lucide-react-native';
+import { AlertDialog, ConfirmDialog } from '@/components/Controls';
 import { ExerciseEntryCard } from '@/components/ExerciseEntryCard';
 import { ExercisePickerModal } from '@/components/ExercisePickerModal';
 import { SaveRoutine } from '@/components/Routines';
@@ -27,10 +21,10 @@ import { useRepository } from '@/data/RepositoryProvider';
 import { isBodyweightExercise } from '@/domain/exercises';
 import { formatElapsedDuration, getElapsedSeconds } from '@/domain/sessions';
 import type {
+  CustomExerciseInput,
   Exercise,
   Session,
   SetUpdatePatch,
-  WeightUnit,
 } from '@/domain/types';
 import {
   colors,
@@ -52,15 +46,19 @@ const NOTE_SAVE_DEBOUNCE_MS = 300;
 interface ActiveSessionViewProps {
   session: Session;
   customExercises: readonly Exercise[];
+  deletedBuiltinIds: readonly string[];
   favoriteIds: readonly string[];
   exerciseById: ReadonlyMap<string, Exercise>;
+  onCreateExercise: (input: CustomExerciseInput) => Promise<Exercise>;
 }
 
 export function ActiveSessionView({
   session,
   customExercises,
+  deletedBuiltinIds,
   favoriteIds,
   exerciseById,
+  onCreateExercise,
 }: ActiveSessionViewProps) {
   const chime = useChime();
   const { repository } = useRepository();
@@ -73,19 +71,22 @@ export function ActiveSessionView({
   } = useActiveSession();
 
   const [pickerVisible, setPickerVisible] = useState(false);
-  const [noteExpanded, setNoteExpanded] = useState(false);
-  const [noteText, setNoteText] = useState(session.note);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
-  const [bannerMessage, setBannerMessage] = useState<string | null>(null);
+  const [alert, setAlert] = useState<{ title: string; message: string } | null>(
+    null
+  );
   const [finalizing, setFinalizing] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(() =>
     getElapsedSeconds(session.startedAt)
   );
 
   const finalizingRef = useRef(false);
-  const noteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingNoteRef = useRef<string | null>(null);
-  const inFlightNoteRef = useRef<Promise<void> | null>(null);
+  const pendingDeletesRef = useRef(new Set<Promise<void>>());
+  const noteTimersRef = useRef(
+    new Map<string, ReturnType<typeof setTimeout>>()
+  );
+  const pendingNotesRef = useRef(new Map<string, string>());
+  const inFlightNotesRef = useRef(new Map<string, Promise<void>>());
   const sessionId = session.id;
   const sessionStartedAt = session.startedAt;
 
@@ -95,77 +96,125 @@ export function ActiveSessionView({
     return () => clearInterval(timer);
   }, [sessionStartedAt]);
 
-  const flushNote = useCallback(async () => {
-    if (noteTimerRef.current) {
-      clearTimeout(noteTimerRef.current);
-      noteTimerRef.current = null;
-    }
-    if (inFlightNoteRef.current) {
-      await inFlightNoteRef.current;
-    }
-    while (pendingNoteRef.current !== null) {
-      const nextNote = pendingNoteRef.current;
-      const save = (async () => {
-        await repository.updateSessionNote(sessionId, nextNote);
-        if (pendingNoteRef.current === nextNote) {
-          pendingNoteRef.current = null;
-        }
-        setActiveSession((prev) =>
-          prev && prev.id === sessionId ? { ...prev, note: nextNote } : prev
-        );
-      })();
-      inFlightNoteRef.current = save;
-      try {
-        await save;
-      } finally {
-        if (inFlightNoteRef.current === save) {
-          inFlightNoteRef.current = null;
+  const flushEntryNote = useCallback(
+    async (entryId: string) => {
+      const timer = noteTimersRef.current.get(entryId);
+      if (timer) {
+        clearTimeout(timer);
+        noteTimersRef.current.delete(entryId);
+      }
+      const inFlight = inFlightNotesRef.current.get(entryId);
+      if (inFlight) {
+        await inFlight;
+      }
+      while (pendingNotesRef.current.has(entryId)) {
+        const nextNote = pendingNotesRef.current.get(entryId)!;
+        const save = (async () => {
+          await repository.updateExerciseEntryNote(entryId, nextNote);
+          if (pendingNotesRef.current.get(entryId) === nextNote) {
+            pendingNotesRef.current.delete(entryId);
+          }
+          setActiveSession((prev) =>
+            prev && prev.id === sessionId
+              ? {
+                  ...prev,
+                  entries: prev.entries.map((entry) => {
+                    if (entry.id !== entryId) return entry;
+                    const { note: _prevNote, ...rest } = entry;
+                    return nextNote.length > 0
+                      ? { ...rest, note: nextNote }
+                      : rest;
+                  }),
+                }
+              : prev
+          );
+        })();
+        inFlightNotesRef.current.set(entryId, save);
+        try {
+          await save;
+        } finally {
+          if (inFlightNotesRef.current.get(entryId) === save) {
+            inFlightNotesRef.current.delete(entryId);
+          }
         }
       }
-    }
-  }, [repository, sessionId, setActiveSession]);
+    },
+    [repository, sessionId, setActiveSession]
+  );
+
+  const flushAllNotes = useCallback(async () => {
+    const entryIds = new Set([
+      ...noteTimersRef.current.keys(),
+      ...pendingNotesRef.current.keys(),
+      ...inFlightNotesRef.current.keys(),
+    ]);
+    await Promise.all([...entryIds].map((id) => flushEntryNote(id)));
+  }, [flushEntryNote]);
 
   useEffect(() => {
+    const timers = noteTimersRef.current;
+    const pending = pendingNotesRef.current;
     return () => {
-      if (noteTimerRef.current) {
-        clearTimeout(noteTimerRef.current);
-        noteTimerRef.current = null;
+      for (const timer of timers.values()) {
+        clearTimeout(timer);
       }
-      const pending = pendingNoteRef.current;
-      pendingNoteRef.current = null;
-      if (pending !== null && !finalizingRef.current) {
-        void repository.updateSessionNote(sessionId, pending).catch(() => {});
+      timers.clear();
+      const snapshot = [...pending.entries()];
+      pending.clear();
+      if (!finalizingRef.current) {
+        for (const [entryId, note] of snapshot) {
+          void repository
+            .updateExerciseEntryNote(entryId, note)
+            .catch(() => {});
+        }
       }
     };
-  }, [repository, sessionId]);
+  }, [repository]);
 
-  function handleToggleNote() {
-    if (!noteExpanded) {
-      setNoteText(pendingNoteRef.current ?? session.note);
-    }
-    setNoteExpanded((prev) => !prev);
-  }
+  const handleEntryNoteChange = useCallback(
+    (entryId: string, nextNote: string) => {
+      if (finalizingRef.current) return;
+      pendingNotesRef.current.set(entryId, nextNote);
+      const existing = noteTimersRef.current.get(entryId);
+      if (existing) {
+        clearTimeout(existing);
+      }
+      const timer = setTimeout(() => {
+        void flushEntryNote(entryId).catch((err) => {
+          Keyboard.dismiss();
+          setAlert({
+            title: "Couldn't Save Note",
+            message:
+              err instanceof Error
+                ? err.message
+                : 'Unable to save exercise note.',
+          });
+        });
+      }, NOTE_SAVE_DEBOUNCE_MS);
+      noteTimersRef.current.set(entryId, timer);
+    },
+    [flushEntryNote]
+  );
 
-  function handleNoteChange(nextNote: string) {
-    setNoteText(nextNote);
-    if (finalizingRef.current) return;
-    pendingNoteRef.current = nextNote;
-    if (noteTimerRef.current) {
-      clearTimeout(noteTimerRef.current);
-    }
-    noteTimerRef.current = setTimeout(() => {
-      void flushNote().catch((err) => {
-        setBannerMessage(
-          err instanceof Error ? err.message : 'Unable to save Session note.'
-        );
+  const handleEntryNoteBlur = useCallback(
+    (entryId: string) => {
+      void flushEntryNote(entryId).catch((err) => {
+        Keyboard.dismiss();
+        setAlert({
+          title: "Couldn't Save Note",
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Unable to save exercise note.',
+        });
       });
-    }, NOTE_SAVE_DEBOUNCE_MS);
-  }
+    },
+    [flushEntryNote]
+  );
 
   async function handleAddExercise(exercise: Exercise) {
     if (finalizingRef.current) return;
     setPickerVisible(false);
-    setBannerMessage(null);
     try {
       const entry = await repository.addExerciseEntry(sessionId, {
         exerciseId: exercise.id,
@@ -180,42 +229,14 @@ export function ActiveSessionView({
       );
       triggerLightHaptic(settings.hapticsEnabled);
     } catch (err) {
-      setBannerMessage(
-        err instanceof Error ? err.message : 'Unable to add Exercise.'
-      );
+      Keyboard.dismiss();
+      setAlert({
+        title: "Couldn't Add Exercise",
+        message:
+          err instanceof Error ? err.message : 'Unable to add Exercise.',
+      });
     }
   }
-
-  const handleToggleUnit = useCallback(
-    async (entryId: string, nextUnit: WeightUnit) => {
-      if (finalizingRef.current) return;
-      try {
-        setBannerMessage(null);
-        const updatedEntry = await repository.updateExerciseEntryUnit(
-          entryId,
-          nextUnit
-        );
-        setActiveSession((prev) =>
-          prev && prev.id === sessionId
-            ? {
-                ...prev,
-                entries: prev.entries.map((entry) =>
-                  entry.id === entryId
-                    ? { ...entry, unit: updatedEntry.unit }
-                    : entry
-                ),
-              }
-            : prev
-        );
-        triggerLightHaptic(settings.hapticsEnabled);
-      } catch (err) {
-        setBannerMessage(
-          err instanceof Error ? err.message : 'Unable to switch unit.'
-        );
-      }
-    },
-    [repository, sessionId, setActiveSession, settings.hapticsEnabled]
-  );
 
   const handleReorder = useCallback(
     async (entryId: string, direction: -1 | 1) => {
@@ -235,7 +256,6 @@ export function ActiveSessionView({
       orderedIds.splice(targetIndex, 0, movedId);
 
       try {
-        setBannerMessage(null);
         await repository.reorderExerciseEntries(sessionId, orderedIds);
         setActiveSession((prev) => {
           if (!prev || prev.id !== sessionId) return prev;
@@ -254,9 +274,14 @@ export function ActiveSessionView({
         });
         triggerLightHaptic(settings.hapticsEnabled);
       } catch (err) {
-        setBannerMessage(
-          err instanceof Error ? err.message : 'Unable to reorder Exercises.'
-        );
+        Keyboard.dismiss();
+        setAlert({
+          title: "Couldn't Reorder Exercises",
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Unable to reorder Exercises.',
+        });
       }
     },
     [repository, session.entries, sessionId, setActiveSession, settings.hapticsEnabled]
@@ -265,8 +290,17 @@ export function ActiveSessionView({
   const handleRemoveEntry = useCallback(
     async (entryId: string) => {
       if (finalizingRef.current) return;
+      const timer = noteTimersRef.current.get(entryId);
+      if (timer) {
+        clearTimeout(timer);
+        noteTimersRef.current.delete(entryId);
+      }
+      pendingNotesRef.current.delete(entryId);
+      const inFlight = inFlightNotesRef.current.get(entryId);
+      if (inFlight) {
+        await inFlight.catch(() => {});
+      }
       try {
-        setBannerMessage(null);
         await repository.removeExerciseEntry(entryId);
         if (rest.timer?.entryId === entryId) void rest.change({ type: 'skip' });
         setActiveSession((prev) => {
@@ -279,9 +313,12 @@ export function ActiveSessionView({
           };
         });
       } catch (err) {
-        setBannerMessage(
-          err instanceof Error ? err.message : 'Unable to remove Exercise.'
-        );
+        Keyboard.dismiss();
+        setAlert({
+          title: "Couldn't Remove Exercise",
+          message:
+            err instanceof Error ? err.message : 'Unable to remove Exercise.',
+        });
       }
     },
     [repository, rest, sessionId, setActiveSession]
@@ -291,7 +328,6 @@ export function ActiveSessionView({
     async (entryId: string) => {
       if (finalizingRef.current) return;
       try {
-        setBannerMessage(null);
         const added = await repository.addSet(entryId);
         setActiveSession((prev) =>
           prev && prev.id === sessionId
@@ -307,9 +343,11 @@ export function ActiveSessionView({
         );
         triggerLightHaptic(settings.hapticsEnabled);
       } catch (err) {
-        setBannerMessage(
-          err instanceof Error ? err.message : 'Unable to add Set.'
-        );
+        Keyboard.dismiss();
+        setAlert({
+          title: "Couldn't Add Set",
+          message: err instanceof Error ? err.message : 'Unable to add Set.',
+        });
       }
     },
     [repository, sessionId, setActiveSession, settings.hapticsEnabled]
@@ -319,7 +357,6 @@ export function ActiveSessionView({
     async (setId: string, patch: SetUpdatePatch, achievedPR: boolean) => {
       if (finalizingRef.current) return;
       try {
-        setBannerMessage(null);
         const updated = await repository.updateSet(setId, patch);
         setActiveSession((prev) =>
           prev && prev.id === sessionId
@@ -357,9 +394,11 @@ export function ActiveSessionView({
           triggerSetCompleteHaptic(settings.hapticsEnabled);
         }
       } catch (err) {
-        setBannerMessage(
-          err instanceof Error ? err.message : 'Unable to update Set.'
-        );
+        Keyboard.dismiss();
+        setAlert({
+          title: "Couldn't Update Set",
+          message: err instanceof Error ? err.message : 'Unable to update Set.',
+        });
       }
     },
     [chime, repository, rest, session.entries, sessionId, setActiveSession, settings]
@@ -367,29 +406,42 @@ export function ActiveSessionView({
 
   const handleDeleteSet = useCallback(
     async (setId: string) => {
-      if (finalizingRef.current) return;
+      if (finalizingRef.current) {
+        throw new Error('Session is already finalizing.');
+      }
+      const task = (async () => {
+        try {
+          await repository.deleteSet(setId);
+          setActiveSession((prev) => {
+            if (!prev || prev.id !== sessionId) return prev;
+            return {
+              ...prev,
+              entries: prev.entries.map((entry) => {
+                if (!entry.sets.some((set) => set.id === setId)) return entry;
+                return {
+                  ...entry,
+                  sets: entry.sets
+                    .filter((set) => set.id !== setId)
+                    .map((set, index) => ({ ...set, setOrder: index + 1 })),
+                };
+              }),
+            };
+          });
+        } catch (err) {
+          Keyboard.dismiss();
+          setAlert({
+            title: "Couldn't Delete Set",
+            message:
+              err instanceof Error ? err.message : 'Unable to delete Set.',
+          });
+          throw err;
+        }
+      })();
+      pendingDeletesRef.current.add(task);
       try {
-        setBannerMessage(null);
-        await repository.deleteSet(setId);
-        setActiveSession((prev) => {
-          if (!prev || prev.id !== sessionId) return prev;
-          return {
-            ...prev,
-            entries: prev.entries.map((entry) => {
-              if (!entry.sets.some((set) => set.id === setId)) return entry;
-              return {
-                ...entry,
-                sets: entry.sets
-                  .filter((set) => set.id !== setId)
-                  .map((set, index) => ({ ...set, setOrder: index + 1 })),
-              };
-            }),
-          };
-        });
-      } catch (err) {
-        setBannerMessage(
-          err instanceof Error ? err.message : 'Unable to delete Set.'
-        );
+        await task;
+      } finally {
+        pendingDeletesRef.current.delete(task);
       }
     },
     [repository, sessionId, setActiveSession]
@@ -400,18 +452,22 @@ export function ActiveSessionView({
     finalizingRef.current = true;
     setFinalizing(true);
     try {
-      setBannerMessage(null);
       setConfirmingDiscard(false);
-      setNoteExpanded(false);
-      await flushNote();
+      await Promise.all([
+        flushAllNotes(),
+        Promise.allSettled([...pendingDeletesRef.current]),
+      ]);
       await finishActiveSession();
     } catch (err) {
+      Keyboard.dismiss();
       triggerWarningHaptic(settings.hapticsEnabled);
-      setBannerMessage(
-        err instanceof Error
-          ? err.message
-          : 'Complete at least one Set before finishing this Session.'
-      );
+      setAlert({
+        title: "Can't Finish Session",
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Complete at least one Set before finishing this Session.',
+      });
     } finally {
       finalizingRef.current = false;
       setFinalizing(false);
@@ -420,30 +476,33 @@ export function ActiveSessionView({
 
   function handleRequestDiscard() {
     if (finalizingRef.current) return;
+    Keyboard.dismiss();
     triggerWarningHaptic(settings.hapticsEnabled);
     setConfirmingDiscard(true);
-    setBannerMessage(null);
+    setAlert(null);
   }
 
   async function handleConfirmDiscard() {
     if (finalizingRef.current) return;
     finalizingRef.current = true;
     setFinalizing(true);
-    if (noteTimerRef.current) {
-      clearTimeout(noteTimerRef.current);
-      noteTimerRef.current = null;
+    for (const timer of noteTimersRef.current.values()) {
+      clearTimeout(timer);
     }
-    pendingNoteRef.current = null;
+    noteTimersRef.current.clear();
+    pendingNotesRef.current.clear();
     try {
-      setBannerMessage(null);
       setConfirmingDiscard(false);
-      setNoteExpanded(false);
-      setNoteText('');
       await discardActiveSession();
     } catch (err) {
-      setBannerMessage(
-        err instanceof Error ? err.message : 'Unable to discard Active Session.'
-      );
+      Keyboard.dismiss();
+      setAlert({
+        title: "Couldn't Discard Session",
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unable to discard Active Session.',
+      });
     } finally {
       finalizingRef.current = false;
       setFinalizing(false);
@@ -459,10 +518,7 @@ export function ActiveSessionView({
         <View style={styles.stickyHeader}>
           <View style={styles.stickyHeaderInner}>
             <View style={styles.liveHeading}>
-              <View style={styles.liveRow}>
-                <View style={styles.liveDot} />
-                <Text style={styles.liveTitle}>ACTIVE SESSION</Text>
-              </View>
+              <Text style={styles.liveTitle}>ACTIVE SESSION</Text>
               <Text style={styles.liveTimer}>
                 {formatElapsedDuration(elapsedSeconds)}
               </Text>
@@ -500,106 +556,6 @@ export function ActiveSessionView({
               </Pressable>
             </View>
           </View>
-
-          <View style={styles.stickySubBlock}>
-            <View style={styles.noteContainer}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Toggle Session Note"
-                accessibilityState={{ expanded: noteExpanded }}
-                onPress={handleToggleNote}
-                style={({ pressed }) => [
-                  styles.noteTrigger,
-                  pressed && styles.pressedSurface,
-                ]}
-              >
-                <FileText
-                  color={colors.inkSecondary}
-                  size={16}
-                  strokeWidth={2}
-                />
-                <Text style={styles.noteTriggerText} numberOfLines={1}>
-                  {noteText.trim().length > 0 ? noteText : 'Add Session note'}
-                </Text>
-                {noteExpanded ? (
-                  <ChevronUp
-                    color={colors.inkSecondary}
-                    size={16}
-                    strokeWidth={2}
-                  />
-                ) : (
-                  <ChevronDown
-                    color={colors.inkSecondary}
-                    size={16}
-                    strokeWidth={2}
-                  />
-                )}
-              </Pressable>
-
-              {noteExpanded ? (
-                <TextInput
-                  value={noteText}
-                  onChangeText={handleNoteChange}
-                  onBlur={() => {
-                    void flushNote().catch((err) => {
-                      setBannerMessage(
-                        err instanceof Error
-                          ? err.message
-                          : 'Unable to save Session note.'
-                      );
-                    });
-                  }}
-                  placeholder="Cues, sleep, fatigue, or equipment notes..."
-                  placeholderTextColor={colors.inkSecondary}
-                  multiline
-                  accessibilityLabel="Session Note"
-                  style={styles.noteInput}
-                />
-              ) : null}
-            </View>
-
-            {bannerMessage ? (
-              <Text accessibilityRole="alert" style={ui.error}>
-                {bannerMessage}
-              </Text>
-            ) : null}
-
-            {confirmingDiscard ? (
-              <View style={ui.confirmation}>
-                <Text style={ui.label}>Discard Active Session?</Text>
-                <Text style={ui.confirmationCopy}>
-                  All logged Sets in this Active Session will be permanently
-                  deleted and will not be saved to history.
-                </Text>
-                <View style={ui.confirmationActions}>
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={finalizing}
-                    onPress={() => setConfirmingDiscard(false)}
-                    style={({ pressed }) => [
-                      ui.confirmationButton,
-                      ui.cancel,
-                      pressed && styles.pressedSurface,
-                    ]}
-                  >
-                    <Text style={ui.label}>Keep Logging</Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Confirm Discard Session"
-                    disabled={finalizing}
-                    onPress={() => void handleConfirmDiscard()}
-                    style={({ pressed }) => [
-                      ui.confirmationButton,
-                      pressed && styles.pressedSurface,
-                    ]}
-                  >
-                    <Text style={ui.dangerLabel}>Discard Session</Text>
-                  </Pressable>
-                </View>
-              </View>
-            ) : null}
-          </View>
         </View>
 
         <ScrollView
@@ -635,11 +591,12 @@ export function ActiveSessionView({
                   canMoveDown={index < session.entries.length - 1}
                   onMoveUp={(id) => void handleReorder(id, -1)}
                   onMoveDown={(id) => void handleReorder(id, 1)}
-                  onToggleUnit={(id, unit) => void handleToggleUnit(id, unit)}
                   onRemoveEntry={(id) => void handleRemoveEntry(id)}
                   onAddSet={(id) => void handleAddSet(id)}
                   onUpdateSet={handleUpdateSet}
                   onDeleteSet={handleDeleteSet}
+                  onNoteChange={handleEntryNoteChange}
+                  onNoteBlur={handleEntryNoteBlur}
                 />
               );
             })
@@ -666,9 +623,30 @@ export function ActiveSessionView({
       <ExercisePickerModal
         visible={pickerVisible}
         customExercises={customExercises}
+        deletedBuiltinIds={deletedBuiltinIds}
         favoriteIds={favoriteIds}
         onClose={() => setPickerVisible(false)}
         onSelect={(exercise) => void handleAddExercise(exercise)}
+        onCreateExercise={onCreateExercise}
+      />
+
+      <ConfirmDialog
+        visible={confirmingDiscard}
+        title="Discard Active Session?"
+        message="All logged Sets in this Active Session will be permanently deleted and will not be saved to history."
+        cancelLabel="Keep Logging"
+        confirmLabel={finalizing ? 'Discarding...' : 'Discard Session'}
+        confirmAccessibilityLabel="Confirm Discard Session"
+        disabled={finalizing}
+        onCancel={() => setConfirmingDiscard(false)}
+        onConfirm={() => void handleConfirmDiscard()}
+      />
+
+      <AlertDialog
+        visible={alert !== null}
+        title={alert?.title ?? ''}
+        message={alert?.message ?? ''}
+        onDismiss={() => setAlert(null)}
       />
     </SafeAreaView>
   );
@@ -687,9 +665,9 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: spacing.screen,
-    paddingTop: spacing.card,
+    paddingTop: spacing.md,
     paddingBottom: spacing.bottomSafe,
-    gap: spacing.card,
+    gap: spacing.md,
     maxWidth: 720,
     width: '100%',
     alignSelf: 'center',
@@ -711,25 +689,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing.md,
   },
-  stickySubBlock: {
-    maxWidth: 720,
-    width: '100%',
-    alignSelf: 'center',
-    gap: spacing.sm,
-  },
   liveHeading: {
     gap: 2,
-  },
-  liveRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  liveDot: {
-    width: 8,
-    height: 8,
-    borderRadius: radii.pill,
-    backgroundColor: colors.crimsonPrimary,
   },
   liveTitle: {
     ...typography.sectionHeader,
@@ -789,36 +750,6 @@ const styles = StyleSheet.create({
   },
   pressedSurface: {
     backgroundColor: colors.surfaceInteractive,
-  },
-  noteContainer: {
-    backgroundColor: colors.surfaceCard,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    borderRadius: radii.control,
-    overflow: 'hidden',
-  },
-  noteTrigger: {
-    minHeight: touchTargets.minimum,
-    paddingHorizontal: spacing.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  noteTriggerText: {
-    flex: 1,
-    ...typography.meta,
-    color: colors.inkSecondary,
-  },
-  noteInput: {
-    minHeight: 80,
-    borderTopWidth: 1,
-    borderTopColor: colors.borderSubtle,
-    backgroundColor: colors.surfaceRecessed,
-    padding: spacing.md,
-    textAlignVertical: 'top',
-    ...typography.body,
-    color: colors.inkPrimary,
-    fontVariant: ['tabular-nums'],
   },
   helperText: {
     ...typography.body,
