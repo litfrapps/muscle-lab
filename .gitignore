@@ -26,8 +26,9 @@ yarn-error.*
 .metro-health-check*
 *.tsbuildinfo
 
-# Local tooling
-.scratch/references/*backup*.json
+# Local tooling & scratch files
+.scratch/
+.impeccable/
 graphify-out/
 .DS_Store
 Thumbs.db

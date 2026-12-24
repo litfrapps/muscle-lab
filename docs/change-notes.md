@@ -1,5 +1,17 @@
 # Muscle Lab change notes
 
+## 2026-12-24 — Ignore and untrack `.scratch/` and `.impeccable/`
+
+**User request.** Ignore files that don't need to be pushed to `main` and check the repo for any already-pushed unnecessary files.
+
+**User preference.** Keep local copies on disk, ignore `.scratch/` and `.impeccable/` in `.gitignore`, and untrack the previously pushed `.scratch/muscle-lab-v1/` (11 v1 spec/ticket files) and `.impeccable/config.json` from `main` while keeping project/agent docs (`AGENTS.md`, `GEMINI.md`, `PRODUCT.md`, `DESIGN.md`, `GLOSSARY.md`, `docs/`) tracked.
+
+**Implemented.**
+- Replaced `.scratch/references/*backup*.json` with `.scratch/` and added `.impeccable/` in `.gitignore`.
+- Untracked `.scratch/muscle-lab-v1/*` and `.impeccable/config.json` via `git rm -r --cached` (local files preserved on disk).
+
+**Verified.** Confirmed `git status --short` is clean, `git check-ignore` matches `.scratch/` and `.impeccable/`, and `npm run type-check`, `npm run lint`, and `npm test` pass.
+
 ## 2026-12-24 — Convert inline validation/error notices to popup cards and remove Active Session red dot
 
 **User request.** Turn `"Complete at least one Set before finishing this Session."` and similar inline notices into popup cards matching the destructive confirmation dialogs, and remove the red dot on the top-left of `ACTIVE SESSION`.
