@@ -122,7 +122,7 @@ touch-targets:
 - **Ghost Values:** Uncompleted sets display prior-session weight/reps in muted `ink-muted` so the lifter knows the exact target to beat without extra taps.
 - **Set Category Pills (opaque, high-contrast):**
   - `Working` (default neutral numeral), `W` (`warmup-amber`), `F` (`failure-orange`), `D` (`dropset-violet`).
-- **Session Note:** Collapsed by default to a single subtle 1-tap row in the **Active Session** header.
+- **Exercise Note:** Collapsed by default to a header icon on each **Exercise Entry** card (adding zero vertical height when empty); tapping expands an inline multiline input for cues, seat pins, or grip notes, and non-empty notes show a compact preview below the header when collapsed. Notes persist per **Exercise** across future **Sessions** while completed sessions keep their snapshot.
 - **PR Feedback:** Completing a PR **Set** triggers immediate visual gold highlight (`pr-gold`), tactile success haptic, and subtle chime (respecting Settings).
 
 ## 4. Motion & Haptics Rules

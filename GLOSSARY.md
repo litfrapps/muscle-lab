@@ -11,7 +11,7 @@ A distinct movement that can be logged during a **Session**, identified by a sta
 _Avoid_: Movement, lift, drill
 
 **Built-in Exercise**:
-An **Exercise** shipped with the app's curated catalog whose ID is frozen for backup and import compatibility.
+An **Exercise** shipped with the app's curated catalog whose ID is frozen for backup and import compatibility. Deleting one hides it from pickers and the catalog while keeping past **Exercise Entries**, **Progress**, and **Effective Volume** intact.
 _Avoid_: Default exercise, stock exercise
 
 **Custom Exercise**:
@@ -37,7 +37,7 @@ A reusable ordered list of **Exercises**, each paired with a target working **Se
 _Avoid_: Workout plan, program, split
 
 **Session**:
-A single workout instance containing a timestamp, optional duration, optional note, optional source **Routine** name, and one or more **Exercise Entries**.
+A single workout instance containing a timestamp, optional duration, optional source **Routine** name, and one or more **Exercise Entries**.
 _Avoid_: Workout, workout entry, log
 
 **Active Session**:
@@ -49,7 +49,7 @@ A finalized **Session** included in history, **Progress** charts, **Personal Rec
 _Avoid_: Past workout, finished log
 
 **Exercise Entry**:
-One **Exercise** performed inside a **Session**, holding its ordered **Sets** and the weight unit (`kg` or `lbs`) used when logged.
+One **Exercise** performed inside a **Session**, holding its ordered **Sets**, optional exercise note, and the weight unit (`kg` or `lbs`) used when logged.
 _Avoid_: Workout log, exercise block
 
 **Set**:
@@ -104,7 +104,7 @@ The percentage of qualifying **Sets** in the selected period that target a **Mus
 ### Data Portability
 
 **Native Backup**:
-A versioned Muscle Lab v2 JSON archive containing all **Sessions**, **Routines**, **Custom Exercises**, favorites, per-**Exercise** rest durations, and settings; restoring performs a confirmed replace-all.
+A versioned Muscle Lab v2 JSON archive containing all **Sessions**, **Routines**, **Custom Exercises**, favorites, per-**Exercise** rest durations, persistent per-**Exercise** notes, and settings; restoring performs a confirmed replace-all.
 _Avoid_: Full export, dump
 
 **Legacy Import**:

@@ -1,5 +1,181 @@
 # Muscle Lab change notes
 
+## 2026-12-24 — Convert inline validation/error notices to popup cards and remove Active Session red dot
+
+**User request.** Turn `"Complete at least one Set before finishing this Session."` and similar inline notices into popup cards matching the destructive confirmation dialogs, and remove the red dot on the top-left of `ACTIVE SESSION`.
+
+**User preferences.**
+- Validation guards and action errors (such as trying to finish a session without a completed set) should appear as centered popup cards rather than inline banners inside the layout.
+- Remove the crimson status dot to the left of `ACTIVE SESSION` in the Active Session top-left header.
+
+**Implemented.**
+- Added a shared `AlertDialog` component in `src/components/Controls.tsx` matching `ConfirmDialog` (neutral charcoal card on `colors.scrim`, neutral `OK` dismiss button, tap-outside dismiss, `withinModal` overlay support) and added an optional `overlay` prop on `Sheet` so modals built on `Sheet` can present `AlertDialog` without stacking native modals.
+- Updated `src/components/ActiveSessionView.tsx` to remove the top-left crimson `liveDot` beside `ACTIVE SESSION` and replace the sticky-header `bannerMessage` with `AlertDialog` (including `"Complete at least one Set before finishing this Session."`, dismissing the keyboard first).
+- Converted similar inline validation and action-error banners to `AlertDialog` across:
+  - `src/app/(tabs)/workout.tsx` — Start Session errors.
+  - `src/components/Routines.tsx` — Routine load/start/save validation errors (using `withinModal` inside Routine Details and New/Edit Routine modals, with Android back dismissing dialogs before closing the modal).
+  - `src/components/CustomExerciseModal.tsx` — Empty name and save errors (`withinModal` inside `CustomExerciseForm`).
+  - `src/app/(tabs)/exercises.tsx` — Non-delete action errors (and wired delete errors into `ConfirmDialog`).
+  - `src/components/SessionDetail.tsx` — Completed Session edit validation errors (`withinModal` via `Sheet`'s `overlay`).
+  - `src/app/settings.tsx` — Backup, restore, and legacy import errors (keeping non-error status messages intact).
+
+**Implementation choices.** Left the bottom `MiniActiveSessionBar` dot untouched because the request specifically targeted the top-left `ACTIVE SESSION` header; left field-level `SetRow` missing-input highlights, `Rep-Typo Guard` (`Sheet`), and the root storage failure `Retry` view in `ActiveSessionProvider` unchanged.
+
+**Pre-push review fixes.** Triggered swipe-to-delete writes immediately on gesture commit, awaited in-flight set deletions before Finish, and restored swiped rows on failed deletes; routed Android Back to dismiss `CustomExerciseForm` popups before closing modals; bounded `ConfirmDialog`/`AlertDialog` height with scrollable content; synced clean `ExerciseEntryCard` note drafts on external updates (e.g. backup restore); guarded `routineEntries` note lookups with `hasOwnProperty`; and preserved `<15s` rest durations on manual Play.
+
+**Verified.** `npm run type-check`, `npm run lint`, and `npm test` (92 tests) passed. Visual inspection on web and physical Android testing remain manual.
+
+## 2026-12-24 — Replace Session note with per-exercise notes
+
+**User request.** Remove the Session note feature and turn it into per-exercise notes so users can add notes to every exercise. Follow-up: make exercise notes persistent across new sessions whenever the user selects the same exercise.
+
+**User preferences.**
+- Remove the Session-level note bar from the Active Session header and Completed Session details (reversing the earlier v1 spec choice of a single Session note in the header).
+- Let users add, view, and edit notes on every exercise in a workout instead.
+- Exercise notes persist per exercise across new sessions and routine launches, while completed sessions keep their historical note snapshot.
+
+**Implemented.**
+- Added SQLite migration 8 (`exercise_notes` keyed by `exercise_id`), backward-compatible `exerciseNotes` (default `{}`) in Native Backup v2 (`src/domain/backup.ts`), and `routineEntries` note prefill (`src/domain/routines.ts`).
+- Replaced `repository.updateSessionNote` with `repository.updateExerciseEntryNote(entryId, note)` across `src/data/types.ts`, `src/data/sqlite-repository.ts`, and `src/data/memory-repository.ts`: editing an active entry updates both `exercise_entries.note` (historical snapshot) and `exercise_notes` (persistent note); adding an exercise or starting a routine pre-populates the entry from `exercise_notes`; clearing a note removes it from both without altering past completed sessions.
+- Normalized empty exercise notes in `editHistory` (`src/domain/history.ts`) and seeded `flat-barbell-bench-press` with a persistent note in `src/data/memory-repository.ts`.
+- Removed the Session note bar, state, and styles from `src/components/ActiveSessionView.tsx` and replaced them with per-entry debounced (`300 ms`) note persistence that flushes on blur, unmount, and before Finish, and cancels on entry removal or Discard.
+- Added a compact `FileText` header icon button to `src/components/ExerciseEntryCard.tsx` that toggles an inline `TextInput` below the header/rest bar; collapsed cards with a note display a tappable 2-line preview, while empty cards add zero vertical height.
+- Removed the Session note display/input from `src/components/SessionDetail.tsx` and added per-exercise `TextInput` fields in Edit Session mode alongside the existing per-exercise note display in view mode.
+- Updated `src/data/repository.contract.test.ts`, `src/domain/backup.test.ts`, `DESIGN.md`, and `GLOSSARY.md`.
+
+**Implementation choices.** Kept the legacy `sessions.note` column and `Session.note` field in the backup/import schema so existing Native Backup v2 files and legacy imports stay backward compatible without a destructive migration. Editing a completed session in Progress updates only that session's snapshot without overwriting the current persistent note. Placing the note toggle in the card header keeps empty cards compact, matching the earlier card-compression preference.
+
+**Verified.** `npm run type-check`, `npm run lint`, and `npm test` (92 tests) passed. Visual inspection on web and physical Android testing remain manual.
+
+## 2026-12-24 — Move E1RM calculator to Settings and rest progress bar below exercise name
+
+**User request.** Move E1RM out of active workout sessions into Settings as a standalone calculator, and move the red rest countdown progress bar on exercise cards from the bottom to the top right below the exercise name.
+
+**User preferences.**
+- Keep live session set rows clean without inline per-set `E1RM` labels; provide E1RM as an on-demand calculator in Settings instead.
+- Show the red rest countdown progress bar directly beneath the exercise title/muscle header rather than above the card footer.
+
+**Implemented.**
+- Removed inline `E1RM` calculation and display from `src/components/SetRow.tsx`, keeping gold PR feedback (`1RM PR` / `Rep PR`) intact.
+- Moved `<RestProgressBar entryId={entry.id} />` in `src/components/ExerciseEntryCard.tsx` to directly below the exercise header row (above the `SET / KG / REPS / DONE` column headers).
+- Added an `E1RM Calculator` card in `src/app/settings.tsx` below `Preferences`, using `parseWeightInput`, `parseRepsInput`, `calculateE1RM`, and `settings.preferredUnit` (`kg`/`lbs`) with neutral recessed inputs and tabular `Barlow Condensed` output.
+- Added `keyboardShouldPersistTaps="handled"` to `src/components/ScreenShell.tsx` so Settings controls respond on the first tap while calculator inputs are focused.
+
+**Implementation choices.** Kept the calculator inline in `src/app/settings.tsx` following the preferred unit set in Preferences directly above it rather than adding a separate unit toggle or rep-percentage table; left Progress charts and PR detection using `calculateE1RM` unchanged.
+
+**Pending.** Manual visual verification on web and Android remains pending.
+
+## 2026-12-24 — Compress exercise cards, swipe-to-delete sets, set type dropdown, settings-only unit toggle, compact rest accessory
+
+**User request.** Compress Active Session exercise cards so one exercise doesn't cover so much vertical space; replace each set's delete button with swipe-to-delete; remove the per-exercise `kg`/`lb` toggle and keep unit switching in Settings only; replace tap-to-cycle set types with a dropdown similar to `hypertrophy-lab`; and shrink the rest timer into a compact accessory instead of its own dedicated block.
+
+**User preferences.**
+- Per-exercise `kg`/`lbs` switching is removed in favor of a single unit toggle in Settings.
+- Deleting a set uses a horizontal swipe-to-delete gesture rather than a dedicated right-hand trash button.
+- Set category selection uses a descriptive dropdown (`Working Set`, `Warmup Set`, `To Failure`, `Dropset`) instead of cycling on tap.
+- Rest controls live as a compact accessory rather than a full-width multi-row section.
+
+**Implemented.**
+- Installed direct Expo-compatible dependencies `react-native-reanimated`, `react-native-worklets`, and `react-native-gesture-handler` (`npx expo install`) and wrapped the app root (`src/app/_layout.tsx`) and modal `Sheet` (`src/components/Controls.tsx`) with `GestureHandlerRootView`.
+- Rebuilt `src/components/SetRow.tsx`:
+  - Removed the right-hand trash button and added UI-thread left swipe-to-delete (`usePanGesture` + `GestureDetector` with `activeOffsetX`/`failOffsetY` axis locking, momentum projection, threshold light haptic via `useAnimatedReaction` + `scheduleOnRN`, solid crimson armed backdrop, reduced-motion support, and `delete` accessibility action).
+  - Replaced tap-to-cycle with an anchored `SET TYPE` dropdown modal showing `Working Set`, `Warmup Set`, `To Failure`, and `Dropset` with badges, descriptions, and active checkmark (neutral charcoal surface per `DESIGN.md`).
+  - Tightened row height (`38px` visual with `hitSlop={4}`) and spacing.
+- Compressed `src/components/ExerciseEntryCard.tsx`:
+  - Collapsed title, muscle meta, and unboxed `↑`/`↓`/trash controls onto a single compact header row and removed the per-exercise unit toggle and delete-column spacer.
+  - Combined `+ ADD SET` (left) and the compact `RestControls` accessory (right) onto one footer row with a `3px` animated `RestProgressBar` above it when a timer is active.
+- Rebuilt `src/components/RestControls.tsx` into a compact inline capsule (`⏱ MM:SS | ▶` when idle; `⏱ MM:SS | +15s | ×` when active) plus a centered neutral Rest Timer duration picker modal (`−15s`/`+15s`, presets `0:45`–`4:00`, `Start Rest`/`Reset Rest`) and Reanimated `RestProgressBar`.
+- Removed per-exercise unit switching from `src/components/ActiveSessionView.tsx` and `src/components/SessionDetail.tsx`, and updated the Settings `KG`/`LBS` toggle (`src/app/settings.tsx`) to also update entries in any currently active session while keeping completed session history intact.
+
+**Implementation choices.** Keeping `repository.updateExerciseEntryUnit` in the data layer lets Settings immediately update an in-progress session without changing the database schema or repository contract. Putting the compact rest accessory on the card footer opposite `+ ADD SET` preserves header width for long exercise names down to 320 px screens.
+
+**Pending.** Physical Android device feel-check for swipe-to-delete (flick threshold, mid-flight interrupt, vertical scroll handoff, haptic timing) and visual inspection on web/Android remain manual.
+
+## 2026-12-24 — Capture product truth in PRODUCT.md (/impeccable init)
+
+**User request.** Run `/impeccable init` to record durable product context for future design work.
+
+**User preferences.** Confirmed `android` as the primary platform (Android APK first; `npm run web` is local dev preview only), public indie Android release (GitHub Releases / Play Store) for general hypertrophy lifters as the target audience, strictly offline/local-only with zero accounts, cloud sync, or subscriptions as a binding constraint, and `comp-first` (`"buildPath": "comp"`) for any future landing pages or showcase surfaces (app screens remain code-first).
+
+**Implemented.**
+- Created `PRODUCT.md` (schema v1) capturing platform, users, product purpose, positioning, operating context, capabilities/constraints, brand commitments, evidence on hand, product principles, and accessibility baseline without modifying `DESIGN.md`.
+- Recorded `"buildPath": "comp"` in `.impeccable/config.json`; skipped live-mode web config because the product platform is `android`.
+
+**Pending.** Public release distribution mix (GitHub Releases vs. Play Store timing), Play Store listing copy/assets, and potential future iOS support remain explicitly marked as open decisions in `PRODUCT.md`.
+
+## 2026-12-24 — Convert destructive confirmations to centered popup dialogs
+
+**User request.** Change the inline "Discard Active Session?" confirmation into a popup instead of showing inside the active layout, and do the same for similar confirmations across the app.
+
+**User preference.** Destructive confirmations should appear as popups rather than inline cards embedded inside the screen or form layout (reversing the earlier inline `ui.confirmation` implementation choice used in Active Session, Routine Details, and Edit Custom Exercise).
+
+**Implemented.**
+- Added `colors.scrim` (`rgba(8, 8, 10, 0.78)`) in `src/theme/tokens.ts` and a shared `ConfirmDialog` component in `src/components/Controls.tsx` (neutral charcoal card on dimmed scrim, neutral cancel button, red danger action text without red borders or tinted fills per `DESIGN.md`, tap-outside dismiss, and a `withinModal` overlay mode for dialogs opened from inside an existing modal without stacking native modals).
+- Converted all inline confirmations to `ConfirmDialog`:
+  - `src/components/ActiveSessionView.tsx` — Discard Active Session popup (dismissing the soft keyboard before opening).
+  - `src/components/Routines.tsx` — Delete Routine popup (`withinModal` inside Routine Details, with Android back dismissing the popup first).
+  - `src/components/CustomExerciseModal.tsx` — Delete Exercise popup (`withinModal` inside Edit Custom Exercise).
+- Unified the remaining destructive `Sheet` confirmations onto `ConfirmDialog` so all destructive prompts look and behave consistently:
+  - `src/app/(tabs)/exercises.tsx` — Delete Exercise from the Exercises list.
+  - `src/components/SessionDetail.tsx` — Delete Completed Session.
+  - `src/app/settings.tsx` — Replace all data (Native Backup restore).
+
+**Implementation choices.** Using an in-modal `StyleSheet.absoluteFill` overlay (`withinModal`) for Routine Details and Edit Custom Exercise avoids stacking two React Native `<Modal>` components on Android/iOS, while unifying Exercises list delete, Completed Session delete, and Backup restore onto `ConfirmDialog` removes redundant `Sheet` headers and keeps destructive styling consistent. Left non-destructive `Rep-Typo Guard` on `Sheet`.
+
+**Verified.** `npm run type-check`, `npm run lint`, and `npm test` passed. Visual inspection on web and physical Android testing remain manual.
+
+## 2026-12-24 — In-session custom exercise creation and deleting any exercise
+
+**User request.** Allow creating and adding a custom exercise directly during an active workout session when a built-in exercise isn't found, and allow deleting any exercise including built-in exercises.
+
+**Implemented.**
+- Added `isBuiltinExerciseId` and `mergeExerciseCatalog` in `src/domain/exercises.ts` so deleted built-in exercises are marked archived in merged catalogs (hiding them from the Exercises list and all pickers while preserving muscle and bodyweight metadata for past Sessions, Progress charts, Effective Volume, and existing Routines/Active Sessions).
+- Added SQLite migration 7 (`deleted_builtin_exercises`), `listDeletedBuiltinExerciseIds` / `deleteBuiltinExercise` in both SQLite and memory repositories, and backward-compatible `deletedBuiltinExerciseIds` (default `[]`) in Native Backup v2 (`src/domain/backup.ts`).
+- Exported `CustomExerciseForm` from `src/components/CustomExerciseModal.tsx` (with optional `initialPrimaryMuscle` and `submitLabel`, and unified "Delete Exercise" wording) and embedded it inside `ExercisePickerModal`'s single modal so lifters in an Active Session (or Routine editor) can tap `+ NEW` in the header or `CREATE CUSTOM EXERCISE` in the empty state—pre-filling their search text and selected muscle—to create and immediately add the new custom exercise without leaving the workout.
+- Added a `Trash2` delete button with a neutral-panel confirmation sheet (per `DESIGN.md`) to every exercise card—both custom and built-in—in `src/app/(tabs)/exercises.tsx`, and filtered deleted built-in exercises across `useCatalog`, `WorkoutScreen`, `ActiveSessionView`, `Routines`, and `SessionDetail`.
+
+**Implementation choices.** Deleting a built-in exercise soft-hides it via `deleted_builtin_exercises` rather than removing its static metadata so historical workouts, Muscle Coverage, PRs, and legacy imports retain muscle groups and bodyweight flags. Also wired in-picker custom exercise creation into `Routines` (sharing `WorkoutScreen`'s handler) and skipped adding an unrequested "restore deleted built-ins" screen.
+
+**Verified.** `npm run type-check`, `npm run lint`, and `npm test` (90 tests) passed. Visual inspection on web and physical Android testing remain manual.
+
+## 2026-12-24 — Compact custom routine cards with routine details modal
+
+**User request.** Compact the custom routine cards on the Workout screen, turn each card into a button that opens routine details, and move all four action buttons (`Start`, `Edit`, `Duplicate`, `Delete`) inside the details view to clean up the cards.
+
+**User preference.** Move all 4 buttons (`Start`, `Edit`, `Duplicate`, `Delete`) inside the details modal rather than keeping a `Start` button on the card, so each routine row stays a single clean tap target.
+
+**Implemented.**
+- Replaced each verbose `SurfaceCard` + 4-button row in `src/components/Routines.tsx` with a compact `Pressable` card showing the routine name, a single `N exercises · M sets` tabular count line, and a right `ChevronRight`, grouped with tight `8px` spacing.
+- Added a full-screen slide Routine Details modal matching the New/Edit Routine modal layout: pinned routine-name header with `X` dismiss, numbered exercise list with right-aligned target sets separated by subtle charcoal dividers, neutral `Edit` / `Duplicate` / `Delete` actions (`colors.danger` text/icon only, no tinted fill or red border), an inline neutral delete confirmation replacing the stacked `Sheet` modal, and a pinned crimson `START ROUTINE` footer CTA.
+- Removed the unused `SurfaceCard` and `Sheet` imports from `src/components/Routines.tsx`.
+
+**Implementation choices.** Matching the Routine Editor's slide modal shell, displaying 1-based exercise indices with single-card dividers, and using an inline confirmation panel (`ui.confirmation`) to avoid stacking a second modal on Android/iOS are implementation choices following `DESIGN.md`.
+
+**Verified.** `npm run type-check`, `npm run lint`, and `npm test` (87 tests) passed. Visual inspection on web and physical Android testing remain manual.
+
+## 2026-12-24 — Remove Home Effective Volume card and refine recent Home sections
+
+**User request.** Remove the redundant Effective Volume section inside the Home tab (reversing the 2026-12-21 decision to keep the expandable Effective Volume bars below the weekly grid, since the `Muscle coverage` tile now opens the full breakdown) and have Codex use `/impeccable` to refine the Recent Personal Records and Recent Completed Sessions sections.
+
+**Implemented.**
+- Removed the standalone `Effective Volume` card, its local `expanded` state, and its bar styles from `src/app/(tabs)/index.tsx`, while keeping `effectiveVolume(week, catalog)` for the `Muscle coverage` tile count (`N / 13`).
+- Delegated the visual refinement of `Recent Personal Records` and `Recent Completed Sessions` to Codex using Impeccable's Operate and polish guidance:
+  - Structured `recentPRs` in `src/domain/volume.ts` to return `{ setId, exerciseName, kind, value }`, distinguishing `Weight PR`, `Rep PR`, and `Est. 1RM PR` without changing PR calculation rules, and updated `src/domain/volume.test.ts`.
+  - Redesigned `Recent Personal Records` rows in `src/app/(tabs)/index.tsx` with primary white exercise names, muted PR-type sublabels, right-aligned gold `Barlow Condensed` tabular numerals, subtle charcoal row dividers, and clearer empty-state copy.
+  - Refined `WorkoutSummary` (shared with the `Training days` weekly sheet) so titles and set counts sit on the top row, dates and timer-marked durations sit on the second row, long titles wrap to two lines, and subtle dividers separate rows.
+
+**Implementation choices.** Keeping `Muscle coverage` counting direct and secondary work via `effectiveVolume`, structuring `recentPRs` into objects with `Weight PR` / `Rep PR` / `Est. 1RM PR` labels, and adding the `Timer` icon on session durations are implementation choices following `DESIGN.md` (no tinted fills or matching accent outlines; tabular numerals throughout).
+
+**Verified.** `npm run type-check`, `npm run lint`, and `npm test` (87 tests) passed, plus bundled-font glyph-width checks at 320 px width. Visual inspection on web and physical Android testing remain manual.
+
+## 2026-12-24 — Three-month demo backup
+
+**User request.** Create a simulated workout log to inspect analytics and visuals in the app.
+
+**Implementation choices.** Generated a local Native Backup v2 at `.scratch/references/muscle-lab-demo-backup-3-months.json` for September 24 through December 24, 2026. It contains 52 completed sessions, four upper/lower routines, 24 built-in exercises and 1,018 sets in kg. Two lighter weeks break up the progression. The file is ignored by Git and does not change app defaults.
+
+**Verified.** Restored and re-exported the JSON in isolated SQLite and memory repositories. Both preserved the data and produced 27 bench press chart points, three recent PRs and 914 qualifying sets across all 13 groups. On December 24, Last 7 days shows 75 qualifying sets and all four focus levels. Device and visual checks remain manual. Restore replaces all current data, so export a personal backup first.
+
 ## 2026-12-21 — Routine exercise drag handle and trash remove button
 
 **User request.** Update the New/Edit Routine modal (reference `06.jpg`) to put a drag/reposition handle on the left, keep `− N Sets +` centered in the middle, and convert Remove to an icon button on the right (choosing X or trash).
@@ -9,7 +185,9 @@
 - Centered the `− N Sets +` stepper in a single non-wrapping row sized to fit down to 320 px width (44 px minimum touch targets, neutral charcoal button with danger icon color per `DESIGN.md`).
 - Added an optional `scrollEnabled` prop to `Sheet` in `src/components/Controls.tsx` so dragging locks the modal `ScrollView`.
 
-**Verified.** `npm run type-check`, `npm run lint`, and `npm test` (87 tests) passed. Browser verification at `http://localhost:8082` was blocked because Chrome remote debugging (`DevToolsActivePort`) was unavailable; manual browser and physical Android drag testing are pending.
+**2026-12-21 follow-up redesign (`/impeccable`).** The user asked to redesign the New Routine screen because the stacked bordered buttons felt noisy and cramped. Replaced the floating dialog with a full-screen slide modal (`SafeAreaView` + `maxWidth: 620`) featuring a pinned header (`NEW ROUTINE` / `EDIT ROUTINE` + quiet `X` dismiss), a live `EXERCISES` summary (`N exercises · M sets` with tabular numerals), an empty state, stepped `surfaceCard` exercise rows with unboxed `GripVertical` (left) and `Trash2` (right, neutral at rest / danger on press), a single unified recessed `− N set(s) +` stepper capsule in the middle, a neutral `Add Exercise` button, and a pinned bottom footer with `SAVE ROUTINE` (`typography.ctaLabel` on `crimsonPrimary`).
+
+**Verified.** `npm run type-check`, `npm run lint`, and `npm test` (87 tests) passed. Browser verification at `http://localhost:8082` was blocked earlier because Chrome remote debugging (`DevToolsActivePort`) was unavailable; manual browser and physical Android drag testing are pending.
 
 ## 2026-12-21 — Fix Ponytail audit nice-to-haves
 
