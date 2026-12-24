@@ -46,8 +46,10 @@ export function editHistory(
       !['kg', 'lbs'].includes(e.unit)
     )
       throw Error('Each Exercise needs a valid Set and unit.');
+    const { note, ...rest } = e;
     return {
-      ...e,
+      ...rest,
+      ...(note ? { note } : {}),
       sessionId: current.id,
       entryOrder,
       sets: e.sets.map((s, index) => {

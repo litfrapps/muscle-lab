@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { TextInput, Text, View } from 'react-native';
+import { Keyboard, TextInput, Text, View } from 'react-native';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { useRepository } from '@/data/RepositoryProvider';
 import type {
@@ -9,7 +9,9 @@ import type {
   SessionSet,
 } from '@/domain/types';
 import { formatElapsedDuration } from '@/domain/sessions';
-import { Action, ui, Sheet } from './Controls';
+import { colors } from '@/theme/tokens';
+import { Action, AlertDialog, ConfirmDialog, ui, Sheet } from './Controls';
+import { triggerWarningHaptic } from '@/utils/haptics';
 import { SaveRoutine } from './Routines';
 import { SetRow } from './SetRow';
 import { ExercisePickerModal } from './ExercisePickerModal';
@@ -70,6 +72,8 @@ export function SessionDetail({
       await refreshActiveSession();
       close();
     } catch (e) {
+      Keyboard.dismiss();
+      triggerWarningHaptic(settings.hapticsEnabled);
       setError(e instanceof Error ? e.message : 'Unable to update Session.');
     }
   }
@@ -81,6 +85,9 @@ export function SessionDetail({
         customExercises={Array.from(catalog.values()).filter(
           (e) => e.isCustom && !e.archivedAt
         )}
+        deletedBuiltinIds={Array.from(catalog.values())
+          .filter((e) => !e.isCustom && e.archivedAt)
+          .map((e) => e.id)}
         onClose={() => pick(false)}
         onSelect={(exercise) => {
           const id = 'entry-' + Date.now();
@@ -105,40 +112,60 @@ export function SessionDetail({
     );
   if (deleting)
     return (
-      <Sheet
+      <ConfirmDialog
+        visible
         title="Delete this Completed Session?"
-        close={() => confirm(false)}
-      >
-        <Text style={ui.body}>
-          This permanently removes its Exercise Entries and Sets.
-        </Text>
-        {!!error && <Text style={ui.body}>{error}</Text>}
-        <Action label="Confirm deletion" onPress={() => void commit()} />
-      </Sheet>
+        message="This permanently removes its Exercise Entries and Sets."
+        confirmLabel="Delete Session"
+        confirmAccessibilityLabel="Confirm deletion"
+        error={error || undefined}
+        onCancel={() => {
+          setError('');
+          confirm(false);
+        }}
+        onConfirm={() => void commit()}
+      />
     );
   return (
-    <Sheet title={editing ? 'Edit Session' : 'Completed Session'} close={close}>
+    <Sheet
+      title={editing ? 'Edit Session' : 'Completed Session'}
+      close={error ? () => setError('') : close}
+      overlay={
+        <AlertDialog
+          withinModal
+          visible={Boolean(error)}
+          title="Can't Save Session"
+          message={error}
+          onDismiss={() => setError('')}
+        />
+      }
+    >
       <Text style={ui.label}>
         {new Date(session.startedAt).toLocaleString()} ·{' '}
         {formatElapsedDuration(session.durationSeconds ?? 0)}
       </Text>
       <Text style={ui.body}>{session.routineName || 'No source Routine'}</Text>
-      {editing ? (
-        <TextInput
-          accessibilityLabel="Session note"
-          style={ui.input}
-          value={draft.note}
-          onChangeText={(note) => edit({ ...draft, note })}
-        />
-      ) : (
-        <Text style={ui.meta}>{session.note || 'No Session note'}</Text>
-      )}
       {entries.map((entry) => (
         <View key={entry.id} style={ui.stack}>
           <Text style={ui.label}>
             {entry.exerciseName} · {entry.unit}
           </Text>
-          {!!entry.note && <Text style={ui.meta}>{entry.note}</Text>}
+          {editing ? (
+            <TextInput
+              accessibilityLabel={`${entry.exerciseName} note`}
+              placeholder="Add exercise note..."
+              placeholderTextColor={colors.inkSecondary}
+              multiline
+              style={ui.input}
+              value={entry.note ?? ''}
+              onChangeText={(note) => {
+                const { note: _prevNote, ...rest } = entry;
+                replace(note.length > 0 ? { ...rest, note } : rest);
+              }}
+            />
+          ) : (
+            !!entry.note?.trim() && <Text style={ui.meta}>{entry.note}</Text>
+          )}
           {entry.sets.map((set) =>
             editing ? (
               <SetRow
@@ -186,15 +213,6 @@ export function SessionDetail({
                 }
               />
               <Action
-                label="Switch unit"
-                onPress={() =>
-                  replace({
-                    ...entry,
-                    unit: entry.unit === 'kg' ? 'lbs' : 'kg',
-                  })
-                }
-              />
-              <Action
                 label="Remove Exercise"
                 onPress={() =>
                   edit({
@@ -207,7 +225,6 @@ export function SessionDetail({
           )}
         </View>
       ))}
-      {!!error && <Text style={ui.body}>{error}</Text>}
       {editing ? (
         <>
           <Action label="Add Exercise" onPress={() => pick(true)} />
@@ -221,7 +238,14 @@ export function SessionDetail({
             onPress={() => setEditing(true)}
           />
           <SaveRoutine session={session} />
-          <Action label="Delete Session" onPress={() => confirm(true)} />
+          <Action
+            label="Delete Session"
+            onPress={() => {
+              triggerWarningHaptic(settings.hapticsEnabled);
+              setError('');
+              confirm(true);
+            }}
+          />
         </>
       )}
     </Sheet>
