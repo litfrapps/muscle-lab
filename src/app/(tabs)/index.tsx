@@ -15,7 +15,7 @@ import {
   summarizeCompletedSession,
 } from '@/domain/sessions';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
-import { ChevronRight, Play, Settings } from 'lucide-react-native';
+import { ChevronRight, Play, Settings, Timer } from 'lucide-react-native';
 import { ScreenShell, SurfaceCard } from '@/components/ScreenShell';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import {
@@ -60,20 +60,48 @@ function WeeklyStat({
   );
 }
 
-function WorkoutSummary({ session }: { session: Session }) {
+function WorkoutSummary({
+  session,
+  divided = true,
+}: {
+  session: Session;
+  divided?: boolean;
+}) {
   const { completedSets } = summarizeCompletedSession(session);
+  const title =
+    session.routineName ||
+    session.entries.map((entry) => entry.exerciseName).join(' · ') ||
+    'Workout';
+  const duration = session.durationSeconds === null
+    ? null
+    : formatElapsedDuration(session.durationSeconds);
   return (
-    <View style={styles.summary}>
-      <Text style={ui.label}>
-        {session.routineName ||
-          session.entries.map((e) => e.exerciseName).join(' · ')}
-      </Text>
-      <Text style={ui.meta}>
-        {new Date(session.startedAt).toLocaleDateString(undefined, {
-          weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
-        })} · {formatElapsedDuration(session.durationSeconds ?? 0)} ·{' '}
-        {completedSets} {completedSets === 1 ? 'Set' : 'Sets'}
-      </Text>
+    <View style={[styles.summary, divided && styles.divider]}>
+      <View style={[ui.line, styles.sessionHeading]}>
+        <Text
+          style={[ui.label, styles.sessionTitle]}
+          numberOfLines={2}
+          accessibilityLabel={title}
+        >
+          {title}
+        </Text>
+        <Text style={ui.label}>
+          {completedSets} {completedSets === 1 ? 'set' : 'sets'}
+        </Text>
+      </View>
+      <View style={ui.line}>
+        <Text style={ui.meta}>
+          {new Date(session.startedAt).toLocaleDateString(undefined, {
+            weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
+          })}
+        </Text>
+        {duration && (
+          <View style={styles.duration} accessible accessibilityLabel={`Duration, ${duration}`}>
+            <Timer size={14} color={colors.inkSecondary} />
+            <Text style={ui.meta}>{duration}</Text>
+          </View>
+        )}
+      </View>
     </View>
   );
 }
@@ -85,7 +113,6 @@ export default function HomeScreen() {
 
   const catalog = useCatalog();
   const [now, setNow] = useState(() => new Date());
-  const [expanded, expand] = useState('');
   useFocusEffect(
     useCallback(() => {
       const refresh = () => setNow(new Date());
@@ -199,63 +226,26 @@ export default function HomeScreen() {
         </SurfaceCard>
       ) : (
         <>
-          <SurfaceCard label="Effective Volume">
-            {!groups.length && (
-              <Text style={ui.meta}>No qualifying Sets this week.</Text>
-            )}
-            {groups.map(({ group, total, details }) => (
-              <View key={group} style={ui.stack}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={group + ' Effective Volume'}
-                  accessibilityState={{ expanded: expanded === group }}
-                  style={styles.group}
-                  onPress={() => expand(expanded === group ? '' : group)}
-                >
-                  <View style={ui.line}>
-                    <Text style={[ui.label, { flex: 1 }]}>{group}</Text>
-                    <Text style={ui.label}>
-                      {total} {total === 1 ? 'Set' : 'Sets'}{' '}
-                      {expanded === group ? '−' : '+'}
-                    </Text>
-                  </View>
-                  <View style={styles.track}>
-                    <View
-                      style={[
-                        styles.fill,
-                        {
-                          width: ((100 * total) / groups[0].total +
-                            '%') as `${number}%`,
-                        },
-                      ]}
-                    />
-                  </View>
-                </Pressable>
-                {expanded === group &&
-                  Array.from(details, ([name, count]) => (
-                    <Text style={ui.meta} key={name}>
-                      {name} · {count} {count === 1 ? 'Set' : 'Sets'}
-                    </Text>
-                  ))}
-              </View>
-            ))}
-          </SurfaceCard>
           <SurfaceCard label="Recent Personal Records">
             {prs.length ? (
               prs.map((pr, i) => (
-                <Text style={[ui.body, { color: colors.prGold }]} key={i}>
-                  {pr}
-                </Text>
+                <View key={pr.setId} style={[ui.line, i > 0 && styles.divider]}>
+                  <View style={styles.recordDetails}>
+                    <Text style={ui.label}>{pr.exerciseName}</Text>
+                    <Text style={ui.meta}>{pr.kind}</Text>
+                  </View>
+                  <Text style={[ui.title, styles.recordValue]}>{pr.value}</Text>
+                </View>
               ))
             ) : (
               <Text style={ui.meta}>
-                Beat a prior qualifying Set to earn a PR.
+                Beat your previous best on an exercise to earn a PR. Warmups don’t count.
               </Text>
             )}
           </SurfaceCard>
           <SurfaceCard label="Recent Completed Sessions">
-            {completedSessions.slice(0, 5).map((s) => (
-              <WorkoutSummary key={s.id} session={s} />
+            {completedSessions.slice(0, 5).map((s, i) => (
+              <WorkoutSummary key={s.id} session={s} divided={i > 0} />
             ))}
           </SurfaceCard>
         </>
@@ -313,22 +303,35 @@ const styles = StyleSheet.create({
     ...typography.metricLarge,
     color: colors.inkPrimary,
   },
-  group: {
-    minHeight: touchTargets.minimum,
-    justifyContent: 'center',
-    gap: spacing.sm,
+  divider: {
+    paddingTop: spacing.md,
+    borderTopWidth: 1,
+    borderColor: colors.borderSubtle,
   },
-  track: {
-    height: spacing.sm,
-    backgroundColor: colors.surfaceInteractive,
-    borderRadius: radii.bar,
-    overflow: 'hidden',
+  recordDetails: {
+    flexGrow: 1,
+    flexBasis: 120,
+    gap: spacing.xs,
   },
-  fill: { height: spacing.sm, backgroundColor: colors.crimsonPrimary },
+  recordValue: {
+    color: colors.prGold,
+    marginLeft: 'auto',
+    maxWidth: '100%',
+    textAlign: 'right',
+  },
   summary: {
     gap: spacing.xs,
-    paddingVertical: spacing.sm,
-    borderTopWidth: 1,
-    borderColor: colors.borderStrong,
+  },
+  sessionHeading: {
+    alignItems: 'flex-start',
+  },
+  sessionTitle: {
+    flex: 1,
+  },
+  duration: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginLeft: 'auto',
+    gap: spacing.xs,
   },
 });

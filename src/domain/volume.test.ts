@@ -139,21 +139,40 @@ test('recentPRs dedupes repeated entries per session, handles mixed units, skips
     { id: 'e2a', unit: 'kg', weight: 90, reps: 8 },
     { id: 'e2b', unit: 'kg', weight: 85, reps: 8 },
   ]);
-  assert.deepEqual(recentPRs([dupDesc, base], new Map()), ['Bench · Rep PR · 90 kg × 8']);
+  const benchPR = (setId: string, value: string) => ({
+    setId, exerciseName: 'Bench', kind: 'Est. 1RM PR', value,
+  });
+  assert.deepEqual(recentPRs([dupDesc, base], new Map()), [benchPR('e2a-s1', '90 kg × 8')]);
 
   const dupAsc = makeSession('s2-asc', '2026-12-02T10:00:00Z', 'completed', [
     { id: 'e2c', unit: 'kg', weight: 85, reps: 8 },
     { id: 'e2d', unit: 'kg', weight: 90, reps: 8 },
   ]);
-  assert.deepEqual(recentPRs([dupAsc, base], new Map()), ['Bench · Rep PR · 90 kg × 8']);
+  assert.deepEqual(recentPRs([dupAsc, base], new Map()), [benchPR('e2d-s1', '90 kg × 8')]);
+
+  const pullUp = BUILTIN_EXERCISES.find(e => e.id === 'pull-ups')!;
+  const bodyweight = {
+    exerciseId: pullUp.id, exerciseName: 'Pull-up · Wide grip', unit: 'kg' as const, weight: 0,
+  };
+  const first = makeSession('first', '2026-12-01T11:00:00Z', 'completed', [
+    { ...bodyweight, id: 'bw1', reps: 10 },
+  ]);
+  const records = makeSession('records', '2026-12-02T11:00:00Z', 'completed', [
+    { id: 'heavy', unit: 'kg', weight: 105, reps: 2 },
+    { ...bodyweight, id: 'bw2', reps: 12 },
+  ]);
+  assert.deepEqual(recentPRs([records, first, base], new Map([[pullUp.id, pullUp]])), [
+    { setId: 'heavy-s1', exerciseName: 'Bench', kind: 'Weight PR', value: '105 kg × 2' },
+    { setId: 'bw2-s1', exerciseName: 'Pull-up · Wide grip', kind: 'Rep PR', value: '12 reps' },
+  ]);
 
   const mixedUnits = makeSession('s3', '2026-12-03T10:00:00Z', 'completed', [
     { id: 'e3a', unit: 'kg', weight: 92, reps: 8 },
     { id: 'e3b', unit: 'lbs', weight: 210, reps: 8 },
   ]);
   assert.deepEqual(recentPRs([mixedUnits, dupDesc, base], new Map()), [
-    'Bench · Rep PR · 210 lbs × 8',
-    'Bench · Rep PR · 90 kg × 8',
+    benchPR('e3b-s1', '210 lbs × 8'),
+    benchPR('e2a-s1', '90 kg × 8'),
   ]);
 
   const newer1 = makeSession('s4', '2026-12-04T10:00:00Z', 'completed', [
@@ -168,9 +187,9 @@ test('recentPRs dedupes repeated entries per session, handles mixed units, skips
   assert.deepEqual(
     recentPRs([active, newer2, newer1, mixedUnits, dupDesc, base], new Map()),
     [
-      'Bench · Rep PR · 105 kg × 8',
-      'Bench · Rep PR · 100 kg × 8',
-      'Bench · Rep PR · 210 lbs × 8',
+      benchPR('e5-s1', '105 kg × 8'),
+      benchPR('e4-s1', '100 kg × 8'),
+      benchPR('e3b-s1', '210 lbs × 8'),
     ]
   );
 

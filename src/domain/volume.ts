@@ -104,6 +104,13 @@ export function effectiveVolume(week: Session[], catalog: Map<string, Exercise>)
     }));
 }
 
+type RecentPR = {
+  setId: string;
+  exerciseName: string;
+  kind: 'Weight PR' | 'Rep PR' | 'Est. 1RM PR';
+  value: string;
+};
+
 export function recentPRs(history: Session[], catalog: Map<string, Exercise>) {
   const ordered = history
     .filter((s) => s.status === 'completed')
@@ -117,7 +124,7 @@ export function recentPRs(history: Session[], catalog: Map<string, Exercise>) {
     string,
     Record<WeightUnit, { weight: number; e1rm: number; reps: number }>
   >();
-  const bySession: string[][] = [];
+  const bySession: RecentPR[][] = [];
 
   for (const session of ordered) {
     const groups = new Map<string, ExerciseEntry[]>();
@@ -127,7 +134,7 @@ export function recentPRs(history: Session[], catalog: Map<string, Exercise>) {
       groups.set(entry.exerciseId, list);
     }
 
-    const sessionHighlights: string[] = [];
+    const sessionHighlights: RecentPR[] = [];
     for (const [exerciseId, entries] of groups) {
       const prior = bestByExercise.get(exerciseId);
       if (prior) {
@@ -164,20 +171,15 @@ export function recentPRs(history: Session[], catalog: Map<string, Exercise>) {
           for (const set of combinedSets) {
             const kind = prs.get(set.id);
             if (!kind) continue;
-            const orig = originById.get(set.id)!;
-            sessionHighlights.push(
-              [
-                orig.entry.exerciseName,
-                kind,
-                bw
-                  ? orig.set.reps + ' reps'
-                  : orig.set.weight +
-                    ' ' +
-                    orig.entry.unit +
-                    ' × ' +
-                    orig.set.reps,
-              ].join(' · ')
-            );
+            const { entry, set: original } = originById.get(set.id)!;
+            sessionHighlights.push({
+              setId: set.id,
+              exerciseName: entry.exerciseName,
+              kind: bw ? 'Rep PR' : kind === '1RM PR' ? 'Weight PR' : 'Est. 1RM PR',
+              value: bw
+                ? `${original.reps} reps`
+                : `${original.weight} ${entry.unit} × ${original.reps}`,
+            });
           }
         }
       }
@@ -203,7 +205,7 @@ export function recentPRs(history: Session[], catalog: Map<string, Exercise>) {
     if (sessionHighlights.length) bySession.push(sessionHighlights);
   }
 
-  const highlights: string[] = [];
+  const highlights: RecentPR[] = [];
   for (let i = bySession.length - 1; i >= 0; i--) {
     for (const item of bySession[i]) {
       highlights.push(item);
