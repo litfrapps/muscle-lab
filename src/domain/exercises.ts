@@ -9,6 +9,35 @@ import {
 
 export { BUILTIN_EXERCISES, MUSCLE_GROUPS };
 
+const BUILTIN_EXERCISE_IDS = new Set(
+  BUILTIN_EXERCISES.map((exercise) => exercise.id)
+);
+
+export function isBuiltinExerciseId(id: string): boolean {
+  return BUILTIN_EXERCISE_IDS.has(id);
+}
+
+export function mergeExerciseCatalog(
+  customExercises: readonly Exercise[],
+  deletedBuiltinIds: ReadonlySet<string> | readonly string[] = []
+): Exercise[] {
+  const deleted =
+    deletedBuiltinIds instanceof Set
+      ? deletedBuiltinIds
+      : new Set(deletedBuiltinIds);
+  if (deleted.size === 0) {
+    return [...customExercises, ...BUILTIN_EXERCISES];
+  }
+  return [
+    ...customExercises,
+    ...BUILTIN_EXERCISES.map((exercise) =>
+      deleted.has(exercise.id)
+        ? { ...exercise, archivedAt: 'deleted' }
+        : exercise
+    ),
+  ];
+}
+
 export function importedExercise(id: string, label: string) {
   const previous = RETIRED_EXERCISES.get(id);
   const name = previous?.name ?? label;

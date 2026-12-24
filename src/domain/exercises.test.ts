@@ -6,7 +6,9 @@ import {
   exerciseUsesEquipment,
   filterExercises,
   isBodyweightExercise,
+  isBuiltinExerciseId,
   matchesExerciseSearch,
+  mergeExerciseCatalog,
   validateCustomExerciseInput,
 } from './exercises.ts';
 import { MUSCLE_GROUPS, type CustomExerciseInput, type Exercise } from './types.ts';
@@ -147,6 +149,30 @@ test('filtering hides archived custom exercises unless requested', () => {
   const archived = { ...active, id: 'custom-archived', archivedAt: '2026-12-01T00:00:00.000Z' };
   assert.deepEqual(filterExercises([active, archived]), [active]);
   assert.deepEqual(filterExercises([active, archived], { includeArchived: true }), [active, archived]);
+});
+
+test('mergeExerciseCatalog marks deleted built-in exercises archived while preserving metadata', () => {
+  const target = builtIn('flat-barbell-bench-press');
+  assert.equal(isBuiltinExerciseId(target.id), true);
+  assert.equal(isBuiltinExerciseId('not-a-builtin'), false);
+
+  const custom = { ...target, id: 'custom-1', name: 'My Press', isCustom: true };
+  const merged = mergeExerciseCatalog([custom], [target.id]);
+  const deleted = merged.find((e) => e.id === target.id);
+  assert.ok(deleted);
+  assert.notEqual(deleted.archivedAt, null);
+  assert.equal(deleted.primaryMuscle, target.primaryMuscle);
+  assert.equal(
+    filterExercises(merged).some((e) => e.id === target.id),
+    false
+  );
+  assert.equal(
+    filterExercises(merged, { includeArchived: true }).some(
+      (e) => e.id === target.id
+    ),
+    true
+  );
+  assert.equal(target.archivedAt, null);
 });
 
 test('filtering combines muscle, equipment, query, and favorites', () => {

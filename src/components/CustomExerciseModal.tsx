@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { type MutableRefObject, useEffect, useRef, useState } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -11,8 +12,8 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { ui } from './Controls';
-import { Archive, X } from 'lucide-react-native';
+import { AlertDialog, ConfirmDialog, ui } from './Controls';
+import { Trash2, X } from 'lucide-react-native';
 import { MUSCLE_GROUPS } from '@/domain/exercises';
 import type { CustomExerciseInput, Exercise, MuscleGroup } from '@/domain/types';
 import { colors, radii, spacing, touchTargets, typography } from '@/theme/tokens';
@@ -30,6 +31,8 @@ interface CustomExerciseModalProps {
   visible: boolean;
   editingExercise: Exercise | null;
   initialName?: string;
+  initialPrimaryMuscle?: MuscleGroup;
+  submitLabel?: string;
   onClose: () => void;
   onSave: (input: CustomExerciseInput, existingId?: string) => Promise<void>;
   onArchive?: (exercise: Exercise) => Promise<void>;
@@ -39,22 +42,31 @@ export function CustomExerciseModal({
   visible,
   editingExercise,
   initialName = '',
+  initialPrimaryMuscle,
+  submitLabel,
   onClose,
   onSave,
   onArchive,
 }: CustomExerciseModalProps) {
+  const formBackRef = useRef<(() => boolean) | null>(null);
   return (
     <Modal
       visible={visible}
       animationType="slide"
       transparent
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        if (formBackRef.current?.()) return;
+        onClose();
+      }}
     >
       {visible ? (
         <CustomExerciseForm
           key={editingExercise?.id ?? `new:${initialName}`}
           editingExercise={editingExercise}
           initialName={initialName}
+          initialPrimaryMuscle={initialPrimaryMuscle}
+          submitLabel={submitLabel}
+          backHandlerRef={formBackRef}
           onClose={onClose}
           onSave={onSave}
           onArchive={onArchive}
@@ -64,18 +76,23 @@ export function CustomExerciseModal({
   );
 }
 
-type CustomExerciseFormProps = Omit<CustomExerciseModalProps, 'visible'>;
+export type CustomExerciseFormProps = Omit<CustomExerciseModalProps, 'visible'> & {
+  backHandlerRef?: MutableRefObject<(() => boolean) | null>;
+};
 
-function CustomExerciseForm({
+export function CustomExerciseForm({
   editingExercise,
   initialName = '',
+  initialPrimaryMuscle,
+  submitLabel,
+  backHandlerRef,
   onClose,
   onSave,
   onArchive,
 }: CustomExerciseFormProps) {
   const [name, setName] = useState(editingExercise?.name ?? initialName);
   const [primaryMuscle, setPrimaryMuscle] = useState<MuscleGroup>(
-    editingExercise?.primaryMuscle ?? 'Chest'
+    editingExercise?.primaryMuscle ?? initialPrimaryMuscle ?? 'Chest'
   );
   const [secondaryMuscles, setSecondaryMuscles] = useState<MuscleGroup[]>(
     editingExercise?.secondaryMuscles ?? []
@@ -89,6 +106,26 @@ function CustomExerciseForm({
   const [errorText, setErrorText] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmingArchive, setConfirmingArchive] = useState(false);
+
+  useEffect(() => {
+    if (!backHandlerRef) return;
+    backHandlerRef.current = () => {
+      if (saving) return true;
+      if (confirmingArchive) {
+        setErrorText(null);
+        setConfirmingArchive(false);
+        return true;
+      }
+      if (errorText !== null) {
+        setErrorText(null);
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      backHandlerRef.current = null;
+    };
+  }, [backHandlerRef, confirmingArchive, errorText, saving]);
 
   function handleSelectPrimary(muscle: MuscleGroup) {
     setPrimaryMuscle(muscle);
@@ -106,6 +143,7 @@ function CustomExerciseForm({
 
   async function handleSubmit() {
     if (!name.trim()) {
+      Keyboard.dismiss();
       setErrorText('Enter an Exercise name before saving.');
       return;
     }
@@ -124,6 +162,7 @@ function CustomExerciseForm({
       );
       onClose();
     } catch (err) {
+      Keyboard.dismiss();
       setErrorText(err instanceof Error ? err.message : 'Unable to save Exercise.');
     } finally {
       setSaving(false);
@@ -138,7 +177,7 @@ function CustomExerciseForm({
       await onArchive(editingExercise);
       onClose();
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : 'Unable to archive Exercise.');
+      setErrorText(err instanceof Error ? err.message : 'Unable to delete Exercise.');
     } finally {
       setSaving(false);
     }
@@ -166,12 +205,6 @@ function CustomExerciseForm({
               <X color={colors.inkPrimary} size={20} strokeWidth={2} />
             </Pressable>
           </View>
-
-          {errorText ? (
-            <Text accessibilityRole="alert" style={[ui.error, { margin: spacing.card }]}>
-              {errorText}
-            </Text>
-          ) : null}
 
           <ScrollView
             style={styles.scroll}
@@ -322,7 +355,9 @@ function CustomExerciseForm({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={
-                editingExercise ? 'Save Exercise Changes' : 'Create Custom Exercise'
+                editingExercise
+                  ? 'Save Exercise Changes'
+                  : (submitLabel ?? 'Create Custom Exercise')
               }
               disabled={saving}
               onPress={() => void handleSubmit()}
@@ -337,62 +372,52 @@ function CustomExerciseForm({
                   ? 'SAVING...'
                   : editingExercise
                     ? 'SAVE CHANGES'
-                    : 'CREATE EXERCISE'}
+                    : (submitLabel ?? 'CREATE EXERCISE')}
               </Text>
             </Pressable>
 
             {editingExercise && onArchive ? (
-              confirmingArchive ? (
-                <View style={ui.confirmation}>
-                  <Text style={ui.label}>
-                    Archive “{editingExercise.name}”?
-                  </Text>
-                  <Text style={ui.confirmationCopy}>
-                    It will be hidden from Exercise pickers, while past Sessions, Progress charts, and Effective Volume remain intact.
-                  </Text>
-                  <View style={ui.confirmationActions}>
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={() => setConfirmingArchive(false)}
-                      style={({ pressed }) => [
-                        ui.confirmationButton,
-                        ui.cancel,
-                        pressed && styles.pressedSurface,
-                      ]}
-                    >
-                      <Text style={ui.label}>Cancel</Text>
-                    </Pressable>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="Confirm Archive Exercise"
-                      disabled={saving}
-                      onPress={() => void handleConfirmArchive()}
-                      style={({ pressed }) => [
-                        ui.confirmationButton,
-                        pressed && styles.pressedSurface,
-                      ]}
-                    >
-                      <Text style={ui.dangerLabel}>Archive</Text>
-                    </Pressable>
-                  </View>
-                </View>
-              ) : (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Archive Exercise"
-                  onPress={() => setConfirmingArchive(true)}
-                  style={({ pressed }) => [
-                    styles.archiveTrigger,
-                    pressed && styles.pressedSurface,
-                  ]}
-                >
-                  <Archive color={colors.danger} size={18} strokeWidth={2} />
-                  <Text style={ui.dangerLabel}>Archive Exercise</Text>
-                </Pressable>
-              )
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Delete Exercise"
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setErrorText(null);
+                  setConfirmingArchive(true);
+                }}
+                style={({ pressed }) => [
+                  styles.archiveTrigger,
+                  pressed && styles.pressedSurface,
+                ]}
+              >
+                <Trash2 color={colors.danger} size={18} strokeWidth={2} />
+                <Text style={ui.dangerLabel}>Delete Exercise</Text>
+              </Pressable>
             ) : null}
       </ScrollView>
       </View>
+      <ConfirmDialog
+        withinModal
+        visible={confirmingArchive && Boolean(editingExercise && onArchive)}
+        title={editingExercise ? `Delete “${editingExercise.name}”?` : ''}
+        message="It will be removed from your Exercises list and pickers. Past Sessions, Progress charts, and Effective Volume remain intact."
+        confirmLabel={saving ? 'Deleting...' : 'Delete Exercise'}
+        confirmAccessibilityLabel="Confirm Delete Exercise"
+        error={errorText ?? undefined}
+        disabled={saving}
+        onCancel={() => {
+          setErrorText(null);
+          setConfirmingArchive(false);
+        }}
+        onConfirm={() => void handleConfirmArchive()}
+      />
+      <AlertDialog
+        withinModal
+        visible={!confirmingArchive && errorText !== null}
+        title="Can't Save Exercise"
+        message={errorText ?? ''}
+        onDismiss={() => setErrorText(null)}
+      />
     </KeyboardAvoidingView>
   );
 }

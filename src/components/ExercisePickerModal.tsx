@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { type MutableRefObject, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -12,56 +12,96 @@ import {
   View,
 } from 'react-native';
 import { ui } from './Controls';
+import { CustomExerciseForm } from './CustomExerciseModal';
 import { Plus, Search, Star, X } from 'lucide-react-native';
 import {
-  BUILTIN_EXERCISES,
   MUSCLE_GROUPS,
   filterExercises,
+  mergeExerciseCatalog,
 } from '@/domain/exercises';
-import type { Exercise, MuscleGroup } from '@/domain/types';
+import type { CustomExerciseInput, Exercise, MuscleGroup } from '@/domain/types';
 import { colors, radii, spacing, touchTargets, typography } from '@/theme/tokens';
 
 interface ExercisePickerModalProps {
   visible: boolean;
   customExercises: readonly Exercise[];
+  deletedBuiltinIds?: readonly string[];
   favoriteIds: readonly string[];
   onClose: () => void;
   onSelect: (exercise: Exercise) => void;
+  onCreateExercise?: (input: CustomExerciseInput) => Promise<Exercise>;
 }
 
 export function ExercisePickerModal({
   visible,
   customExercises,
+  deletedBuiltinIds = [],
   favoriteIds,
   onClose,
   onSelect,
+  onCreateExercise,
 }: ExercisePickerModalProps) {
+  const [creating, setCreating] = useState(false);
+  const formBackRef = useRef<(() => boolean) | null>(null);
+
+  function handleClose() {
+    setCreating(false);
+    onClose();
+  }
+
+  function handleSelect(exercise: Exercise) {
+    setCreating(false);
+    onSelect(exercise);
+  }
+
   return (
     <Modal
       visible={visible}
       animationType="slide"
       transparent
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        if (creating) {
+          if (formBackRef.current?.()) return;
+          setCreating(false);
+          return;
+        }
+        handleClose();
+      }}
     >
       {visible ? (
         <ExercisePickerContent
           customExercises={customExercises}
+          deletedBuiltinIds={deletedBuiltinIds}
           favoriteIds={favoriteIds}
-          onClose={onClose}
-          onSelect={onSelect}
+          creating={creating}
+          formBackRef={formBackRef}
+          onCreatingChange={setCreating}
+          onClose={handleClose}
+          onSelect={handleSelect}
+          onCreateExercise={onCreateExercise}
         />
       ) : null}
     </Modal>
   );
 }
 
-type PickerContentProps = Omit<ExercisePickerModalProps, 'visible'>;
+type PickerContentProps = Omit<ExercisePickerModalProps, 'visible'> & {
+  deletedBuiltinIds: readonly string[];
+  creating: boolean;
+  formBackRef: MutableRefObject<(() => boolean) | null>;
+  onCreatingChange: (next: boolean) => void;
+};
 
 function ExercisePickerContent({
   customExercises,
+  deletedBuiltinIds,
   favoriteIds,
+  creating,
+  formBackRef,
+  onCreatingChange,
   onClose,
   onSelect,
+  onCreateExercise,
 }: PickerContentProps) {
   const [query, setQuery] = useState('');
   const [selectedMuscle, setSelectedMuscle] = useState<MuscleGroup | null>(null);
@@ -69,8 +109,8 @@ function ExercisePickerContent({
 
   const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
   const allActive = useMemo(
-    () => [...customExercises, ...BUILTIN_EXERCISES],
-    [customExercises]
+    () => mergeExerciseCatalog(customExercises, deletedBuiltinIds),
+    [customExercises, deletedBuiltinIds]
   );
 
   const filtered = useMemo(
@@ -84,6 +124,24 @@ function ExercisePickerContent({
     [allActive, query, selectedMuscle, favoritesOnly, favoriteSet]
   );
 
+  if (creating && onCreateExercise) {
+    return (
+      <CustomExerciseForm
+        key={`picker-new:${query.trim()}`}
+        editingExercise={null}
+        initialName={query.trim()}
+        initialPrimaryMuscle={selectedMuscle ?? undefined}
+        submitLabel="CREATE & ADD"
+        backHandlerRef={formBackRef}
+        onClose={() => onCreatingChange(false)}
+        onSave={async (input) => {
+          const created = await onCreateExercise(input);
+          onSelect(created);
+        }}
+      />
+    );
+  }
+
   return (
     <KeyboardAvoidingView
       style={styles.backdrop}
@@ -92,17 +150,33 @@ function ExercisePickerContent({
       <View style={styles.sheet}>
         <View style={styles.header}>
           <Text style={styles.title}>ADD EXERCISE</Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Close Exercise Picker"
-            onPress={onClose}
-            style={({ pressed }) => [
-              styles.closeButton,
-              pressed && styles.pressedSurface,
-            ]}
-          >
-            <X color={colors.inkPrimary} size={20} strokeWidth={2} />
-          </Pressable>
+          <View style={styles.headerActions}>
+            {onCreateExercise ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Create Custom Exercise"
+                onPress={() => onCreatingChange(true)}
+                style={({ pressed }) => [
+                  styles.newButton,
+                  pressed && styles.newButtonPressed,
+                ]}
+              >
+                <Plus color={colors.obsidianGround} size={16} strokeWidth={2.5} />
+                <Text style={styles.newButtonText}>NEW</Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close Exercise Picker"
+              onPress={onClose}
+              style={({ pressed }) => [
+                styles.closeButton,
+                pressed && styles.pressedSurface,
+              ]}
+            >
+              <X color={colors.inkPrimary} size={20} strokeWidth={2} />
+            </Pressable>
+          </View>
         </View>
 
         <View style={styles.controls}>
@@ -253,8 +327,26 @@ function ExercisePickerContent({
           ListEmptyComponent={
             <View style={styles.emptyBox}>
               <Text style={styles.emptyText}>
-                No matching Exercises. Try clearing filters or creating a Custom Exercise on the Exercises tab.
+                {onCreateExercise
+                  ? query.trim()
+                    ? `No matching Exercises for “${query.trim()}”.`
+                    : 'No matching Exercises. Try clearing filters or create a Custom Exercise.'
+                  : 'No matching Exercises. Try clearing filters or creating a Custom Exercise on the Exercises tab.'}
               </Text>
+              {onCreateExercise ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Create Custom Exercise"
+                  onPress={() => onCreatingChange(true)}
+                  style={({ pressed }) => [
+                    styles.emptyCreateButton,
+                    pressed && styles.newButtonPressed,
+                  ]}
+                >
+                  <Plus color={colors.obsidianGround} size={18} strokeWidth={2.5} />
+                  <Text style={styles.newButtonText}>CREATE CUSTOM EXERCISE</Text>
+                </Pressable>
+              ) : null}
             </View>
           }
         />
@@ -295,6 +387,28 @@ const styles = StyleSheet.create({
   title: {
     ...typography.screenTitle,
     color: colors.inkPrimary,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  newButton: {
+    minHeight: touchTargets.minimum,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.control,
+    backgroundColor: colors.crimsonPrimary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.xs,
+  },
+  newButtonPressed: {
+    backgroundColor: colors.crimsonPressed,
+  },
+  newButtonText: {
+    ...typography.ctaLabel,
+    color: colors.obsidianGround,
   },
   closeButton: {
     width: touchTargets.minimum,
@@ -408,10 +522,21 @@ const styles = StyleSheet.create({
   emptyBox: {
     padding: spacing.section,
     alignItems: 'center',
+    gap: spacing.md,
   },
   emptyText: {
     ...typography.body,
     color: colors.inkSecondary,
     textAlign: 'center',
+  },
+  emptyCreateButton: {
+    minHeight: touchTargets.primaryCta,
+    paddingHorizontal: spacing.card,
+    borderRadius: radii.control,
+    backgroundColor: colors.crimsonPrimary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
   },
 });
