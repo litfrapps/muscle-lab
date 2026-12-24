@@ -16,16 +16,18 @@ import {
   Search,
   SlidersHorizontal,
   Star,
+  Trash2,
   X,
 } from 'lucide-react-native';
-import { ui } from '@/components/Controls';
+import { AlertDialog, ConfirmDialog, ui } from '@/components/Controls';
 import { CustomExerciseModal } from '@/components/CustomExerciseModal';
+import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { useRepository } from '@/data/RepositoryProvider';
 import {
-  BUILTIN_EXERCISES,
   EQUIPMENT_OPTIONS,
   MUSCLE_GROUPS,
   filterExercises,
+  mergeExerciseCatalog,
 } from '@/domain/exercises';
 import type {
   CustomExerciseInput,
@@ -39,11 +41,14 @@ import {
   touchTargets,
   typography,
 } from '@/theme/tokens';
+import { triggerWarningHaptic } from '@/utils/haptics';
 
 export default function ExercisesScreen() {
   const { repository, ready } = useRepository();
+  const { settings } = useActiveSession();
 
   const [customExercises, setCustomExercises] = useState<Exercise[]>([]);
+  const [deletedBuiltinIds, setDeletedBuiltinIds] = useState<string[]>([]);
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -57,6 +62,8 @@ export default function ExercisesScreen() {
   const [modalVisible, setModalVisible] = useState(false);
   const [editingExercise, setEditingExercise] = useState<Exercise | null>(null);
   const [draftName, setDraftName] = useState('');
+  const [pendingDelete, setPendingDelete] = useState<Exercise | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
@@ -64,11 +71,13 @@ export default function ExercisesScreen() {
       let active = true;
       Promise.all([
         repository.listCustomExercises(),
+        repository.listDeletedBuiltinExerciseIds(),
         repository.getFavoriteExerciseIds(),
       ])
-        .then(([customs, favs]) => {
+        .then(([customs, deletedBuiltins, favs]) => {
           if (!active) return;
           setCustomExercises(customs);
+          setDeletedBuiltinIds(deletedBuiltins);
           setFavoriteIds(favs);
         })
         .catch((err) => {
@@ -86,8 +95,11 @@ export default function ExercisesScreen() {
   const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
 
   const allActiveExercises = useMemo(
-    () => [...customExercises, ...BUILTIN_EXERCISES],
-    [customExercises]
+    () =>
+      mergeExerciseCatalog(customExercises, deletedBuiltinIds).filter(
+        (exercise) => exercise.archivedAt === null
+      ),
+    [customExercises, deletedBuiltinIds]
   );
 
   const activeFavoriteCount = useMemo(
@@ -184,12 +196,46 @@ export default function ExercisesScreen() {
     }
   }
 
-  async function handleArchiveCustomExercise(exercise: Exercise) {
-    setActionError(null);
-    await repository.archiveCustomExercise(exercise.id);
-    setCustomExercises((prev) =>
-      prev.filter((item) => item.id !== exercise.id)
-    );
+  const handleDeleteExercise = useCallback(
+    async (exercise: Exercise) => {
+      setActionError(null);
+      if (exercise.isCustom) {
+        await repository.archiveCustomExercise(exercise.id);
+        setCustomExercises((prev) =>
+          prev.filter((item) => item.id !== exercise.id)
+        );
+      } else {
+        await repository.deleteBuiltinExercise(exercise.id);
+        setDeletedBuiltinIds((prev) =>
+          prev.includes(exercise.id) ? prev : [...prev, exercise.id]
+        );
+      }
+    },
+    [repository]
+  );
+
+  const handleRequestDelete = useCallback(
+    (exercise: Exercise) => {
+      triggerWarningHaptic(settings.hapticsEnabled);
+      setActionError(null);
+      setPendingDelete(exercise);
+    },
+    [settings.hapticsEnabled]
+  );
+
+  async function handleConfirmDelete() {
+    if (!pendingDelete || deleting) return;
+    setDeleting(true);
+    try {
+      await handleDeleteExercise(pendingDelete);
+      setPendingDelete(null);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'Unable to delete Exercise.'
+      );
+    } finally {
+      setDeleting(false);
+    }
   }
 
   const renderExerciseItem = useCallback(
@@ -248,6 +294,24 @@ export default function ExercisesScreen() {
 
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel={`Delete ${item.name}`}
+              onPress={() => handleRequestDelete(item)}
+              style={({ pressed }) => [
+                styles.iconAction,
+                pressed && styles.pressedSurface,
+              ]}
+            >
+              {({ pressed }) => (
+                <Trash2
+                  color={pressed ? colors.danger : colors.inkSecondary}
+                  size={18}
+                  strokeWidth={2}
+                />
+              )}
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
               accessibilityLabel={
                 isFavorite ? `Unfavorite ${item.name}` : `Favorite ${item.name}`
               }
@@ -269,7 +333,7 @@ export default function ExercisesScreen() {
         </View>
       );
     },
-    [favoriteSet, handleOpenEdit, handleToggleFavorite]
+    [favoriteSet, handleOpenEdit, handleRequestDelete, handleToggleFavorite]
   );
 
   return (
@@ -296,12 +360,6 @@ export default function ExercisesScreen() {
             <Text style={styles.newButtonText}>NEW</Text>
           </Pressable>
         </View>
-
-        {actionError ? (
-          <Text accessibilityRole="alert" style={ui.error}>
-            {actionError}
-          </Text>
-        ) : null}
 
         <View style={styles.searchRow}>
           <View style={styles.searchBox}>
@@ -561,7 +619,29 @@ export default function ExercisesScreen() {
         initialName={draftName}
         onClose={() => setModalVisible(false)}
         onSave={handleSaveCustomExercise}
-        onArchive={handleArchiveCustomExercise}
+        onArchive={handleDeleteExercise}
+      />
+
+      <ConfirmDialog
+        visible={pendingDelete !== null}
+        title={pendingDelete ? `Delete “${pendingDelete.name}”?` : ''}
+        message="It will be removed from your Exercises list and pickers. Past Sessions, Progress charts, and Effective Volume remain intact."
+        confirmLabel={deleting ? 'Deleting...' : 'Delete Exercise'}
+        confirmAccessibilityLabel="Confirm Delete Exercise"
+        error={actionError ?? undefined}
+        disabled={deleting}
+        onCancel={() => {
+          setActionError(null);
+          setPendingDelete(null);
+        }}
+        onConfirm={() => void handleConfirmDelete()}
+      />
+
+      <AlertDialog
+        visible={pendingDelete === null && actionError !== null}
+        title="Action Failed"
+        message={actionError ?? ''}
+        onDismiss={() => setActionError(null)}
       />
     </SafeAreaView>
   );
@@ -740,9 +820,9 @@ const styles = StyleSheet.create({
     borderColor: colors.borderSubtle,
     borderRadius: radii.card,
     paddingVertical: spacing.md,
-    paddingLeft: spacing.card,
+    paddingLeft: spacing.md,
     paddingRight: spacing.sm,
-    gap: spacing.sm,
+    gap: spacing.xs,
   },
   cardMain: {
     flex: 1,
