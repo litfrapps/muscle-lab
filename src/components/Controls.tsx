@@ -6,6 +6,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { ReactNode } from 'react';
 import {
@@ -43,10 +44,28 @@ export const ui = StyleSheet.create({
     borderRadius: radii.control,
     padding: spacing.md,
   },
-  confirmation: {
+  dialogOverlay: {
+    flex: 1,
+    backgroundColor: colors.scrim,
+    justifyContent: 'center',
+    padding: spacing.screen,
+  },
+  dialog: {
     backgroundColor: colors.surfaceElevated,
     borderRadius: radii.card,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    width: '100%',
+    maxWidth: 400,
+    maxHeight: '85%',
+    alignSelf: 'center',
     padding: spacing.card,
+    gap: spacing.sm,
+  },
+  dialogBody: {
+    flexShrink: 1,
+  },
+  dialogBodyContent: {
     gap: spacing.sm,
   },
   confirmationCopy: {
@@ -63,11 +82,15 @@ export const ui = StyleSheet.create({
     flexGrow: 1,
     flexBasis: 128,
     minHeight: touchTargets.minimum,
+    paddingHorizontal: spacing.md,
     borderRadius: radii.control,
     alignItems: 'center',
     justifyContent: 'center',
   },
   cancel: { backgroundColor: colors.borderStrong },
+  cancelPressed: { opacity: 0.85 },
+  dangerPressed: { backgroundColor: colors.surfaceInteractive },
+  disabled: { opacity: 0.5 },
   dangerLabel: {
     ...typography.bodyStrong,
     color: colors.danger,
@@ -165,28 +188,217 @@ export function Action({
 export function Sheet({
   title,
   close,
+  scrollEnabled = true,
+  overlay,
   children,
 }: {
   title: string;
   close: () => void;
+  scrollEnabled?: boolean;
+  overlay?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <Modal visible transparent onRequestClose={close}>
-      <SafeAreaView style={ui.modal}>
-        <View style={ui.panel}>
-          <View style={ui.line}>
-            <Text style={[ui.title, { flex: 1 }]}>{title}</Text>
-            <Action label="Close" onPress={close} />
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <SafeAreaView style={ui.modal}>
+          <View style={ui.panel}>
+            <View style={ui.line}>
+              <Text style={[ui.title, { flex: 1 }]}>{title}</Text>
+              <Action label="Close" onPress={close} />
+            </View>
+            <ScrollView
+              scrollEnabled={scrollEnabled}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={ui.stack}
+            >
+              {children}
+            </ScrollView>
           </View>
-          <ScrollView
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={ui.stack}
+        </SafeAreaView>
+        {overlay}
+      </GestureHandlerRootView>
+    </Modal>
+  );
+}
+
+export function ConfirmDialog({
+  visible,
+  title,
+  message,
+  cancelLabel = 'Cancel',
+  confirmLabel,
+  cancelAccessibilityLabel,
+  confirmAccessibilityLabel,
+  error,
+  disabled = false,
+  withinModal = false,
+  onCancel,
+  onConfirm,
+}: {
+  visible: boolean;
+  title: string;
+  message: string;
+  cancelLabel?: string;
+  confirmLabel: string;
+  cancelAccessibilityLabel?: string;
+  confirmAccessibilityLabel?: string;
+  error?: string;
+  disabled?: boolean;
+  withinModal?: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  if (!visible) return null;
+
+  const content = (
+    <View
+      style={[
+        ui.dialogOverlay,
+        withinModal && StyleSheet.absoluteFill,
+      ]}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Dismiss confirmation"
+        disabled={disabled}
+        onPress={onCancel}
+        style={StyleSheet.absoluteFill}
+      />
+      <View accessibilityViewIsModal style={ui.dialog}>
+        <ScrollView
+          style={ui.dialogBody}
+          contentContainerStyle={ui.dialogBodyContent}
+          bounces={false}
+        >
+          <Text style={ui.title}>{title}</Text>
+          <Text style={ui.confirmationCopy}>{message}</Text>
+          {error ? (
+            <Text accessibilityRole="alert" style={ui.error}>
+              {error}
+            </Text>
+          ) : null}
+        </ScrollView>
+        <View style={ui.confirmationActions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={cancelAccessibilityLabel ?? cancelLabel}
+            disabled={disabled}
+            onPress={onCancel}
+            style={({ pressed }) => [
+              ui.confirmationButton,
+              ui.cancel,
+              pressed && !disabled && ui.cancelPressed,
+              disabled && ui.disabled,
+            ]}
           >
-            {children}
-          </ScrollView>
+            <Text style={ui.label}>{cancelLabel}</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={confirmAccessibilityLabel ?? confirmLabel}
+            disabled={disabled}
+            onPress={onConfirm}
+            style={({ pressed }) => [
+              ui.confirmationButton,
+              pressed && !disabled && ui.dangerPressed,
+              disabled && ui.disabled,
+            ]}
+          >
+            <Text style={ui.dangerLabel}>{confirmLabel}</Text>
+          </Pressable>
         </View>
-      </SafeAreaView>
+      </View>
+    </View>
+  );
+
+  if (withinModal) return content;
+
+  return (
+    <Modal
+      visible
+      transparent
+      statusBarTranslucent
+      animationType="fade"
+      onRequestClose={() => {
+        if (!disabled) onCancel();
+      }}
+    >
+      {content}
+    </Modal>
+  );
+}
+
+export function AlertDialog({
+  visible,
+  title,
+  message,
+  dismissLabel = 'OK',
+  withinModal = false,
+  onDismiss,
+}: {
+  visible: boolean;
+  title: string;
+  message: string;
+  dismissLabel?: string;
+  withinModal?: boolean;
+  onDismiss: () => void;
+}) {
+  if (!visible) return null;
+
+  const content = (
+    <View
+      style={[
+        ui.dialogOverlay,
+        withinModal && StyleSheet.absoluteFill,
+      ]}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Dismiss notice"
+        onPress={onDismiss}
+        style={StyleSheet.absoluteFill}
+      />
+      <View accessibilityViewIsModal style={ui.dialog}>
+        <ScrollView
+          style={ui.dialogBody}
+          contentContainerStyle={ui.dialogBodyContent}
+          bounces={false}
+        >
+          <Text style={ui.title}>{title}</Text>
+          <Text accessibilityRole="alert" style={ui.confirmationCopy}>
+            {message}
+          </Text>
+        </ScrollView>
+        <View style={ui.confirmationActions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={dismissLabel}
+            onPress={onDismiss}
+            style={({ pressed }) => [
+              ui.confirmationButton,
+              ui.cancel,
+              pressed && ui.cancelPressed,
+            ]}
+          >
+            <Text style={ui.label}>{dismissLabel}</Text>
+          </Pressable>
+        </View>
+      </View>
+    </View>
+  );
+
+  if (withinModal) return content;
+
+  return (
+    <Modal
+      visible
+      transparent
+      statusBarTranslucent
+      animationType="fade"
+      onRequestClose={onDismiss}
+    >
+      {content}
     </Modal>
   );
 }

@@ -21,6 +21,7 @@ export const colors = {
   noDirectSets: '#747481',
   lightFocus: '#FFD1AC',
   moderateFocus: '#FF8056',
+  scrim: 'rgba(8, 8, 10, 0.78)',
 } as const;
 
 export const fonts = {
