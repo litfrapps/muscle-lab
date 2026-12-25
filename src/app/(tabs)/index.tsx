@@ -1,22 +1,5 @@
 import { useMemo, useState, useCallback, type ReactNode } from 'react';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCatalog } from '@/data/useCatalog';
-import { SessionDetail } from '@/components/SessionDetail';
-import { Action, ui } from '@/components/Controls';
-import { MuscleCoverage } from '@/components/MuscleCoverage';
-import { MUSCLE_GROUPS, type Exercise, type Session } from '@/domain/types';
-import {
-  weekSessions,
-  weeklyStats,
-  effectiveVolume,
-  recentPRs,
-} from '@/domain/volume';
-import {
-  formatCompactDuration,
-  formatElapsedDuration,
-  sessionDisplayTitle,
-  summarizeCompletedSession,
-} from '@/domain/sessions';
 import {
   AppState,
   Image,
@@ -27,9 +10,36 @@ import {
   Text,
   View,
 } from 'react-native';
-import { ArrowRight, ChevronRight, Play, Menu, Timer, X } from 'lucide-react-native';
+import {
+  ArrowRight,
+  ChevronRight,
+  Menu,
+  Play,
+  Ruler,
+  Timer,
+  Trophy,
+  X,
+} from 'lucide-react-native';
+import { Action, AlertDialog, ui } from '@/components/Controls';
+import { MuscleCoverage } from '@/components/MuscleCoverage';
 import { ScreenShell, SectionRail, SurfaceCard } from '@/components/ScreenShell';
+import { SessionDetail } from '@/components/SessionDetail';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
+import { useCatalog } from '@/data/useCatalog';
+import { convertWeight } from '@/domain/progression';
+import {
+  formatCompactDuration,
+  formatElapsedDuration,
+  sessionDisplayTitle,
+  summarizeCompletedSession,
+} from '@/domain/sessions';
+import { MUSCLE_GROUPS, type Exercise, type Session } from '@/domain/types';
+import {
+  weekSessions,
+  weeklyStats,
+  effectiveVolume,
+  recentPRs,
+} from '@/domain/volume';
 import {
   colors,
   fonts,
@@ -38,10 +48,19 @@ import {
   touchTargets,
   typography,
 } from '@/theme/tokens';
+import { triggerWarningHaptic } from '@/utils/haptics';
 
-const RECENT_SESSIONS_LIMIT = 3;
 const logoMark = require('../../../assets/muscle_lab_logo_transparent.png');
+const RECENT_SESSIONS_LIMIT = 3;
 
+function formatShortMonthDay(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+  });
+}
 
 function WeeklyStat({
   label,
@@ -116,6 +135,45 @@ function WeeklyStat({
           </Modal>
         ))}
     </>
+  );
+}
+
+function QuickActionRow({
+  icon,
+  title,
+  subtitle,
+  onPress,
+}: {
+  icon: ReactNode;
+  title: string;
+  subtitle: string;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${title}, ${subtitle}`}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.quickActionCard,
+        pressed && styles.tilePressed,
+      ]}
+    >
+      <View style={styles.quickActionIcon}>{icon}</View>
+      <View style={styles.quickActionCopy}>
+        <Text style={styles.quickActionTitle} numberOfLines={1}>
+          {title}
+        </Text>
+        <Text style={styles.quickActionSub} numberOfLines={1}>
+          {subtitle}
+        </Text>
+      </View>
+      <ChevronRight
+        color={colors.crimsonPrimary}
+        size={18}
+        strokeWidth={2.2}
+      />
+    </Pressable>
   );
 }
 
@@ -195,13 +253,22 @@ function WorkoutSummary({
 
 export default function HomeScreen() {
   const router = useRouter();
-  const { activeSession, completedSessions, startEmptySession } =
-    useActiveSession();
+  const {
+    activeSession,
+    completedSessions,
+    bodyMeasurements,
+    settings,
+    startEmptySession,
+  } = useActiveSession();
 
   const catalog = useCatalog();
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
     null
   );
+  const [startingEmpty, setStartingEmpty] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
+  const [prsModalOpen, setPrsModalOpen] = useState(false);
+
   const selectedSession = useMemo(
     () =>
       selectedSessionId
@@ -209,18 +276,6 @@ export default function HomeScreen() {
         : null,
     [completedSessions, selectedSessionId]
   );
-
-  const recentSessions = useMemo(
-    () => completedSessions.slice(0, RECENT_SESSIONS_LIMIT),
-    [completedSessions]
-  );
-
-  function handleOpenHistory() {
-    router.push({
-      pathname: '/progress',
-      params: { segment: 'history', t: String(Date.now()) },
-    });
-  }
 
   const [now, setNow] = useState(() => new Date());
   useFocusEffect(
@@ -237,6 +292,7 @@ export default function HomeScreen() {
       };
     }, [])
   );
+
   const week = weekSessions(completedSessions, now);
   const { days, workingSets, byExercise, totalDurationSeconds, timedSessions } =
     weeklyStats(week);
@@ -262,15 +318,67 @@ export default function HomeScreen() {
     [completedSessions, catalog]
   );
 
-  async function handlePrimaryAction() {
-    try {
-      if (!activeSession) {
-        await startEmptySession();
-      }
-      router.push('/workout');
-    } catch {
-      router.push('/workout');
+  const latestCheckIn = useMemo(() => {
+    if (!bodyMeasurements.length) return null;
+    return bodyMeasurements.reduce((latest, entry) =>
+      Date.parse(entry.measuredAt) > Date.parse(latest.measuredAt)
+        ? entry
+        : latest
+    );
+  }, [bodyMeasurements]);
+
+  const bodyCheckInSubtitle = useMemo(() => {
+    if (!latestCheckIn) {
+      return 'Log weight & anatomical tape guides';
     }
+    const datePart = formatShortMonthDay(latestCheckIn.measuredAt);
+    if (latestCheckIn.bodyweightKg !== null) {
+      const weightVal = convertWeight(
+        latestCheckIn.bodyweightKg,
+        'kg',
+        settings.preferredUnit
+      );
+      return `Last: ${weightVal} ${settings.preferredUnit} · ${datePart}`;
+    }
+    return `${bodyMeasurements.length} ${bodyMeasurements.length === 1 ? 'check-in' : 'check-ins'} · ${datePart}`;
+  }, [latestCheckIn, bodyMeasurements.length, settings.preferredUnit]);
+
+  const prSubtitle = useMemo(() => {
+    if (!prs.length) return 'Beat a prior best to earn a PR';
+    const lead = `${prs[0].exerciseName} · ${prs[0].value}`;
+    return prs.length > 1 ? `${lead} · +${prs.length - 1}` : lead;
+  }, [prs]);
+
+  const recentSessions = useMemo(
+    () => completedSessions.slice(0, RECENT_SESSIONS_LIMIT),
+    [completedSessions]
+  );
+
+  async function handlePrimaryAction() {
+    if (startingEmpty) return;
+    if (activeSession) {
+      router.push('/workout');
+      return;
+    }
+    setStartingEmpty(true);
+    try {
+      await startEmptySession();
+      router.push('/workout');
+    } catch (err) {
+      triggerWarningHaptic(settings.hapticsEnabled);
+      setStartError(
+        err instanceof Error ? err.message : 'Unable to start Active Session.'
+      );
+    } finally {
+      setStartingEmpty(false);
+    }
+  }
+
+  function handleOpenHistory() {
+    router.push({
+      pathname: '/progress',
+      params: { segment: 'history', t: String(Date.now()) },
+    });
   }
 
   return (
@@ -301,18 +409,18 @@ export default function HomeScreen() {
       <SurfaceCard>
         <View style={styles.welcomeCopy}>
           <Text style={styles.welcomeHeading}>TRAIN SMARTER. BUILD MORE.</Text>
-          <Text style={styles.welcomeSub}>
-            Your progress matters. Let’s keep building.
-          </Text>
           <Text style={styles.welcomeDate}>{todayLabel}</Text>
         </View>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={workoutLabel}
+          accessibilityState={{ disabled: startingEmpty, busy: startingEmpty }}
+          disabled={startingEmpty}
           onPress={() => void handlePrimaryAction()}
           style={({ pressed }) => [
             styles.primaryCta,
             pressed && styles.primaryCtaPressed,
+            startingEmpty && ui.disabled,
           ]}
         >
           <View style={styles.primaryCtaLeft}>
@@ -333,7 +441,7 @@ export default function HomeScreen() {
       </SurfaceCard>
 
       <SectionRail title="This week · Mon–Sun" />
-      <SurfaceCard>
+      <View style={styles.statGrid}>
         <View style={styles.statRow}>
           <WeeklyStat label="Training days" value={days + ' / 7'}>
             <Text style={ui.label}>
@@ -341,7 +449,9 @@ export default function HomeScreen() {
               week
             </Text>
             {week.length ? (
-              week.map((s) => <WorkoutSummary key={s.id} session={s} catalog={catalog} />)
+              week.map((s) => (
+                <WorkoutSummary key={s.id} session={s} catalog={catalog} />
+              ))
             ) : (
               <Text style={ui.meta}>
                 No workouts logged Monday through Sunday yet.
@@ -375,10 +485,7 @@ export default function HomeScreen() {
               each set once.
             </Text>
           </WeeklyStat>
-          <WeeklyStat
-            label="Time trained"
-            value={timeTrainedValue}
-          >
+          <WeeklyStat label="Time trained" value={timeTrainedValue}>
             <Text style={ui.label}>{timeTrainedHeading}</Text>
             {week.length ? (
               week.map((s) => {
@@ -414,7 +521,27 @@ export default function HomeScreen() {
             )}
           </WeeklyStat>
         </View>
-      </SurfaceCard>
+      </View>
+
+      <SectionRail title="Quick Actions" />
+      <View style={styles.quickActionColumn}>
+        <QuickActionRow
+          icon={
+            <Ruler color={colors.crimsonPrimary} size={18} strokeWidth={2} />
+          }
+          title="Body Check-in"
+          subtitle={bodyCheckInSubtitle}
+          onPress={() => router.push('/measurements')}
+        />
+        <QuickActionRow
+          icon={
+            <Trophy color={colors.crimsonPrimary} size={18} strokeWidth={2} />
+          }
+          title="Recent Personal Records"
+          subtitle={prSubtitle}
+          onPress={() => setPrsModalOpen(true)}
+        />
+      </View>
 
       {!completedSessions.length ? (
         <>
@@ -432,26 +559,6 @@ export default function HomeScreen() {
         </>
       ) : (
         <>
-          <SectionRail title="Recent Personal Records" />
-          <SurfaceCard>
-            {prs.length ? (
-              prs.map((pr, i) => (
-                <View key={pr.setId} style={[ui.line, i > 0 && styles.divider]}>
-                  <View style={styles.recordDetails}>
-                    <Text style={ui.label}>{pr.exerciseName}</Text>
-                    <Text style={ui.meta}>{pr.kind}</Text>
-                  </View>
-                  <Text style={[ui.title, styles.recordValue]}>{pr.value}</Text>
-                </View>
-              ))
-            ) : (
-              <Text style={ui.meta}>
-                Beat your previous best on an exercise to earn a PR. Warmups
-                don’t count.
-              </Text>
-            )}
-          </SurfaceCard>
-
           <SectionRail title="Recent Completed Sessions" />
           <SurfaceCard>
             {recentSessions.map((s, i) => (
@@ -486,6 +593,75 @@ export default function HomeScreen() {
           </SurfaceCard>
         </>
       )}
+
+      {prsModalOpen && (
+        <Modal
+          visible
+          transparent
+          statusBarTranslucent
+          animationType="fade"
+          onRequestClose={() => setPrsModalOpen(false)}
+        >
+          <View style={ui.dialogOverlay}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close Recent Personal Records"
+              onPress={() => setPrsModalOpen(false)}
+              style={StyleSheet.absoluteFill}
+            />
+            <View accessibilityViewIsModal style={styles.statDialog}>
+              <View style={styles.statDialogHeader}>
+                <Text
+                  accessibilityRole="header"
+                  style={[ui.title, styles.statDialogTitle]}
+                >
+                  Recent Personal Records
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Close Recent Personal Records"
+                  onPress={() => setPrsModalOpen(false)}
+                  style={({ pressed }) => [
+                    styles.dialogClose,
+                    pressed && styles.iconButtonPressed,
+                  ]}
+                >
+                  <X color={colors.inkSecondary} size={18} strokeWidth={2} />
+                </Pressable>
+              </View>
+              <ScrollView
+                style={ui.dialogBody}
+                contentContainerStyle={ui.stack}
+                bounces={false}
+                showsVerticalScrollIndicator={false}
+              >
+                {prs.length ? (
+                  prs.map((pr, i) => (
+                    <View
+                      key={pr.setId}
+                      style={[ui.line, i > 0 && styles.divider]}
+                    >
+                      <View style={styles.recordDetails}>
+                        <Text style={ui.label}>{pr.exerciseName}</Text>
+                        <Text style={ui.meta}>{pr.kind}</Text>
+                      </View>
+                      <Text style={[ui.title, styles.recordValue]}>
+                        {pr.value}
+                      </Text>
+                    </View>
+                  ))
+                ) : (
+                  <Text style={ui.meta}>
+                    Beat your previous best on an exercise to earn a PR. Warmups
+                    don’t count.
+                  </Text>
+                )}
+              </ScrollView>
+            </View>
+          </View>
+        </Modal>
+      )}
+
       {selectedSession && (
         <SessionDetail
           session={selectedSession}
@@ -494,6 +670,12 @@ export default function HomeScreen() {
         />
       )}
 
+      <AlertDialog
+        visible={Boolean(startError)}
+        title="Unable to Start Workout"
+        message={startError ?? ''}
+        onDismiss={() => setStartError(null)}
+      />
     </ScreenShell>
   );
 }
@@ -527,14 +709,9 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     color: colors.inkPrimary,
   },
-  welcomeSub: {
-    ...typography.body,
-    color: colors.inkSecondary,
-  },
   welcomeDate: {
     ...typography.meta,
     color: colors.inkMuted,
-    marginTop: 2,
   },
   primaryCta: {
     minHeight: touchTargets.primaryCta,
@@ -558,15 +735,18 @@ const styles = StyleSheet.create({
     ...typography.ctaLabel,
     color: colors.obsidianGround,
   },
+  statGrid: {
+    gap: spacing.sm,
+  },
   statRow: {
     flexDirection: 'row',
-    gap: spacing.md,
+    gap: spacing.sm,
   },
   tile: {
     flex: 1,
-    minHeight: touchTargets.primaryCta,
+    minHeight: 72,
     justifyContent: 'center',
-    backgroundColor: colors.surfaceElevated,
+    backgroundColor: colors.surfaceCard,
     borderColor: colors.borderSubtle,
     borderWidth: 1,
     borderRadius: radii.control,
@@ -582,6 +762,50 @@ const styles = StyleSheet.create({
     flex: 1,
     ...typography.metricLarge,
     color: colors.inkPrimary,
+  },
+  quickActionColumn: {
+    gap: spacing.sm,
+  },
+  quickActionCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    minHeight: 60,
+    backgroundColor: colors.surfaceCard,
+    borderColor: colors.borderSubtle,
+    borderWidth: 1,
+    borderRadius: radii.control,
+    paddingVertical: spacing.sm + 2,
+    paddingHorizontal: spacing.md,
+  },
+  quickActionIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: radii.input,
+    backgroundColor: colors.surfaceElevated,
+    borderColor: colors.borderStrong,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  quickActionCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  quickActionTitle: {
+    fontFamily: fonts.displaySemiBold,
+    fontSize: 15,
+    lineHeight: 18,
+    letterSpacing: 0.75,
+    textTransform: 'uppercase',
+    color: colors.inkPrimary,
+  },
+  quickActionSub: {
+    ...typography.meta,
+    color: colors.inkSecondary,
+    fontVariant: ['tabular-nums'],
   },
   statDialog: {
     backgroundColor: colors.surfaceCard,
