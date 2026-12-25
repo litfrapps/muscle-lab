@@ -9,6 +9,30 @@
 
 **Verified.** `npm run type-check`, `npm run lint`, and `npm test` passed. Manual browser reload on `npm run web` remains for the user.
 
+## 2026-12-25 — Compact Home with Quick Actions column, Routine Launcher, and Calculators modal
+
+**User request.** Bring over the compact stacked Quick Actions column look from `hypertrophy-lab` v1 with non-redundant Muscle Lab workflows, compact/clean up the Home screen using `/impeccable`, and split implementation/review with Codex.
+
+**User preferences.**
+- Fold **Recent Personal Records** into Quick Actions as a 4th compact row (showing the latest PR inline and opening the full PR dialog on tap).
+- Move the combined **E1RM & Plate Calculator** out of Settings into Home’s **Plate & 1RM Calculator** modal (single source of truth, reversing the earlier placement of E1RM/Plates in Settings).
+- Open the **Start a Routine** launcher in read-only mode with a notice and `Resume Active Session` button whenever a workout is already active (preventing accidental overwrites).
+- Cap **Recent Completed Sessions** on Home to the latest **3** tappable sessions with a `View all` link directly to **Analytics → History**.
+
+**Implemented.**
+- **Modals & Settings cleanup (Codex + polish):**
+  - Created `src/components/CalculatorsModal.tsx` extracting the tabbed `E1RM` | `Plates` calculator (tappable `90%`/`85%`/`80%`/`75%` working-load splits feeding into plate loading, per-unit bar presets, standard plate pills, remainder/below-bar feedback, live invalid-input hints, Clear links, unit-change weight reset, and haptics).
+  - Created `src/components/RoutineLauncherModal.tsx` with one-tap routine launching, loading/disabled guards, empty-state `Open Workout` action, inline error handling, and an active-session read-only notice + `Resume Active Session` CTA.
+  - Removed the duplicate Calculators section, state, imports, and styles from `src/app/settings.tsx`.
+- **Home redesign & Analytics History deep-link:**
+  - Compacted `src/app/(tabs)/index.tsx`: removed the Welcome Card filler line, unwrapped the 2×2 `This week · Mon–Sun` stat grid directly onto the obsidian ground (eliminating nested cards), added the 4-row `Quick Actions` column (`Start a Routine`, `Body Check-in`, `Plate & 1RM Calculator`, `Recent Personal Records`) using neutral charcoal icon wells + crimson icons/chevrons per `DESIGN.md`, capped `Recent Completed Sessions` to 3 tappable rows (with date/set-count screen-reader labels) plus a `View all` footer link to Analytics History, guarded Start Workout taps with an `AlertDialog`, and sequenced routine fetches with a request counter.
+  - Updated `src/app/(tabs)/progress.tsx` to read `segment` and `t` route params via render-time sync so Home’s `View all` link jumps straight to `Analytics → History` cleanly.
+  - Updated `DESIGN.md` to document the compacted Home Quick Actions layout and streamlined Settings screen.
+
+**Implementation choices.** Kept `CalculatorsModal`, `RoutineLauncherModal`, and `Recent Personal Records` on the same centered dimmed-scrim dialog shell (`surfaceCard` + `borderStrong` + `surfaceElevated` close button) so all Home overlays share consistent visual chrome and Android back-button dismissal.
+
+**Verified.** `impeccable detect --scope layout` (0 findings), `npm run type-check`, `npm run lint`, `npm test` (157/157), and a read-only Codex review (all 4 in-scope findings resolved) passed. Visual inspection on web and physical Android testing remain manual.
+
 ## 2026-12-25 — Muscle-based auto-titles and optional renaming for Sessions
 
 **User request.** Replace the long exercise-name list shown on non-Routine Completed Sessions with a concise Primary Muscle auto-title and add optional Session renaming.

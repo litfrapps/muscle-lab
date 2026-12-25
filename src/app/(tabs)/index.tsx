@@ -1,4 +1,4 @@
-import { useMemo, useState, useCallback, type ReactNode } from 'react';
+import { useMemo, useRef, useState, useCallback, type ReactNode } from 'react';
 import { useFocusEffect, useRouter } from 'expo-router';
 import {
   AppState,
@@ -13,6 +13,7 @@ import {
 import {
   ArrowRight,
   ChevronRight,
+  ListChecks,
   Menu,
   Play,
   Ruler,
@@ -22,11 +23,14 @@ import {
 } from 'lucide-react-native';
 import { Action, AlertDialog, ui } from '@/components/Controls';
 import { MuscleCoverage } from '@/components/MuscleCoverage';
+import { RoutineLauncherModal } from '@/components/RoutineLauncherModal';
 import { ScreenShell, SectionRail, SurfaceCard } from '@/components/ScreenShell';
 import { SessionDetail } from '@/components/SessionDetail';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
+import { useRepository } from '@/data/RepositoryProvider';
 import { useCatalog } from '@/data/useCatalog';
 import { convertWeight } from '@/domain/progression';
+import type { Routine } from '@/domain/routines';
 import {
   formatCompactDuration,
   formatElapsedDuration,
@@ -48,7 +52,7 @@ import {
   touchTargets,
   typography,
 } from '@/theme/tokens';
-import { triggerWarningHaptic } from '@/utils/haptics';
+import { triggerLightHaptic, triggerWarningHaptic } from '@/utils/haptics';
 
 const logoMark = require('../../../assets/muscle_lab_logo_transparent.png');
 const RECENT_SESSIONS_LIMIT = 3;
@@ -253,21 +257,31 @@ function WorkoutSummary({
 
 export default function HomeScreen() {
   const router = useRouter();
+  const { repository, ready } = useRepository();
   const {
     activeSession,
     completedSessions,
     bodyMeasurements,
     settings,
     startEmptySession,
+    setActiveSession,
+    dismissLastCompleted,
   } = useActiveSession();
 
   const catalog = useCatalog();
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
     null
   );
+  const [routines, setRoutines] = useState<Routine[]>([]);
+  const [routineModalOpen, setRoutineModalOpen] = useState(false);
+  const [routineError, setRoutineError] = useState('');
+  const [startingRoutineId, setStartingRoutineId] = useState<string | null>(
+    null
+  );
   const [startingEmpty, setStartingEmpty] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const [prsModalOpen, setPrsModalOpen] = useState(false);
+  const routineReqIdRef = useRef(0);
 
   const selectedSession = useMemo(
     () =>
@@ -277,11 +291,28 @@ export default function HomeScreen() {
     [completedSessions, selectedSessionId]
   );
 
+  const loadRoutines = useCallback(async () => {
+    if (!ready) return;
+    const reqId = ++routineReqIdRef.current;
+    try {
+      const list = await repository.listRoutines();
+      if (reqId !== routineReqIdRef.current) return;
+      setRoutines(list);
+      setRoutineError('');
+    } catch (err) {
+      if (reqId !== routineReqIdRef.current) return;
+      setRoutineError(
+        err instanceof Error ? err.message : 'Unable to load Routines.'
+      );
+    }
+  }, [ready, repository]);
+
   const [now, setNow] = useState(() => new Date());
   useFocusEffect(
     useCallback(() => {
       const refresh = () => setNow(new Date());
       refresh();
+      void loadRoutines();
       const timer = setInterval(refresh, 60000);
       const sub = AppState.addEventListener('change', (state) => {
         if (state === 'active') refresh();
@@ -290,7 +321,7 @@ export default function HomeScreen() {
         clearInterval(timer);
         sub.remove();
       };
-    }, [])
+    }, [loadRoutines])
   );
 
   const week = weekSessions(completedSessions, now);
@@ -317,6 +348,24 @@ export default function HomeScreen() {
     () => recentPRs(completedSessions, catalog),
     [completedSessions, catalog]
   );
+
+  const lastRoutineName = useMemo(() => {
+    const match = completedSessions.find((s) => s.routineName?.trim());
+    return match?.routineName?.trim() ?? null;
+  }, [completedSessions]);
+
+  const routineSubtitle = useMemo(() => {
+    if (activeSession) {
+      return 'Active session running · View routines';
+    }
+    if (!routines.length) {
+      return 'Build reusable templates in Workout';
+    }
+    const countLabel = `${routines.length} ${routines.length === 1 ? 'routine' : 'routines'}`;
+    return lastRoutineName
+      ? `${countLabel} · Last: ${lastRoutineName}`
+      : countLabel;
+  }, [activeSession, routines.length, lastRoutineName]);
 
   const latestCheckIn = useMemo(() => {
     if (!bodyMeasurements.length) return null;
@@ -371,6 +420,33 @@ export default function HomeScreen() {
       );
     } finally {
       setStartingEmpty(false);
+    }
+  }
+
+  function handleOpenRoutineLauncher() {
+    setRoutineError('');
+    setRoutineModalOpen(true);
+    void loadRoutines();
+  }
+
+  async function handleStartRoutine(routine: Routine) {
+    if (activeSession || startingRoutineId !== null) return;
+    setStartingRoutineId(routine.id);
+    setRoutineError('');
+    try {
+      const session = await repository.startActiveSession({ routine });
+      dismissLastCompleted();
+      setActiveSession(session);
+      triggerLightHaptic(settings.hapticsEnabled);
+      setRoutineModalOpen(false);
+      router.push('/workout');
+    } catch (err) {
+      triggerWarningHaptic(settings.hapticsEnabled);
+      setRoutineError(
+        err instanceof Error ? err.message : 'Unable to start Routine.'
+      );
+    } finally {
+      setStartingRoutineId(null);
     }
   }
 
@@ -527,6 +603,18 @@ export default function HomeScreen() {
       <View style={styles.quickActionColumn}>
         <QuickActionRow
           icon={
+            <ListChecks
+              color={colors.crimsonPrimary}
+              size={18}
+              strokeWidth={2}
+            />
+          }
+          title="Start a Routine"
+          subtitle={routineSubtitle}
+          onPress={handleOpenRoutineLauncher}
+        />
+        <QuickActionRow
+          icon={
             <Ruler color={colors.crimsonPrimary} size={18} strokeWidth={2} />
           }
           title="Body Check-in"
@@ -593,6 +681,28 @@ export default function HomeScreen() {
           </SurfaceCard>
         </>
       )}
+
+      <RoutineLauncherModal
+        visible={routineModalOpen}
+        routines={routines}
+        activeSession={activeSession}
+        loadingError={routineError || undefined}
+        startingId={startingRoutineId}
+        onClose={() => {
+          if (startingRoutineId === null) {
+            setRoutineModalOpen(false);
+          }
+        }}
+        onStartRoutine={(routine) => void handleStartRoutine(routine)}
+        onResumeActiveSession={() => {
+          setRoutineModalOpen(false);
+          router.push('/workout');
+        }}
+        onOpenWorkoutTab={() => {
+          setRoutineModalOpen(false);
+          router.push('/workout');
+        }}
+      />
 
       {prsModalOpen && (
         <Modal
