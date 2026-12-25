@@ -35,10 +35,19 @@ test('Local Monday inclusive through Sunday 23:59:59.999, including secondary cr
   }));
   const week = weekSessions(history, new Date(2026, 11, 20, 21));
   assert.deepEqual(week, history.slice(1, 3));
-  const stats = weeklyStats([...week, week[0]]);
+  const stats = weeklyStats([
+    { ...week[0], durationSeconds: 2700 },
+    { ...week[1], durationSeconds: null },
+    { ...week[0], durationSeconds: 1800 },
+  ]);
   assert.equal(stats.days, 2);
   assert.equal(stats.workingSets, 9);
   assert.equal(stats.byExercise.get(ex.name), 9);
+  assert.equal(stats.totalDurationSeconds, 4500);
+  assert.equal(stats.timedSessions, 2);
+  const untimed = weeklyStats([{ ...week[0], durationSeconds: null }]);
+  assert.equal(untimed.timedSessions, 0);
+  assert.equal(untimed.totalDurationSeconds, 0);
   const groups = effectiveVolume(week, new Map([[ex.id, ex]]));
   assert.equal(groups[0].total, 6);
   assert.equal(groups[1].total, 3);
@@ -87,7 +96,11 @@ test('coverage counts direct work once, credits secondary sets and converts tonn
   assert.equal(helper.secondary, 2);
   assert.equal(helper.tonnage, 0);
   assert.equal(helper.level, 'No direct sets');
-  assert.equal(muscleCoverage([finished], catalog, 'lbs').tonnage, 1602.3);
+  assert.equal(muscleCoverage([finished], catalog, 'lbs').tonnage, 1602.31);
+  const imperial = { ...finished, entries: [finished.entries[1], finished.entries[1]] };
+  const combined = muscleCoverage([imperial], catalog, 'kg');
+  assert.equal(combined.tonnage, 453.59);
+  assert.equal(combined.rows[0].tonnage, 453.59);
 });
 
 test('empty coverage and exact focus boundaries', () => {
@@ -143,6 +156,8 @@ test('recentPRs dedupes repeated entries per session, handles mixed units, skips
     setId, exerciseName: 'Bench', kind: 'Est. 1RM PR', value,
   });
   assert.deepEqual(recentPRs([dupDesc, base], new Map()), [benchPR('e2a-s1', '90 kg × 8')]);
+  const tied = { ...dupDesc, completedAt: base.completedAt };
+  assert.deepEqual(recentPRs([base, tied], new Map()), [benchPR('e2a-s1', '90 kg × 8')]);
 
   const dupAsc = makeSession('s2-asc', '2026-12-02T10:00:00Z', 'completed', [
     { id: 'e2c', unit: 'kg', weight: 85, reps: 8 },

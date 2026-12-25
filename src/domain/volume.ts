@@ -1,6 +1,8 @@
+import { compareSessionsChronologically } from './history.ts';
 import {
   calculateE1RM,
   convertWeight,
+  convertWeightExact,
   qualifies,
   personalRecords,
 } from './progression.ts';
@@ -40,8 +42,16 @@ export function weeklyStats(week: Session[]) {
   const days = new Set<string>();
   const byExercise = new Map<string, number>();
   let workingSets = 0;
+  let totalDurationSeconds = 0;
+  let timedSessions = 0;
   for (const session of week) {
     days.add(new Date(session.startedAt).toDateString());
+    if (session.durationSeconds !== null) {
+      timedSessions += 1;
+      if (session.durationSeconds > 0) {
+        totalDurationSeconds += session.durationSeconds;
+      }
+    }
     for (const { exerciseName, sets } of session.entries) {
       const count = sets.filter(qualifies).length;
       if (!count) continue;
@@ -49,12 +59,20 @@ export function weeklyStats(week: Session[]) {
       byExercise.set(exerciseName, (byExercise.get(exerciseName) ?? 0) + count);
     }
   }
-  return { days: days.size, workingSets, byExercise };
+  return {
+    days: days.size,
+    workingSets,
+    byExercise,
+    totalDurationSeconds,
+    timedSessions,
+  };
 }
 
 export function focusLevel(share: number) {
   return share === 0 ? 'No direct sets' : share < 0.08 ? 'Light' : share < 0.18 ? 'Moderate' : 'High';
 }
+
+export const roundVolume = (n: number) => Math.round(n * 100) / 100;
 
 export function muscleCoverage(sessions: Session[], catalog: Map<string, Exercise>, unit: WeightUnit) {
   const groups = new Map(MUSCLE_GROUPS.map(group => [group, {
@@ -68,7 +86,7 @@ export function muscleCoverage(sessions: Session[], catalog: Map<string, Exercis
       const exercise = catalog.get(entry.exerciseId);
       const sets = entry.sets.filter(qualifies);
       if (!sets.length) continue;
-      const load = convertWeight(sets.reduce((sum, s) => sum + s.weight * s.reps, 0), entry.unit, unit);
+      const load = convertWeightExact(sets.reduce((sum, s) => sum + s.weight * s.reps, 0), entry.unit, unit);
       workingSets += sets.length;
       tonnage += load;
       if (!exercise) {
@@ -89,9 +107,9 @@ export function muscleCoverage(sessions: Session[], catalog: Map<string, Exercis
   }
   const rows = Array.from(groups.values(), row => {
     const share = workingSets ? row.direct / workingSets : 0;
-    return { ...row, share, level: focusLevel(share), total: row.direct + row.secondary / 2 } as const;
+    return { ...row, tonnage: roundVolume(row.tonnage), share, level: focusLevel(share), total: row.direct + row.secondary / 2 } as const;
   }).sort((a, b) => b.direct - a.direct);
-  return { rows, workingSets, tonnage, unmapped };
+  return { rows, workingSets, tonnage: roundVolume(tonnage), unmapped };
 }
 
 export function effectiveVolume(week: Session[], catalog: Map<string, Exercise>) {
@@ -114,12 +132,7 @@ type RecentPR = {
 export function recentPRs(history: Session[], catalog: Map<string, Exercise>) {
   const ordered = history
     .filter((s) => s.status === 'completed')
-    .reverse()
-    .sort(
-      (a, b) =>
-        Date.parse(a.completedAt ?? a.startedAt) -
-        Date.parse(b.completedAt ?? b.startedAt)
-    );
+    .sort(compareSessionsChronologically);
   const bestByExercise = new Map<
     string,
     Record<WeightUnit, { weight: number; e1rm: number; reps: number }>
