@@ -174,7 +174,7 @@ export default function CalculatorsScreen() {
         MAX_INTERACTIVE_PLATES_PER_SIDE
       );
       return expanded.map((weight, idx) => ({
-        id: `t-${idx}-${weight}`,
+        id: `t-${targetBreakdown.achievableWeight}-${idx}-${weight}`,
         weight,
       }));
     }
@@ -394,6 +394,18 @@ export default function CalculatorsScreen() {
   const handleRemovePlateById = useCallback(
     (id: string) => {
       setWorkbench((prev) => {
+        // The preview is capped. Subtract from the full load while plates are hidden.
+        if (prev.mode === 'target' && targetTotalPlates > effectiveStack.length) {
+          const plate = effectiveStack.find((item) => item.id === id);
+          if (!plate || !targetBreakdown || prev.targetInput !== workbench.targetInput) {
+            return prev;
+          }
+          return {
+            ...prev,
+            targetInput: String(targetBreakdown.achievableWeight - 2 * plate.weight),
+            sleeveFull: false,
+          };
+        }
         const baseStack =
           prev.mode === 'manual' ? prev.stack : effectiveStack;
         const filtered = baseStack.filter((item) => item.id !== id);
@@ -416,7 +428,14 @@ export default function CalculatorsScreen() {
         };
       });
     },
-    [barWeight, effectiveStack, makePlatesFromWeights]
+    [
+      barWeight,
+      effectiveStack,
+      makePlatesFromWeights,
+      targetBreakdown,
+      targetTotalPlates,
+      workbench.targetInput,
+    ]
   );
 
   const handleChangeBarWeight = useCallback(
