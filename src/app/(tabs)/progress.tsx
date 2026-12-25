@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, StyleSheet, Text, View } from 'react-native';
 import {
   useFocusEffect,
   useLocalSearchParams,
@@ -11,10 +11,12 @@ import { AnalyticsHistory } from '@/components/analytics/AnalyticsHistory';
 import { AnalyticsOverview } from '@/components/analytics/AnalyticsOverview';
 import { SegmentedBar } from '@/components/analytics/TelemetryCharts';
 import { Action, ui } from '@/components/Controls';
+import { ChoreoBlock, PressScale } from '@/components/Motion';
 import { ScreenShell, SurfaceCard } from '@/components/ScreenShell';
 import { SessionDetail } from '@/components/SessionDetail';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { useCatalog } from '@/data/useCatalog';
+import { dateKey } from '@/domain/analytics';
 import type { Session } from '@/domain/types';
 import {
   colors,
@@ -67,7 +69,10 @@ export default function AnalyticsScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      const refresh = () => setNow(new Date());
+      const refresh = () => {
+        const next = new Date();
+        setNow((prev) => (dateKey(prev) === dateKey(next) ? prev : next));
+      };
       refresh();
       const timer = setInterval(refresh, 60000);
       const sub = AppState.addEventListener('change', (state) => {
@@ -92,7 +97,8 @@ export default function AnalyticsScreen() {
       title="ANALYTICS"
       subtitle="Volume telemetry, overload & training archive"
       headerRight={
-        <Pressable
+        <PressScale
+          scaleDown={0.95}
           accessibilityRole="button"
           accessibilityLabel="Open Body Measurements"
           onPress={() => router.push('/measurements')}
@@ -103,7 +109,7 @@ export default function AnalyticsScreen() {
         >
           <Ruler color={colors.inkPrimary} size={17} strokeWidth={2.1} />
           <Text style={styles.measureLabel}>Body</Text>
-        </Pressable>
+        </PressScale>
       }
     >
       <SegmentedBar
@@ -133,35 +139,41 @@ export default function AnalyticsScreen() {
       )}
 
       {segment === 'overview' && (
-        <AnalyticsOverview
-          sessions={history}
-          catalog={catalog}
-          unit={unit}
-          bodyMeasurements={bodyMeasurements}
-          now={now}
-          onOpenMeasurements={() => router.push('/measurements')}
-          onSelectExercise={handleSelectExerciseFromOverview}
-        />
+        <ChoreoBlock key="seg-overview" offsetY={10}>
+          <AnalyticsOverview
+            sessions={history}
+            catalog={catalog}
+            unit={unit}
+            bodyMeasurements={bodyMeasurements}
+            now={now}
+            onOpenMeasurements={() => router.push('/measurements')}
+            onSelectExercise={handleSelectExerciseFromOverview}
+          />
+        </ChoreoBlock>
       )}
 
       {segment === 'exercises' && (
-        <AnalyticsExercises
-          sessions={history}
-          catalog={catalog}
-          unit={unit}
-          selectedExerciseId={selectedExerciseId}
-          onSelectExercise={setSelectedExerciseId}
-          onOpenSession={setDetailSession}
-        />
+        <ChoreoBlock key="seg-exercises" offsetY={10}>
+          <AnalyticsExercises
+            sessions={history}
+            catalog={catalog}
+            unit={unit}
+            selectedExerciseId={selectedExerciseId}
+            onSelectExercise={setSelectedExerciseId}
+            onOpenSession={setDetailSession}
+          />
+        </ChoreoBlock>
       )}
 
       {segment === 'history' && (
-        <AnalyticsHistory
-          sessions={history}
-          catalog={catalog}
-          unit={unit}
-          onOpenSession={setDetailSession}
-        />
+        <ChoreoBlock key="seg-history" offsetY={10}>
+          <AnalyticsHistory
+            sessions={history}
+            catalog={catalog}
+            unit={unit}
+            onOpenSession={setDetailSession}
+          />
+        </ChoreoBlock>
       )}
 
       {detailSession && (

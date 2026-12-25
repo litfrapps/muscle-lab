@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
+  FlatList,
   Keyboard,
   KeyboardAvoidingView,
   Modal,
@@ -33,8 +34,11 @@ import {
   compareBodyMeasurements,
   convertLength,
   measurementSeries,
+  parseDateInput,
+  parseOptionalNumber,
   toCm,
   toKg,
+  toLocalDateInput,
   type BodyMeasurementEntry,
   type LengthUnit,
   type MeasurementMetricKey,
@@ -55,57 +59,6 @@ type MeasurementsTab = 'trends' | 'compare' | 'guide';
 
 const REGIONS = ['Upper', 'Torso', 'Arms', 'Legs'] as const;
 const HISTORY_PAGE_SIZE = 10;
-
-function toLocalDateInput(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return toLocalDateInput(new Date().toISOString());
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-function parseDateInput(dateText: string, preserveIso?: string): string {
-  const trimmed = dateText.trim();
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
-  if (!match) {
-    throw new Error('Use YYYY-MM-DD for the check-in date.');
-  }
-  if (preserveIso && toLocalDateInput(preserveIso) === trimmed) {
-    return preserveIso;
-  }
-  const year = Number(match[1]);
-  const month = Number(match[2]) - 1;
-  const day = Number(match[3]);
-  const now = new Date();
-  const d = new Date(
-    year,
-    month,
-    day,
-    now.getHours(),
-    now.getMinutes(),
-    now.getSeconds(),
-    now.getMilliseconds()
-  );
-  if (
-    d.getFullYear() !== year ||
-    d.getMonth() !== month ||
-    d.getDate() !== day
-  ) {
-    throw new Error('Enter a valid calendar date (YYYY-MM-DD).');
-  }
-  return d.toISOString();
-}
-
-function parseOptionalNumber(raw: string, label: string): number | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const val = Number(trimmed.replace(',', '.'));
-  if (!Number.isFinite(val) || val <= 0) {
-    throw new Error(`Enter a valid positive number for ${label}.`);
-  }
-  return val;
-}
 
 export default function BodyMeasurementsScreen() {
   const { repository } = useRepository();
@@ -172,6 +125,8 @@ export default function BodyMeasurementsScreen() {
   const [inlineGuideKey, setInlineGuideKey] =
     useState<MeasurementSiteKey | null>(null);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const deletingRef = useRef(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<BodyMeasurementEntry | null>(
     null
@@ -205,9 +160,7 @@ export default function BodyMeasurementsScreen() {
     for (const site of MEASUREMENT_SITES) {
       const cm = entry.measurementsCm[site.key];
       if (cm !== undefined) {
-        drafts[site.key] = String(
-          Math.round(convertLength(cm, lengthUnit) * 10) / 10
-        );
+        drafts[site.key] = String(convertLength(cm, lengthUnit));
       }
     }
     setEditingEntry(entry);
@@ -297,16 +250,29 @@ export default function BodyMeasurementsScreen() {
   }
 
   async function handleConfirmDelete() {
-    if (!deleteTarget) return;
+    if (!deleteTarget || deletingRef.current) return;
+    deletingRef.current = true;
+    setDeleting(true);
     try {
       await repository.deleteBodyMeasurement(deleteTarget.id);
-      await refreshBodyMeasurements();
       setDeleteTarget(null);
+      try {
+        await refreshBodyMeasurements();
+      } catch (refreshErr) {
+        setScreenError(
+          refreshErr instanceof Error
+            ? `Deleted check-in, but refresh failed: ${refreshErr.message}`
+            : 'Deleted check-in, but refresh failed.'
+        );
+      }
     } catch (err) {
       setDeleteTarget(null);
       setScreenError(
         err instanceof Error ? err.message : 'Unable to delete check-in.'
       );
+    } finally {
+      deletingRef.current = false;
+      setDeleting(false);
     }
   }
 
@@ -346,6 +312,8 @@ export default function BodyMeasurementsScreen() {
   const olderEntry = sorted[olderIdx] ?? null;
 
   const compareChipLabels = useMemo(() => {
+    const labels = new Map<string, string>();
+    if (tab !== 'compare') return labels;
     const years = new Set(
       sorted.map((e) => new Date(e.measuredAt).getFullYear())
     );
@@ -376,7 +344,6 @@ export default function BodyMeasurementsScreen() {
       baseLabels.set(entry.id, label);
       labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
     }
-    const labels = new Map<string, string>();
     const seen = new Map<string, number>();
     for (const entry of [...sorted].reverse()) {
       const base = baseLabels.get(entry.id) ?? '';
@@ -389,17 +356,19 @@ export default function BodyMeasurementsScreen() {
       }
     }
     return labels;
-  }, [sorted]);
+  }, [sorted, tab]);
 
   const comparisonRows = useMemo(() => {
-    if (!olderEntry || !newerEntry) return [];
+    if (sorted.length < 2 || !olderEntry || !newerEntry || olderEntry.id === newerEntry.id) {
+      return [];
+    }
     return compareBodyMeasurements(
       olderEntry,
       newerEntry,
       lengthUnit,
       weightUnit
     ).filter((r) => r.olderValue !== null || r.newerValue !== null);
-  }, [olderEntry, newerEntry, lengthUnit, weightUnit]);
+  }, [sorted.length, olderEntry, newerEntry, lengthUnit, weightUnit]);
 
   const metricChoices = useMemo(() => {
     const loggedKeys = new Set<MeasurementMetricKey>();
@@ -524,7 +493,7 @@ export default function BodyMeasurementsScreen() {
                     row.diff !== null
                       ? row.dominant === 'Even'
                         ? 'Even'
-                        : `${row.dominant} +${row.diff} ${lengthUnit} (${row.diffPercent}%)`
+                        : `${row.dominant} ${row.diff > 0 ? `+${row.diff}` : '<0.1'} ${lengthUnit} (${row.diffPercent}%)`
                       : 'Single side';
                   return (
                     <View key={row.pairLabel} style={styles.symRow}>
@@ -658,17 +627,17 @@ export default function BodyMeasurementsScreen() {
               <View style={styles.comparePickers}>
                 <View style={styles.compareCol}>
                   <Text style={styles.subCaption}>BASELINE</Text>
-                  <ScrollView
+                  <FlatList
                     horizontal
+                    data={sorted}
+                    keyExtractor={(entry) => `old-${entry.id}`}
                     showsHorizontalScrollIndicator={false}
                     contentContainerStyle={styles.chipRow}
-                  >
-                    {sorted.map((entry, idx) => {
+                    renderItem={({ item: entry, index: idx }) => {
                       const active = entry.id === olderEntry?.id;
                       const disabled = idx <= newerIdx;
                       return (
                         <Pressable
-                          key={`old-${entry.id}`}
                           disabled={disabled}
                           accessibilityRole="button"
                           accessibilityState={{ selected: active, disabled }}
@@ -689,8 +658,8 @@ export default function BodyMeasurementsScreen() {
                           </Text>
                         </Pressable>
                       );
-                    })}
-                  </ScrollView>
+                    }}
+                  />
                 </View>
 
                 <View style={styles.compareArrowRow}>
@@ -699,17 +668,17 @@ export default function BodyMeasurementsScreen() {
                 </View>
 
                 <View style={styles.compareCol}>
-                  <ScrollView
+                  <FlatList
                     horizontal
+                    data={sorted}
+                    keyExtractor={(entry) => `new-${entry.id}`}
                     showsHorizontalScrollIndicator={false}
                     contentContainerStyle={styles.chipRow}
-                  >
-                    {sorted.map((entry, idx) => {
+                    renderItem={({ item: entry, index: idx }) => {
                       const active = entry.id === newerEntry?.id;
                       const disabled = idx >= olderIdx;
                       return (
                         <Pressable
-                          key={`new-${entry.id}`}
                           disabled={disabled}
                           accessibilityRole="button"
                           accessibilityState={{ selected: active, disabled }}
@@ -730,8 +699,8 @@ export default function BodyMeasurementsScreen() {
                           </Text>
                         </Pressable>
                       );
-                    })}
-                  </ScrollView>
+                    }}
+                  />
                 </View>
               </View>
 
@@ -987,8 +956,11 @@ export default function BodyMeasurementsScreen() {
         visible={Boolean(deleteTarget)}
         title="Delete check-in?"
         message="This removes the selected body measurement entry from history and comparisons."
-        confirmLabel="Delete Check-in"
-        onCancel={() => setDeleteTarget(null)}
+        confirmLabel={deleting ? 'Deleting...' : 'Delete Check-in'}
+        disabled={deleting}
+        onCancel={() => {
+          if (!deleting) setDeleteTarget(null);
+        }}
         onConfirm={() => void handleConfirmDelete()}
       />
 

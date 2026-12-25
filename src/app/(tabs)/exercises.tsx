@@ -246,36 +246,40 @@ export default function ExercisesScreen() {
           ? ` + ${item.secondaryMuscles.join(', ')}`
           : '';
 
+      const mainContent = (
+        <>
+          <View style={styles.nameRow}>
+            <Text style={styles.exerciseName} numberOfLines={2}>
+              {item.name}
+            </Text>
+            {item.isBodyweight ? (
+              <Text style={styles.badgeText}>BW</Text>
+            ) : null}
+          </View>
+          <Text style={styles.muscleLine} numberOfLines={1}>
+            <Text style={styles.primaryMuscleText}>{item.primaryMuscle}</Text>
+            <Text style={styles.secondaryMuscleText}>{secondarySummary}</Text>
+          </Text>
+          <Text style={styles.equipmentLine} numberOfLines={1}>
+            {item.equipment}
+          </Text>
+        </>
+      );
+
       return (
         <View style={styles.exerciseCard}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={
-              item.isCustom ? `Edit ${item.name}` : `${item.name} details`
-            }
-            onPress={() => {
-              if (item.isCustom) {
-                handleOpenEdit(item);
-              }
-            }}
-            style={styles.cardMain}
-          >
-            <View style={styles.nameRow}>
-              <Text style={styles.exerciseName} numberOfLines={2}>
-                {item.name}
-              </Text>
-              {item.isBodyweight ? (
-                <Text style={styles.badgeText}>BW</Text>
-              ) : null}
-            </View>
-            <Text style={styles.muscleLine} numberOfLines={1}>
-              <Text style={styles.primaryMuscleText}>{item.primaryMuscle}</Text>
-              <Text style={styles.secondaryMuscleText}>{secondarySummary}</Text>
-            </Text>
-            <Text style={styles.equipmentLine} numberOfLines={1}>
-              {item.equipment}
-            </Text>
-          </Pressable>
+          {item.isCustom ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Edit ${item.name}`}
+              onPress={() => handleOpenEdit(item)}
+              style={styles.cardMain}
+            >
+              {mainContent}
+            </Pressable>
+          ) : (
+            <View style={styles.cardMain}>{mainContent}</View>
+          )}
 
           <View style={styles.cardActions}>
             {item.isCustom ? (

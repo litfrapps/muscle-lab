@@ -23,6 +23,11 @@ import {
   X,
 } from 'lucide-react-native';
 import { Action, AlertDialog, ui } from '@/components/Controls';
+import {
+  AnimatedDialogCard,
+  AnimatedScrim,
+  PressScale,
+} from '@/components/Motion';
 import { MuscleCoverage } from '@/components/MuscleCoverage';
 import { RoutineLauncherModal } from '@/components/RoutineLauncherModal';
 import { ScreenShell, SectionRail, SurfaceCard } from '@/components/ScreenShell';
@@ -80,7 +85,8 @@ function WeeklyStat({
   const close = () => setOpen(false);
   return (
     <>
-      <Pressable
+      <PressScale
+        scaleDown={0.97}
         accessibilityRole="button"
         accessibilityLabel={label + ', ' + value}
         onPress={() => setOpen(true)}
@@ -91,7 +97,7 @@ function WeeklyStat({
           <ChevronRight size={16} color={colors.crimsonPrimary} />
         </View>
         <Text style={ui.meta}>{label}</Text>
-      </Pressable>
+      </PressScale>
       {open &&
         (typeof children === 'function' ? (
           children(close)
@@ -100,22 +106,21 @@ function WeeklyStat({
             visible
             transparent
             statusBarTranslucent
-            animationType="fade"
+            animationType="none"
             onRequestClose={close}
           >
-            <View style={ui.dialogOverlay}>
-              <Pressable
-                accessibilityRole="button"
+            <View style={ui.dialogOverlayAnimated}>
+              <AnimatedScrim
                 accessibilityLabel={`Close ${label}`}
                 onPress={close}
-                style={StyleSheet.absoluteFill}
               />
-              <View accessibilityViewIsModal style={styles.statDialog}>
+              <AnimatedDialogCard style={styles.statDialog}>
                 <View style={styles.statDialogHeader}>
                   <Text style={[ui.title, styles.statDialogTitle]}>
                     {label}
                   </Text>
-                  <Pressable
+                  <PressScale
+                    scaleDown={0.93}
                     accessibilityRole="button"
                     accessibilityLabel={`Close ${label}`}
                     onPress={close}
@@ -125,7 +130,7 @@ function WeeklyStat({
                     ]}
                   >
                     <X color={colors.inkSecondary} size={18} strokeWidth={2} />
-                  </Pressable>
+                  </PressScale>
                 </View>
                 <ScrollView
                   style={ui.dialogBody}
@@ -135,7 +140,7 @@ function WeeklyStat({
                 >
                   {children}
                 </ScrollView>
-              </View>
+              </AnimatedDialogCard>
             </View>
           </Modal>
         ))}
@@ -155,7 +160,8 @@ function QuickActionRow({
   onPress: () => void;
 }) {
   return (
-    <Pressable
+    <PressScale
+      scaleDown={0.98}
       accessibilityRole="button"
       accessibilityLabel={`${title}, ${subtitle}`}
       onPress={onPress}
@@ -178,7 +184,7 @@ function QuickActionRow({
         size={18}
         strokeWidth={2.2}
       />
-    </Pressable>
+    </PressScale>
   );
 }
 
@@ -331,9 +337,12 @@ export default function HomeScreen() {
     }, [loadRoutines])
   );
 
-  const week = weekSessions(completedSessions, now);
+  const week = useMemo(
+    () => weekSessions(completedSessions, now),
+    [completedSessions, now]
+  );
   const { days, workingSets, byExercise, totalDurationSeconds, timedSessions } =
-    weeklyStats(week);
+    useMemo(() => weeklyStats(week), [week]);
   const timeTrainedValue =
     week.length > 0 && timedSessions === 0
       ? '—'
@@ -344,7 +353,10 @@ export default function HomeScreen() {
       : timedSessions > 0 && timedSessions < week.length
         ? `${formatCompactDuration(totalDurationSeconds)} across ${timedSessions} of ${week.length} sessions`
         : `${formatCompactDuration(totalDurationSeconds)} across ${week.length} ${week.length === 1 ? 'session' : 'sessions'}`;
-  const groups = effectiveVolume(week, catalog);
+  const groups = useMemo(
+    () => effectiveVolume(week, catalog),
+    [week, catalog]
+  );
   const workoutLabel = activeSession ? 'Resume Workout' : 'Start Workout';
   const todayLabel = now.toLocaleDateString(undefined, {
     weekday: 'long',
@@ -507,7 +519,8 @@ export default function HomeScreen() {
         />
       }
       headerRight={
-        <Pressable
+        <PressScale
+          scaleDown={0.93}
           accessibilityRole="button"
           accessibilityLabel="Open menu and settings"
           onPress={() => router.push('/settings')}
@@ -517,7 +530,7 @@ export default function HomeScreen() {
           ]}
         >
           <Menu color={colors.inkPrimary} size={20} strokeWidth={2} />
-        </Pressable>
+        </PressScale>
       }
     >
       <SurfaceCard>
@@ -525,7 +538,8 @@ export default function HomeScreen() {
           <Text style={styles.welcomeHeading}>TRAIN SMARTER. BUILD MORE.</Text>
           <Text style={styles.welcomeDate}>{todayLabel}</Text>
         </View>
-        <Pressable
+        <PressScale
+          scaleDown={0.98}
           accessibilityRole="button"
           accessibilityLabel={workoutLabel}
           accessibilityState={{ disabled: startingEmpty, busy: startingEmpty }}
@@ -551,7 +565,7 @@ export default function HomeScreen() {
             size={20}
             strokeWidth={2.4}
           />
-        </Pressable>
+        </PressScale>
       </SurfaceCard>
 
       <SectionRail title="This week · Mon–Sun" />
@@ -770,17 +784,15 @@ export default function HomeScreen() {
           visible
           transparent
           statusBarTranslucent
-          animationType="fade"
+          animationType="none"
           onRequestClose={() => setPrsModalOpen(false)}
         >
-          <View style={ui.dialogOverlay}>
-            <Pressable
-              accessibilityRole="button"
+          <View style={ui.dialogOverlayAnimated}>
+            <AnimatedScrim
               accessibilityLabel="Close Recent Personal Records"
               onPress={() => setPrsModalOpen(false)}
-              style={StyleSheet.absoluteFill}
             />
-            <View accessibilityViewIsModal style={styles.statDialog}>
+            <AnimatedDialogCard style={styles.statDialog}>
               <View style={styles.statDialogHeader}>
                 <Text
                   accessibilityRole="header"
@@ -788,7 +800,8 @@ export default function HomeScreen() {
                 >
                   Recent Personal Records
                 </Text>
-                <Pressable
+                <PressScale
+                  scaleDown={0.93}
                   accessibilityRole="button"
                   accessibilityLabel="Close Recent Personal Records"
                   onPress={() => setPrsModalOpen(false)}
@@ -798,7 +811,7 @@ export default function HomeScreen() {
                   ]}
                 >
                   <X color={colors.inkSecondary} size={18} strokeWidth={2} />
-                </Pressable>
+                </PressScale>
               </View>
               <ScrollView
                 style={ui.dialogBody}
@@ -828,7 +841,7 @@ export default function HomeScreen() {
                   </Text>
                 )}
               </ScrollView>
-            </View>
+            </AnimatedDialogCard>
           </View>
         </Modal>
       )}

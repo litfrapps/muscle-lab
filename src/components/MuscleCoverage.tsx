@@ -1,9 +1,24 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withDelay,
+  withTiming,
+} from 'react-native-reanimated';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { ChevronDown, ChevronUp, ScanFace, Target, X } from 'lucide-react-native';
+import {
+  DraggableSheetContainer,
+  PressScale,
+  useSlidingIndicator,
+} from '@/components/Motion';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
+import { MOTION_EASING } from '@/theme/motion';
+import { triggerLightHaptic, triggerSelectionHaptic } from '@/utils/haptics';
 import type { Exercise, MuscleGroup } from '@/domain/types';
 import {
   periodSessions,
@@ -25,6 +40,47 @@ const focusColors = {
 };
 const sets = (n: number) => n + (n === 1 ? ' set' : ' sets');
 
+function AnimatedCoverageBar({
+  ratio,
+  color,
+  index,
+}: {
+  ratio: number;
+  color: string;
+  index: number;
+}) {
+  const reduced = useReducedMotion();
+  const scaleX = useSharedValue(reduced ? ratio : 0);
+
+  useEffect(() => {
+    if (reduced) {
+      scaleX.set(ratio);
+      return;
+    }
+    scaleX.set(0);
+    scaleX.set(
+      withDelay(
+        Math.min(index, 11) * 24,
+        withTiming(ratio, { duration: 300, easing: MOTION_EASING.easeOut })
+      )
+    );
+  }, [index, ratio, reduced, scaleX]);
+
+  const fillStyle = useAnimatedStyle(() => ({
+    transform: [{ scaleX: scaleX.get() }],
+  }));
+
+  return (
+    <Animated.View
+      style={[
+        styles.fill,
+        { backgroundColor: color },
+        fillStyle,
+      ]}
+    />
+  );
+}
+
 export function MuscleCoverage({
   catalog,
   now,
@@ -39,8 +95,11 @@ export function MuscleCoverage({
   periods?: readonly AnalyticsPeriod[];
 }) {
   const { completedSessions, settings } = useActiveSession();
+  const insets = useSafeAreaInsets();
   const unit = settings.preferredUnit;
   const [period, setPeriod] = useState<AnalyticsPeriod>(initialPeriod);
+  const { onItemLayout, indicatorStyle, hasLayout } =
+    useSlidingIndicator(period);
   const [selected, select] = useState<MuscleGroup>();
   const [expanded, expand] = useState<MuscleGroup[]>([]);
   const { width, height, fontScale } = useWindowDimensions();
@@ -59,32 +118,53 @@ export function MuscleCoverage({
   const load = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' ' + unit;
 
   return (
-    <Modal visible transparent onRequestClose={close}>
-      <SafeAreaView style={[ui.modal, compact && { padding: spacing.sm }]}>
-        <View style={[ui.panel, styles.panel, compact && { paddingHorizontal: spacing.md }]}>
-          <View style={ui.line}>
-            <ScanFace size={23} color={colors.crimsonPrimary} />
-            <Text accessibilityRole="header" style={styles.title}>Muscle coverage</Text>
-            <Pressable accessibilityRole="button" accessibilityLabel="Close muscle coverage"
-              style={styles.close} onPress={close}>
-              <X color={colors.inkSecondary} size={20} />
-            </Pressable>
-          </View>
-          <View style={styles.periods}>
-            {periods.map(option => (
-              <Pressable key={option} accessibilityRole="tab"
-                accessibilityState={{ selected: period === option }}
-                style={[styles.tab, period === option && styles.active]}
-                onPress={() => {
-                  setPeriod(option);
-                  select(undefined);
-                  expand([]);
-                }}>
-                <Text style={[styles.name, period !== option && styles.muted]}>{option}</Text>
-              </Pressable>
-            ))}
-          </View>
-          <ScrollView key={period} showsVerticalScrollIndicator={false}>
+    <Modal visible transparent statusBarTranslucent animationType="none" onRequestClose={close}>
+      <GestureHandlerRootView style={styles.flex}>
+        <DraggableSheetContainer
+          onClose={close}
+          onSnapBack={() => triggerLightHaptic(settings.hapticsEnabled)}
+          containerStyle={[
+            ui.modalAnimated,
+            compact && { paddingHorizontal: spacing.sm },
+            {
+              paddingTop: Math.max(spacing.screen, insets.top + spacing.sm),
+              paddingBottom: Math.max(spacing.screen, insets.bottom + spacing.sm),
+            },
+          ]}
+          panelStyle={[ui.panel, styles.panel, compact && { paddingHorizontal: spacing.md }]}
+            header={
+              <>
+                <View style={ui.line}>
+                  <ScanFace size={23} color={colors.crimsonPrimary} />
+                  <Text accessibilityRole="header" style={styles.title}>Muscle coverage</Text>
+                  <PressScale scaleDown={0.94} accessibilityRole="button" accessibilityLabel="Close muscle coverage"
+                    style={styles.close} onPress={close}>
+                    <X color={colors.inkSecondary} size={20} />
+                  </PressScale>
+                </View>
+                <View style={styles.periods}>
+                  <Animated.View pointerEvents="none" style={[styles.periodIndicator, indicatorStyle]} />
+                  {periods.map(option => (
+                    <Pressable key={option} accessibilityRole="tab"
+                      accessibilityState={{ selected: period === option }}
+                      onLayout={onItemLayout(option)}
+                      style={[styles.tab, period === option && !hasLayout && styles.active]}
+                      onPress={() => {
+                        if (period !== option) {
+                          triggerSelectionHaptic(settings.hapticsEnabled);
+                          setPeriod(option);
+                          select(undefined);
+                          expand([]);
+                        }
+                      }}>
+                      <Text style={[styles.name, period !== option && styles.muted]}>{option}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </>
+            }
+          >
+            <ScrollView key={period} showsVerticalScrollIndicator={false}>
             <View style={[ui.line, styles.stats]}>
               {[
                 ['Working sets', workingSets.toLocaleString()],
@@ -131,11 +211,12 @@ export function MuscleCoverage({
               <Text style={[styles.caption, styles.count]}>Sets</Text>
               <View style={styles.arrow} />
             </View>
-            {rows.map(row => {
+            {rows.map((row, rowIndex) => {
               const { group, direct, secondary, level } = row;
               const open = expanded.includes(group);
               const Chevron = open ? ChevronUp : ChevronDown;
               const share = Math.round(row.share * 100) + '%';
+              const ratio = max ? direct / max : 0;
               return (
                 <View key={group} style={[styles.group, open && styles.highlight]}>
                   <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }}
@@ -148,10 +229,11 @@ export function MuscleCoverage({
                     <View style={[styles.flex, styles.barCell]}>
                       <Text style={[styles.name, { width: 74 * fontScale }]}>{group}</Text>
                       <View style={styles.track}>
-                        <View style={[styles.fill, {
-                          width: max ? `${100 * direct / max}%` : 0,
-                          backgroundColor: focusColors[level],
-                        }]} />
+                        <AnimatedCoverageBar
+                          ratio={ratio}
+                          color={focusColors[level]}
+                          index={rowIndex}
+                        />
                       </View>
                     </View>
                     <Text style={[styles.name, styles.muted, styles.share]}>{share}</Text>
@@ -196,8 +278,8 @@ export function MuscleCoverage({
               </Text>
             </View>
           </ScrollView>
-        </View>
-      </SafeAreaView>
+        </DraggableSheetContainer>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
@@ -208,7 +290,8 @@ const styles = StyleSheet.create({
   panel: { maxWidth: 460, paddingTop: spacing.sm, gap: spacing.xs },
   title: { ...ui.title, fontFamily: fonts.displayBold, textTransform: 'uppercase', flex: 1 },
   close: { width: touchTargets.minimum, height: touchTargets.minimum, alignItems: 'center', justifyContent: 'center', marginRight: -10 },
-  periods: { flexDirection: 'row', borderBottomWidth: 1, borderColor: colors.borderStrong },
+  periods: { flexDirection: 'row', position: 'relative', borderBottomWidth: 1, borderColor: colors.borderStrong },
+  periodIndicator: { position: 'absolute', left: 0, bottom: -1, height: 3, backgroundColor: colors.crimsonPrimary },
   tab: { flex: 1, minHeight: touchTargets.minimum, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 3, borderColor: 'transparent' },
   active: { borderColor: colors.crimsonPrimary },
   name: { ...ui.body, fontFamily: fonts.bodyBold, fontSize: 13, lineHeight: 18 },
@@ -229,7 +312,7 @@ const styles = StyleSheet.create({
   highlight: { backgroundColor: colors.surfaceElevated },
   barCell: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' },
   track: { flex: 1, minWidth: 20, height: 9, backgroundColor: colors.borderStrong, borderRadius: 2, overflow: 'hidden' },
-  fill: { height: '100%' },
+  fill: { width: '100%', height: '100%', transformOrigin: 'left' },
   share: { textAlign: 'center', width: 46 },
   count: { textAlign: 'center', width: 34 },
   details: { gap: spacing.xs, paddingBottom: spacing.md },

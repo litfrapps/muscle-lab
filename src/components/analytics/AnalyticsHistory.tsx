@@ -14,10 +14,11 @@ import {
 } from 'lucide-react-native';
 import { SurfaceCard } from '@/components/ScreenShell';
 import {
+  dateKey,
   filterHistorySessions,
   monthlyHistorySummary,
+  sessionVolume,
 } from '@/domain/analytics';
-import { convertWeightExact, qualifies } from '@/domain/progression';
 import {
   formatElapsedDuration,
   sessionDisplayTitle,
@@ -46,20 +47,6 @@ const INTENSITY_BARS = [
   colors.crimsonPrimary,
 ] as const;
 const ARCHIVE_PAGE_SIZE = 10;
-
-function sessionTonnage(session: Session, unit: WeightUnit): number {
-  let total = 0;
-  for (const entry of session.entries) {
-    const sets = entry.sets.filter(qualifies);
-    const load = sets.reduce((sum, s) => sum + s.weight * s.reps, 0);
-    total += convertWeightExact(load, entry.unit, unit);
-  }
-  return Math.round(total);
-}
-
-function makeDateKey(year: number, month: number, day: number): string {
-  return `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-}
 
 export function AnalyticsHistory({
   sessions,
@@ -204,7 +191,7 @@ export function AnalyticsHistory({
               return <View key={`pad-${i}`} style={styles.calCellSlot} />;
             }
             const dayInfo = summary.days[dayNum];
-            const key = makeDateKey(year, month, dayNum);
+            const key = dateKey(new Date(year, month, dayNum));
             const isSelected = selectedDateKey === key;
             const active = Boolean(dayInfo && dayInfo.sessions.length > 0);
             return (
@@ -376,7 +363,7 @@ export function AnalyticsHistory({
             {filteredSessions.slice(0, visibleCount).map((session, idx) => {
               const { completedSets } = summarizeCompletedSession(session);
               const title = sessionDisplayTitle(session, catalog);
-              const tonnage = sessionTonnage(session, unit);
+              const tonnage = Math.round(sessionVolume(session.entries, unit).tonnage);
               const duration =
                 session.durationSeconds !== null
                   ? formatElapsedDuration(session.durationSeconds)

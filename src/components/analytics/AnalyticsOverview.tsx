@@ -25,7 +25,7 @@ import {
   WeeklyVolumeChart,
 } from './TelemetryCharts';
 import {
-  antagonistRatios,
+  antagonistRatiosFromCoverage,
   consistencyHeatmap,
   overloadRadar,
   periodSessions,
@@ -35,11 +35,10 @@ import {
   type AnalyticsRange,
 } from '@/domain/analytics';
 import {
-  compareBodyMeasurements,
   defaultLengthUnit,
+  measurementSeries,
   type BodyMeasurementEntry,
 } from '@/domain/measurements';
-import { convertWeight } from '@/domain/progression';
 import type { Exercise, MuscleGroup, Session, WeightUnit } from '@/domain/types';
 import { muscleCoverage } from '@/domain/volume';
 import {
@@ -95,14 +94,14 @@ export function AnalyticsOverview({
     [sessions, unit, range, now]
   );
 
-  const ratios = useMemo(
-    () => antagonistRatios(sessions, catalog, period, now),
-    [sessions, catalog, period, now]
-  );
-
   const coverage = useMemo(
     () => muscleCoverage(periodSessions(sessions, period, now), catalog, unit),
     [sessions, period, now, catalog, unit]
+  );
+
+  const ratios = useMemo(
+    () => antagonistRatiosFromCoverage(coverage.rows),
+    [coverage.rows]
   );
 
   const heatmap = useMemo(
@@ -135,29 +134,32 @@ export function AnalyticsOverview({
     [bodyMeasurements]
   );
   const latestBody = sortedBody[0] ?? null;
-  const baselineBody =
-    sortedBody.length > 1 ? sortedBody[sortedBody.length - 1] : null;
   const lengthUnit = defaultLengthUnit(unit);
   const bodySummary = useMemo(() => {
     if (!latestBody) return null;
-    const compared = baselineBody
-      ? compareBodyMeasurements(baselineBody, latestBody, lengthUnit, unit)
-      : [];
-    const bwDelta = compared.find((r) => r.key === 'bodyweight')?.delta ?? null;
+    const bwSeries = measurementSeries(
+      bodyMeasurements,
+      'bodyweight',
+      lengthUnit,
+      unit
+    );
+    const latestBw = bwSeries[bwSeries.length - 1] ?? null;
+    const firstBw = bwSeries.length > 1 ? bwSeries[0] : null;
+    const bwDelta =
+      latestBw && firstBw
+        ? Math.round((latestBw.value - firstBw.value) * 10) / 10
+        : null;
     const loggedSites = Object.keys(latestBody.measurementsCm).length;
     return {
       dateLabel: new Date(latestBody.measuredAt).toLocaleDateString(undefined, {
         month: 'short',
         day: 'numeric',
       }),
-      bw:
-        latestBody.bodyweightKg !== null
-          ? `${convertWeight(latestBody.bodyweightKg, 'kg', unit)} ${unit}`
-          : null,
+      bw: latestBw ? `${latestBw.value} ${unit}` : null,
       bwDelta,
       loggedSites,
     };
-  }, [latestBody, baselineBody, lengthUnit, unit]);
+  }, [bodyMeasurements, latestBody, lengthUnit, unit]);
 
   const activeMuscleRow = coverage.rows.find((r) => r.group === selectedMuscle);
 
