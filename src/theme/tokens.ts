@@ -24,6 +24,22 @@ export const colors = {
   scrim: 'rgba(8, 8, 10, 0.78)',
 } as const;
 
+export const platePalette = {
+  barSteel: '#52525B',
+  barKnurl: '#3F3F46',
+  barCollar: '#71717A',
+  barCollarStroke: '#A1A1AA',
+  barSleeve: '#3F3F46',
+  barSleeveStroke: '#52525B',
+  red: { bg: '#DC2626', border: '#991B1B', ink: '#FFFFFF', grip: 'rgba(255, 255, 255, 0.35)' },
+  blue: { bg: '#2563EB', border: '#1D4ED8', ink: '#FFFFFF', grip: 'rgba(255, 255, 255, 0.35)' },
+  yellow: { bg: '#EAB308', border: '#A16207', ink: '#111114', grip: 'rgba(17, 17, 20, 0.32)' },
+  green: { bg: '#16A34A', border: '#15803D', ink: '#FFFFFF', grip: 'rgba(255, 255, 255, 0.35)' },
+  white: { bg: '#E5E7EB', border: '#9CA3AF', ink: '#111114', grip: 'rgba(17, 17, 20, 0.3)' },
+  dark: { bg: '#3F3F46', border: '#71717A', ink: '#F5F5F7', grip: 'rgba(255, 255, 255, 0.28)' },
+  chrome: { bg: '#A1A1AA', border: '#52525B', ink: '#111114', grip: 'rgba(17, 17, 20, 0.32)' },
+} as const;
+
 export const fonts = {
   displayBold: 'BarlowCondensed-Bold',
   displaySemiBold: 'BarlowCondensed-SemiBold',

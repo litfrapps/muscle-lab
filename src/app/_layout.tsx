@@ -83,6 +83,12 @@ export default function RootLayout() {
                     },
                   }}
                 />
+                <Stack.Screen
+                  name="calculators"
+                  options={{
+                    headerShown: false,
+                  }}
+                />
               </Stack>
             </ThemeProvider>
           </ActiveSessionProvider>

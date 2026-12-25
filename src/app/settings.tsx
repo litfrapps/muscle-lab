@@ -8,7 +8,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import Animated, {
@@ -47,18 +46,20 @@ import { ScreenShell, SectionRail } from '@/components/ScreenShell';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { useRepository } from '@/data/RepositoryProvider';
 import type { UpdateManifest } from '@/domain/appUpdate';
-import { csvExport, validateBackup, type Backup } from '@/domain/backup';
-import type { ImportPlan } from '@/domain/csv-import';
-import { calculateE1RM } from '@/domain/progression';
 import {
-  formatElapsedDuration,
-  parseRepsInput,
-  parseWeightInput,
-} from '@/domain/sessions';
-import type { AppSettings, Exercise, WeightUnit } from '@/domain/types';
+  csvExport,
+  validateBackup,
+  type Backup,
+} from '@/domain/backup';
+import type { ImportPlan } from '@/domain/csv-import';
+import { formatElapsedDuration } from '@/domain/sessions';
+import type {
+  AppSettings,
+  Exercise,
+  WeightUnit,
+} from '@/domain/types';
 import {
   colors,
-  fonts,
   radii,
   spacing,
   touchTargets,
@@ -75,12 +76,6 @@ import { triggerLightHaptic, triggerWarningHaptic } from '@/utils/haptics';
 const REST_PRESETS = [60, 90, 120, 180] as const;
 const MIN_REST_SECONDS = 15;
 const MAX_REST_SECONDS = 3600;
-const LOAD_SPLITS = [
-  { pct: 0.9, label: '90%' },
-  { pct: 0.85, label: '85%' },
-  { pct: 0.8, label: '80%' },
-  { pct: 0.75, label: '75%' },
-] as const;
 
 const UNIT_OPTIONS: readonly { value: WeightUnit; label: string }[] = [
   { value: 'kg', label: 'KG' },
@@ -121,7 +116,7 @@ function CompactSegment<T extends string>({
             accessibilityRole="tab"
             accessibilityState={{ selected: active, disabled: Boolean(disabled) }}
             disabled={disabled}
-            hitSlop={{ top: 5, bottom: 5 }}
+            hitSlop={{ top: 7, bottom: 7 }}
             onPress={() => onChange(option.value)}
             style={({ pressed }) => [
               styles.segmentItem,
@@ -301,8 +296,6 @@ export default function SettingsScreen() {
   const [preview, show] = useState<{ text: string; plan: ImportPlan } | null>(
     null
   );
-  const [calcWeight, setCalcWeight] = useState('');
-  const [calcReps, setCalcReps] = useState('');
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [upToDateVersion, setUpToDateVersion] = useState<string | null>(null);
   const [updateManifest, setUpdateManifest] = useState<UpdateManifest | null>(
@@ -414,14 +407,6 @@ export default function SettingsScreen() {
         0
       )
     : 0;
-
-  const parsedCalcWeight = parseWeightInput(calcWeight);
-  const parsedCalcReps = parseRepsInput(calcReps);
-  const estimatedOneRepMax =
-    parsedCalcWeight.kind === 'valid' && parsedCalcReps.kind === 'valid'
-      ? calculateE1RM(parsedCalcWeight.value, parsedCalcReps.value)
-      : 0;
-  const hasCalcInput = calcWeight.length > 0 || calcReps.length > 0;
 
   return (
     <ScreenShell>
@@ -614,104 +599,6 @@ export default function SettingsScreen() {
             </View>
           }
         />
-      </View>
-
-      <View style={styles.sectionSpacer}>
-        <SectionRail title="E1RM calculator" />
-      </View>
-      <View style={styles.calcCard}>
-        <View style={styles.calcInlineRow}>
-          <View style={styles.calcField}>
-            <Text style={styles.calcFieldLabel}>
-              WEIGHT ({settings.preferredUnit.toUpperCase()})
-            </Text>
-            <TextInput
-              value={calcWeight}
-              onChangeText={setCalcWeight}
-              keyboardType="decimal-pad"
-              inputMode="decimal"
-              placeholder="0"
-              placeholderTextColor={colors.inkMuted}
-              accessibilityLabel={`Calculator weight in ${settings.preferredUnit}`}
-              style={styles.calcInput}
-            />
-          </View>
-
-          <Text style={styles.calcOperator} aria-hidden>
-            ×
-          </Text>
-
-          <View style={styles.calcRepsField}>
-            <Text style={styles.calcFieldLabel}>REPS</Text>
-            <TextInput
-              value={calcReps}
-              onChangeText={setCalcReps}
-              keyboardType="number-pad"
-              inputMode="numeric"
-              placeholder="0"
-              placeholderTextColor={colors.inkMuted}
-              accessibilityLabel="Calculator reps"
-              style={styles.calcInput}
-            />
-          </View>
-
-          <Text style={styles.calcOperator} aria-hidden>
-            =
-          </Text>
-
-          <View style={styles.calcOutputBox}>
-            <Text style={styles.calcFieldLabel}>EST. 1RM</Text>
-            <View style={styles.calcOutputValueRow}>
-              <Text
-                accessibilityLiveRegion="polite"
-                numberOfLines={1}
-                style={[
-                  styles.calcOutputValue,
-                  estimatedOneRepMax === 0 && styles.calcOutputEmpty,
-                ]}
-              >
-                {estimatedOneRepMax > 0 ? String(estimatedOneRepMax) : '—'}
-              </Text>
-              {estimatedOneRepMax > 0 ? (
-                <Text style={styles.calcOutputUnit}>
-                  {settings.preferredUnit}
-                </Text>
-              ) : null}
-            </View>
-          </View>
-        </View>
-
-        {estimatedOneRepMax > 0 ? (
-          <View style={[styles.loadSplitGrid, styles.hairlineTop]}>
-            {LOAD_SPLITS.map(({ pct, label }) => {
-              const load = Math.round(estimatedOneRepMax * pct * 10) / 10;
-              return (
-                <View key={label} style={styles.loadSplitCell}>
-                  <Text style={styles.loadSplitPct}>{label}</Text>
-                  <Text style={styles.loadSplitWeight}>{load}</Text>
-                </View>
-              );
-            })}
-          </View>
-        ) : null}
-
-        <View style={styles.calcMetaRow}>
-          <Text style={styles.calcFormula}>Epley · w × (1 + r / 30)</Text>
-          {hasCalcInput ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Clear calculator inputs"
-              hitSlop={12}
-              onPress={() => {
-                setCalcWeight('');
-                setCalcReps('');
-              }}
-              style={({ pressed }) => pressed && styles.pressedOpacity}
-            >
-              <Text style={styles.clearLink}>Clear</Text>
-            </Pressable>
-          ) : null}
-        </View>
       </View>
 
       <View style={styles.sectionSpacer}>
@@ -1013,7 +900,7 @@ export default function SettingsScreen() {
 
           {plan.customExercises.length > 0 ? (
             <View style={styles.importList}>
-              <Text style={styles.calcFieldLabel}>NEW CUSTOM EXERCISES</Text>
+              <Text style={styles.importLabel}>NEW CUSTOM EXERCISES</Text>
               {plan.customExercises.map((e, i) => (
                 <View
                   key={e.id}
@@ -1056,7 +943,7 @@ export default function SettingsScreen() {
             <Text style={ui.body}>{message}</Text>
           </View>
           <View style={styles.importList}>
-            <Text style={styles.calcFieldLabel}>
+            <Text style={styles.importLabel}>
               NEW CUSTOM EXERCISES · {added.length}
             </Text>
             <Text style={ui.meta}>
@@ -1297,115 +1184,12 @@ const styles = StyleSheet.create({
   switchThumbOff: {
     backgroundColor: colors.inkSecondary,
   },
-  calcCard: {
-    backgroundColor: colors.surfaceCard,
-    borderColor: colors.borderSubtle,
-    borderWidth: 1,
-    borderRadius: radii.card,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md,
-    gap: spacing.sm,
-  },
-  calcInlineRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: 6,
-  },
-  calcField: {
-    flex: 1,
-    minWidth: 72,
-    gap: spacing.xs,
-  },
-  calcRepsField: {
-    width: 64,
-    gap: spacing.xs,
-  },
-  calcFieldLabel: {
+  importLabel: {
     ...typography.micro,
     fontSize: 10,
     lineHeight: 13,
     color: colors.inkSecondary,
-  },
-  calcInput: {
-    ...typography.numericInput,
-    fontSize: 15,
-    color: colors.inkPrimary,
-    backgroundColor: colors.surfaceRecessed,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radii.input,
-    height: 40,
-    paddingHorizontal: spacing.sm,
-    textAlign: 'center',
-  },
-  calcOperator: {
-    ...typography.bodyStrong,
-    color: colors.inkMuted,
-    paddingBottom: 10,
-  },
-  calcOutputBox: {
-    minWidth: 82,
-    alignItems: 'flex-end',
-    gap: spacing.xs,
-  },
-  calcOutputValueRow: {
-    height: 40,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    gap: 3,
-  },
-  calcOutputValue: {
-    fontFamily: fonts.displayBold,
-    fontSize: 26,
-    lineHeight: 28,
-    letterSpacing: 0.26,
     fontVariant: ['tabular-nums'],
-    color: colors.inkPrimary,
-  },
-  calcOutputUnit: {
-    ...typography.meta,
-    color: colors.inkSecondary,
-  },
-  calcOutputEmpty: {
-    color: colors.inkMuted,
-  },
-  loadSplitGrid: {
-    flexDirection: 'row',
-    gap: spacing.xs,
-    paddingTop: spacing.sm,
-  },
-  loadSplitCell: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 1,
-  },
-  loadSplitPct: {
-    ...typography.micro,
-    fontSize: 10,
-    color: colors.inkMuted,
-    fontVariant: ['tabular-nums'],
-  },
-  loadSplitWeight: {
-    ...typography.bodyStrong,
-    fontSize: 13,
-    color: colors.inkPrimary,
-    fontVariant: ['tabular-nums'],
-  },
-  calcMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  calcFormula: {
-    ...typography.micro,
-    color: colors.inkMuted,
-  },
-  clearLink: {
-    ...typography.micro,
-    color: colors.crimsonPrimary,
-    textTransform: 'uppercase',
   },
   actionRow: {
     flexDirection: 'row',

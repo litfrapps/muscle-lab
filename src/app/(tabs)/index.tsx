@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import {
   ArrowRight,
+  Calculator,
   ChevronRight,
   ListChecks,
   Menu,
@@ -620,6 +621,18 @@ export default function HomeScreen() {
           title="Body Check-in"
           subtitle={bodyCheckInSubtitle}
           onPress={() => router.push('/measurements')}
+        />
+        <QuickActionRow
+          icon={
+            <Calculator
+              color={colors.crimsonPrimary}
+              size={18}
+              strokeWidth={2}
+            />
+          }
+          title="Plate & 1RM Calculator"
+          subtitle={`Interactive barbell & est. 1RM · ${settings.preferredUnit.toUpperCase()}`}
+          onPress={() => router.push('/calculators')}
         />
         <QuickActionRow
           icon={

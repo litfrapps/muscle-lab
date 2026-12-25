@@ -63,6 +63,8 @@ export function parseAvailablePlates(raw: string | null): AvailablePlates {
   }
 }
 
+export const MAX_INTERACTIVE_PLATES_PER_SIDE = 10;
+
 export interface PlateCount {
   plate: number;
   count: number;
@@ -76,6 +78,98 @@ export interface PlateBreakdown {
   remainder: number;
   belowBar: boolean;
   perSide: PlateCount[];
+}
+
+export function countPlatesPerSide(perSide: readonly PlateCount[]): number {
+  let total = 0;
+  for (const { plate, count } of perSide) {
+    if (!Number.isFinite(plate) || plate <= 0 || !Number.isInteger(count) || count <= 0) {
+      continue;
+    }
+    total += count;
+  }
+  return total;
+}
+
+export function expandPlateBreakdown(
+  perSide: readonly PlateCount[],
+  maxPlates = MAX_INTERACTIVE_PLATES_PER_SIDE
+): number[] {
+  const limit = Number.isInteger(maxPlates) && maxPlates >= 0 ? maxPlates : MAX_INTERACTIVE_PLATES_PER_SIDE;
+  if (limit === 0) return [];
+  const sortedEntries = [...perSide]
+    .filter(({ plate, count }) => Number.isFinite(plate) && plate > 0 && Number.isInteger(count) && count > 0)
+    .sort((a, b) => b.plate - a.plate);
+  const stack: number[] = [];
+  for (const { plate, count } of sortedEntries) {
+    const take = Math.min(count, limit - stack.length);
+    for (let i = 0; i < take; i += 1) {
+      stack.push(plate);
+    }
+    if (stack.length >= limit) break;
+  }
+  return stack;
+}
+
+export function addPlateToStack(
+  stack: readonly number[],
+  plate: number,
+  maxPerSide = MAX_INTERACTIVE_PLATES_PER_SIDE
+): number[] {
+  if (!Number.isFinite(plate) || plate <= 0 || stack.length >= maxPerSide) {
+    return [...stack];
+  }
+  return [...stack, plate].sort((a, b) => b - a);
+}
+
+export function removePlateFromStack(
+  stack: readonly number[],
+  index: number
+): number[] {
+  if (!Number.isInteger(index) || index < 0 || index >= stack.length) {
+    return [...stack];
+  }
+  return stack.filter((_, i) => i !== index);
+}
+
+export function perSideWeightFromStack(stack: readonly number[]): number {
+  let hundredths = 0;
+  for (const plate of stack) {
+    if (Number.isFinite(plate) && plate > 0) {
+      hundredths += Math.round(plate * 100);
+    }
+  }
+  return hundredths / 100;
+}
+
+export function totalWeightFromStack(
+  stack: readonly number[],
+  barWeight: number
+): number {
+  const bar = Number.isFinite(barWeight) && barWeight >= 0 ? Math.round(barWeight * 100) : 0;
+  let pairHundredths = 0;
+  for (const plate of stack) {
+    if (Number.isFinite(plate) && plate > 0) {
+      pairHundredths += Math.round(plate * 200);
+    }
+  }
+  return (bar + pairHundredths) / 100;
+}
+
+export function summarizePlateStack(stack: readonly number[]): PlateCount[] {
+  const sorted = [...stack]
+    .filter((plate) => Number.isFinite(plate) && plate > 0)
+    .sort((a, b) => b - a);
+  const summary: PlateCount[] = [];
+  for (const plate of sorted) {
+    const last = summary[summary.length - 1];
+    if (last && last.plate === plate) {
+      last.count += 1;
+    } else {
+      summary.push({ plate, count: 1 });
+    }
+  }
+  return summary;
 }
 
 function gcd(a: number, b: number): number {

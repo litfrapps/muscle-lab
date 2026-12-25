@@ -9,6 +9,26 @@
 
 **Verified.** `npm run type-check`, `npm run lint`, and `npm test` passed. Manual browser reload on `npm run web` remains for the user.
 
+## 2026-12-25 — Interactive drag-and-drop Plate Calculator (`/calculators`)
+
+**User request.** Replace the text-only Plate Calculator modal with an interactive drag-and-drop visual barbell plate calculator, designed with `/impeccable` and animated with Emil Kowalski's design-engineering principles.
+
+**User preferences.**
+- Move Calculators (`E1RM` | `Plates`) to a dedicated full-screen route (`/calculators`) for roomy dragging instead of a compact Home modal (reversing the earlier modal container placement).
+- Use **Thumb-Zone Bumper Dock** layout with **standard IPF/gym plate colors** on Muscle Lab's obsidian canvas, a compact top-right **Gym Plates** drawer (`7/7`), no header text above the bottom bumper rack, and a single-row helper line underneath.
+- Tapping the barbell visual smoothly morphs/zooms out from the close-up right sleeve to the full symmetrical barbell (showing mirrored plates on the left side) and back to edit; dragging a loaded plate downward off the sleeve removes a pair; plates auto-sort heaviest-inside.
+
+**Implemented.**
+- **Domain helpers & tests (`src/domain/plates.ts`, `src/domain/plates.test.ts`):** Added `MAX_INTERACTIVE_PLATES_PER_SIDE`, `countPlatesPerSide`, bounded `expandPlateBreakdown`, `addPlateToStack`, `removePlateFromStack`, `perSideWeightFromStack`, `totalWeightFromStack`, and `summarizePlateStack`, and floored target weight to hundredths in `calculatePlates` so fractional inputs never round above the requested load.
+- **Tokens (`src/theme/tokens.ts`):** Added `platePalette` (knurled barbell steel tones + standard IPF red/blue/yellow/green/white/dark/chrome plate colors) so zero raw hex values live in screens.
+- **Interactive Barbell Workbench (`src/components/InteractivePlateCalculator.tsx`):** Built a non-scrolling Reanimated 4 + Gesture Handler 3 workbench with one continuous barbell layer driven on the UI thread (`transform: [{ translateX }, { scale }]` spring `{ duration: 380, dampingRatio: 0.92, reduceMotion: ReduceMotion.System }`) that morphs cleanly between close-up sleeve editing and full symmetrical barbell preview; UI-thread drag-up floating ghost + 4-edge drop-zone detection + tap-to-add fallback on the proportional bumper rack; UI-thread downward drag-off removal with rubber-band upward resistance, velocity/distance threshold, synchronized mirrored left-plate motion, on-stage `↓ Drag down to remove` guide + live `Release to remove` pill, empty-bar-only `DROP PLATES HERE` cue (removing ambiguous `+ DROP`), and haptics; responsive short-screen rack scaling and explicit TalkBack accessibility actions.
+- **Full-screen Calculators route (`src/app/calculators.tsx`, `src/app/_layout.tsx`, `src/app/(tabs)/index.tsx`):** Created pushed `/calculators` screen with headerless stack navigation, compact `←` + `E1RM | Plates` + local quick `KG/LB` unit toggle + `Gym Plates` (`7/7`) header, atomic workbench state synced two-way with Target input / E1RM splits / bar presets / Gym Plates drawer (removing newly disabled plates cleanly), wired Home Quick Action to `router.push('/calculators')`, and deleted obsolete `src/components/CalculatorsModal.tsx`.
+- **Docs (`DESIGN.md`):** Updated Home Quick Actions summary to reference `/calculators`.
+
+**Implementation choices.** Rendered one unified symmetrical barbell whose camera zooms onto the right sleeve (`zoomProgress: 0 → 1`) rather than crossfading two separate SVGs so zooming out and back in is physically continuous, GPU-only, and interruptible mid-flight; bounded visual expansion to 10 plates per side (`+N` badge for extreme typed targets) and removed plates by stable instance IDs after Codex review caught unbounded expansion and rapid-removal races.
+
+**Verified.** `npm run type-check`, `npm run lint`, `npm test` (161/161), and a focused read-only Codex review (all 9 P1–P3 findings resolved) passed. Visual inspection on `npm run web` and physical Android gesture/haptic feel-checking remain manual.
+
 ## 2026-12-25 — Available plate toggles and impossible-load notices in Plate Calculator
 
 **User request.** Add toggles to the Plate Calculator so users can enable/disable which plate sizes are available in their gym (e.g., no 25 kg plates, or 15 kg plates currently in use) and show a clear note whenever the target weight cannot be made with the selected plates.
