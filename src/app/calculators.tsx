@@ -13,7 +13,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArrowLeft, SlidersHorizontal, X } from 'lucide-react-native';
-import { ui } from '@/components/Controls';
+import { SegmentedBar, ui } from '@/components/Controls';
+import {
+  AnimatedDialogCard,
+  AnimatedNumber,
+  AnimatedScrim,
+  PressScale,
+} from '@/components/Motion';
 import {
   InteractivePlateCalculator,
   getPlateVisualSpec,
@@ -35,9 +41,17 @@ import { calculateE1RM } from '@/domain/progression';
 import { parseRepsInput, parseWeightInput } from '@/domain/sessions';
 import type { WeightUnit } from '@/domain/types';
 import { colors, radii, spacing, touchTargets, typography } from '@/theme/tokens';
-import { triggerLightHaptic, triggerWarningHaptic } from '@/utils/haptics';
+import {
+  triggerLightHaptic,
+  triggerWarningHaptic,
+} from '@/utils/haptics';
 
 type CalculatorTab = 'e1rm' | 'plates';
+
+const CALCULATOR_TABS: readonly { value: CalculatorTab; label: string }[] = [
+  { value: 'e1rm', label: 'E1RM' },
+  { value: 'plates', label: 'Plates' },
+];
 type PlateInputMode = 'manual' | 'target';
 
 interface PlateWorkbenchState {
@@ -272,8 +286,8 @@ export default function CalculatorsScreen() {
       const nextForUnit = disabling
         ? enabledPlates.filter((value) => value !== plate)
         : standardPlates.filter(
-            (value) => value === plate || enabledPlateSet.has(value)
-          );
+          (value) => value === plate || enabledPlateSet.has(value)
+        );
       if (disabling) {
         setWorkbench((prev) => {
           if (prev.mode !== 'manual') return { ...prev, sleeveFull: false };
@@ -397,12 +411,18 @@ export default function CalculatorsScreen() {
         // The preview is capped. Subtract from the full load while plates are hidden.
         if (prev.mode === 'target' && targetTotalPlates > effectiveStack.length) {
           const plate = effectiveStack.find((item) => item.id === id);
-          if (!plate || !targetBreakdown || prev.targetInput !== workbench.targetInput) {
+          if (
+            !plate ||
+            !targetBreakdown ||
+            prev.targetInput !== workbench.targetInput
+          ) {
             return prev;
           }
           return {
             ...prev,
-            targetInput: String(targetBreakdown.achievableWeight - 2 * plate.weight),
+            targetInput: String(
+              targetBreakdown.achievableWeight - 2 * plate.weight
+            ),
             sleeveFull: false,
           };
         }
@@ -412,14 +432,10 @@ export default function CalculatorsScreen() {
         if (filtered.length === baseStack.length) {
           return prev;
         }
-        const nextStack =
-          prev.mode === 'manual'
-            ? filtered
-            : makePlatesFromWeights(filtered.map((item) => item.weight));
-        const nextWeights = nextStack.map((item) => item.weight);
+        const nextWeights = filtered.map((item) => item.weight);
         return {
           mode: 'manual',
-          stack: nextStack,
+          stack: filtered,
           targetInput:
             nextWeights.length > 0
               ? String(totalWeightFromStack(nextWeights, barWeight))
@@ -431,7 +447,6 @@ export default function CalculatorsScreen() {
     [
       barWeight,
       effectiveStack,
-      makePlatesFromWeights,
       targetBreakdown,
       targetTotalPlates,
       workbench.targetInput,
@@ -474,7 +489,8 @@ export default function CalculatorsScreen() {
       {/* Compact Header matching Thumb-Zone Bumper Dock */}
       <View style={styles.topBar}>
         <View style={styles.topLeft}>
-          <Pressable
+          <PressScale
+            scaleDown={0.94}
             accessibilityRole="button"
             accessibilityLabel="Go back"
             onPress={() => router.back()}
@@ -484,51 +500,15 @@ export default function CalculatorsScreen() {
             ]}
           >
             <ArrowLeft size={20} color={colors.inkPrimary} strokeWidth={2.2} />
-          </Pressable>
+          </PressScale>
 
-          <View style={styles.segMini}>
-            <Pressable
-              accessibilityRole="tab"
-              accessibilityState={{ selected: activeTab === 'e1rm' }}
-              onPress={() => {
-                triggerLightHaptic(hapticsEnabled);
-                setActiveTab('e1rm');
-              }}
-              style={[
-                styles.segPill,
-                activeTab === 'e1rm' && styles.segPillActive,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.segPillText,
-                  activeTab === 'e1rm' && styles.segPillTextActive,
-                ]}
-              >
-                E1RM
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="tab"
-              accessibilityState={{ selected: activeTab === 'plates' }}
-              onPress={() => {
-                triggerLightHaptic(hapticsEnabled);
-                setActiveTab('plates');
-              }}
-              style={[
-                styles.segPill,
-                activeTab === 'plates' && styles.segPillActive,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.segPillText,
-                  activeTab === 'plates' && styles.segPillTextActive,
-                ]}
-              >
-                Plates
-              </Text>
-            </Pressable>
+          <View style={styles.segMiniWrap}>
+            <SegmentedBar
+              compact
+              value={activeTab}
+              onChange={setActiveTab}
+              options={CALCULATOR_TABS}
+            />
           </View>
         </View>
 
@@ -605,9 +585,9 @@ export default function CalculatorsScreen() {
             perSideWeightOverride={
               workbench.mode === 'target' && targetBreakdown?.valid
                 ? Math.max(
-                    0,
-                    Math.round((targetBreakdown.achievableWeight - barWeight) * 50) / 100
-                  )
+                  0,
+                  Math.round((targetBreakdown.achievableWeight - barWeight) * 50) / 100
+                )
                 : undefined
             }
             totalPlateCountOverride={
@@ -680,19 +660,29 @@ export default function CalculatorsScreen() {
                 <View style={styles.calcOutputBox}>
                   <Text style={styles.calcFieldLabel}>EST. 1RM</Text>
                   <View style={styles.calcOutputValueRow}>
-                    <Text
-                      accessibilityLiveRegion="polite"
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                      style={[
-                        styles.calcOutputValue,
-                        estimatedOneRepMax === 0 && styles.calcOutputEmpty,
-                      ]}
-                    >
-                      {estimatedOneRepMax > 0
-                        ? String(estimatedOneRepMax)
-                        : '—'}
-                    </Text>
+                    {estimatedOneRepMax > 0 ? (
+                      <AnimatedNumber
+                        value={estimatedOneRepMax}
+                        duration={260}
+                        format={(n) => String(Math.round(n * 10) / 10)}
+                        accessibilityLiveRegion="polite"
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        style={styles.calcOutputValue}
+                      />
+                    ) : (
+                      <Text
+                        accessibilityLiveRegion="polite"
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        style={[
+                          styles.calcOutputValue,
+                          styles.calcOutputEmpty,
+                        ]}
+                      >
+                        —
+                      </Text>
+                    )}
                     {estimatedOneRepMax > 0 ? (
                       <Text style={styles.calcOutputUnit}>{unit}</Text>
                     ) : null}
@@ -770,114 +760,116 @@ export default function CalculatorsScreen() {
       )}
 
       {/* Compact Gym Plates Drawer */}
-      <Modal
-        visible={gymPlatesOpen}
-        transparent
-        statusBarTranslucent
-        animationType="fade"
-        onRequestClose={() => setGymPlatesOpen(false)}
-      >
-        <View style={ui.dialogOverlay}>
-          <Pressable
-            accessible={false}
-            onPress={() => setGymPlatesOpen(false)}
-            style={StyleSheet.absoluteFill}
-          />
-          <View accessibilityViewIsModal style={[ui.dialog, styles.drawerCard]}>
-            <View style={ui.line}>
-              <View style={styles.drawerTitleGroup}>
-                <Text accessibilityRole="header" style={ui.title}>
-                  GYM PLATES ({unit.toUpperCase()})
-                </Text>
-                <Text style={ui.meta}>
-                  Toggle plates available at your gym
-                </Text>
-              </View>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Close Gym Plates"
-                onPress={() => setGymPlatesOpen(false)}
-                style={({ pressed }) => [
-                  styles.closeBtn,
-                  pressed && ui.cancelPressed,
-                ]}
-              >
-                <X size={20} color={colors.inkSecondary} />
-              </Pressable>
-            </View>
-
-            <View style={styles.drawerGrid}>
-              {standardPlates.map((plate) => {
-                const enabled = enabledPlateSet.has(plate);
-                const spec = getPlateVisualSpec(plate, unit);
-                return (
-                  <Pressable
-                    key={plate}
-                    accessibilityRole="checkbox"
-                    accessibilityLabel={`${plate} ${unit} plate`}
-                    accessibilityState={{ checked: enabled }}
-                    onPress={() => toggleAvailablePlate(plate)}
-                    style={({ pressed }) => [
-                      styles.drawerChip,
-                      enabled
-                        ? styles.drawerChipOn
-                        : styles.drawerChipOff,
-                      pressed && styles.drawerChipPressed,
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.plateSwatch,
-                        {
-                          backgroundColor: enabled
-                            ? spec.color.bg
-                            : colors.borderSubtle,
-                          borderColor: enabled
-                            ? spec.color.border
-                            : colors.borderSubtle,
-                        },
-                      ]}
-                    />
-                    <Text
-                      style={[
-                        styles.drawerChipText,
-                        !enabled && styles.drawerChipTextOff,
-                      ]}
-                    >
-                      {plate} {unit}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            {plateSaveError ? (
-              <Text style={[styles.calcFormula, styles.invalidHint]}>
-                {plateSaveError}
-              </Text>
-            ) : null}
-
-            <View style={styles.drawerFooter}>
-              <Text style={ui.meta}>
-                {enabledPlates.length} of {standardPlates.length} enabled
-              </Text>
-              {hasCustomPlates ? (
-                <Pressable
+      {gymPlatesOpen && (
+        <Modal
+          visible
+          transparent
+          statusBarTranslucent
+          animationType="none"
+          onRequestClose={() => setGymPlatesOpen(false)}
+        >
+          <View style={ui.dialogOverlayAnimated}>
+            <AnimatedScrim
+              accessible={false}
+              onPress={() => setGymPlatesOpen(false)}
+            />
+            <AnimatedDialogCard style={[ui.dialog, styles.drawerCard]}>
+              <View style={ui.line}>
+                <View style={styles.drawerTitleGroup}>
+                  <Text accessibilityRole="header" style={ui.title}>
+                    GYM PLATES ({unit.toUpperCase()})
+                  </Text>
+                  <Text style={ui.meta}>
+                    Toggle plates available at your gym
+                  </Text>
+                </View>
+                <PressScale
+                  scaleDown={0.94}
                   accessibilityRole="button"
-                  accessibilityLabel={`Enable all standard ${unit} plates`}
-                  onPress={resetAvailablePlates}
+                  accessibilityLabel="Close Gym Plates"
+                  onPress={() => setGymPlatesOpen(false)}
                   style={({ pressed }) => [
-                    styles.resetBtn,
+                    styles.closeBtn,
                     pressed && ui.cancelPressed,
                   ]}
                 >
-                  <Text style={styles.clearLink}>Reset all</Text>
-                </Pressable>
+                  <X size={20} color={colors.inkSecondary} />
+                </PressScale>
+              </View>
+
+              <View style={styles.drawerGrid}>
+                {standardPlates.map((plate) => {
+                  const enabled = enabledPlateSet.has(plate);
+                  const spec = getPlateVisualSpec(plate, unit);
+                  return (
+                    <Pressable
+                      key={plate}
+                      accessibilityRole="checkbox"
+                      accessibilityLabel={`${plate} ${unit} plate`}
+                      accessibilityState={{ checked: enabled }}
+                      onPress={() => toggleAvailablePlate(plate)}
+                      style={({ pressed }) => [
+                        styles.drawerChip,
+                        enabled
+                          ? styles.drawerChipOn
+                          : styles.drawerChipOff,
+                        pressed && styles.drawerChipPressed,
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.plateSwatch,
+                          {
+                            backgroundColor: enabled
+                              ? spec.color.bg
+                              : colors.borderSubtle,
+                            borderColor: enabled
+                              ? spec.color.border
+                              : colors.borderSubtle,
+                          },
+                        ]}
+                      />
+                      <Text
+                        style={[
+                          styles.drawerChipText,
+                          !enabled && styles.drawerChipTextOff,
+                        ]}
+                      >
+                        {plate} {unit}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {plateSaveError ? (
+                <Text style={[styles.calcFormula, styles.invalidHint]}>
+                  {plateSaveError}
+                </Text>
               ) : null}
-            </View>
+
+              <View style={styles.drawerFooter}>
+                <Text style={ui.meta}>
+                  {enabledPlates.length} of {standardPlates.length} enabled
+                </Text>
+                {hasCustomPlates ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Enable all standard ${unit} plates`}
+                    onPress={resetAvailablePlates}
+                    style={({ pressed }) => [
+                      styles.resetBtn,
+                      pressed && ui.cancelPressed,
+                    ]}
+                  >
+                    <Text style={styles.clearLink}>Reset all</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </AnimatedDialogCard>
           </View>
-        </View>
-      </Modal>
+        </Modal>
+      )}
     </SafeAreaView>
   );
 }
@@ -923,32 +915,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceInteractive,
     borderColor: colors.borderStrong,
   },
-  segMini: {
-    flexDirection: 'row',
-    backgroundColor: colors.surfaceRecessed,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    borderRadius: radii.control,
-    padding: 3,
-    gap: 2,
-  },
-  segPill: {
-    height: 36,
-    paddingHorizontal: 11,
-    borderRadius: radii.input - 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  segPillActive: {
-    backgroundColor: colors.crimsonPrimary,
-  },
-  segPillText: {
-    ...typography.micro,
-    fontSize: 12,
-    color: colors.inkSecondary,
-  },
-  segPillTextActive: {
-    color: colors.inkPrimary,
+  segMiniWrap: {
+    width: 132,
   },
   unitToggle: {
     height: touchTargets.minimum,
