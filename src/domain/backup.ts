@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { MUSCLE_GROUPS, SET_CATEGORIES, type Session } from './types.ts';
 import { BUILTIN_EXERCISES, importedExercise } from './exercises.ts';
 import { uniqueIds } from './history.ts';
+import { MEASUREMENT_SITE_KEYS, validateBodyMeasurement } from './measurements.ts';
 import { validateSetState } from './sessions.ts';
 
 const id = z.string().refine((v) => !!v.trim());
@@ -63,6 +64,14 @@ const routine = z.strictObject({
     )
     .min(1),
 });
+const bodyMeasurementSchema = z.strictObject({
+  id,
+  measuredAt: date,
+  bodyweightKg: z.number().nullable(),
+  bodyFatPercent: z.number().nullable(),
+  measurementsCm: z.partialRecord(z.enum(MEASUREMENT_SITE_KEYS), z.number()),
+  note: z.string(),
+});
 const schema = z.strictObject({
   app: z.literal('Muscle Lab'),
   version: z.literal(2),
@@ -72,12 +81,14 @@ const schema = z.strictObject({
     defaultRestSeconds: positive.max(3600),
     soundEnabled: z.boolean(),
     hapticsEnabled: z.boolean(),
+    showSetDeleteButton: z.boolean().default(false),
   }),
   favoriteExerciseIds: z.array(id),
   deletedBuiltinExerciseIds: z.array(id).default([]),
   restDurations: z.record(id, positive),
   exerciseNotes: z.record(id, z.string().min(1)).default({}),
   sessions: z.array(session),
+  bodyMeasurements: z.array(bodyMeasurementSchema).default([]),
   routines: z.array(routine),
   customExercises: z.array(exercise),
   importKeys: z.array(z.tuple([id, id])).default([]),
@@ -99,6 +110,8 @@ export function validateBackup(raw: unknown): Backup {
   if (data.sessions.filter((s) => s.status === 'in_progress').length > 1)
     throw Error('Only one Active Session is allowed.');
   distinct(data.sessions.map((s) => s.id));
+  distinct(data.bodyMeasurements.map((entry) => entry.id));
+  for (const entry of data.bodyMeasurements) validateBodyMeasurement(entry);
   distinct(data.routines.map((r) => r.id));
   distinct(data.favoriteExerciseIds);
   distinct(data.deletedBuiltinExerciseIds);
@@ -159,6 +172,10 @@ export function validateBackup(raw: unknown): Backup {
   return data;
 }
 
+function csvText(value: string) {
+  return /^[=+@\t\r-]/.test(value) ? "'" + value : value;
+}
+
 export function csvExport(sessions: Session[]) {
   const rows = [
     'Date,Session ID,Duration (Seconds),Exercise ID,Exercise Name,Set Order,Weight,Unit,Reps,Category,Notes',
@@ -171,16 +188,16 @@ export function csvExport(sessions: Session[]) {
         rows.push(
           [
             s.startedAt,
-            s.id,
+            csvText(s.id),
             s.durationSeconds,
-            e.exerciseId,
-            e.exerciseName,
+            csvText(e.exerciseId),
+            csvText(e.exerciseName),
             set.setOrder,
             set.weight,
             e.unit,
             set.reps,
             set.category,
-            [s.note, e.note].filter(Boolean).join('\n'),
+            csvText([s.note, e.note].filter(Boolean).join('\n')),
           ]
             .map((value) => {
               const field = String(value ?? '');

@@ -35,6 +35,61 @@ test('Hypertrophy Lab CSV retains duration, original exercise ID and distinct re
   );
 });
 
+test('legacy dates reject calendar overflow and keep date-only workouts at local midnight', () => {
+  const csv = (day: string) => `Date,Exercise Name,Weight,Reps\n${day},Bench Press,80,8`;
+  for (const day of ['2026-02-30', '2026-02-29T09:00:00+08:00', '31 Feb 2026 07:00',
+    '31 Feb 2026', '2026-2-30', '02/30/2026', '2026-02-28 24:00:00']) {
+    assert.throws(() => planLegacy(csv(day), empty), /Invalid Session date/);
+  }
+  assert.equal(planLegacy(csv('2024-02-29'), empty).sessions[0].startedAt, new Date(2024, 1, 29).toISOString());
+  assert.equal(planLegacy(csv('2/29/2024'), empty).sessions[0].startedAt, new Date(2024, 1, 29).toISOString());
+  assert.equal(planLegacy(csv('29 Feb 2024 07:00'), empty).sessions[0].startedAt, new Date(2024, 1, 29, 7).toISOString());
+});
+
+test('only bodyweight exercises allow blank CSV weights', () => {
+  const csv = (exercise: string, weight: string) =>
+    `Date,Exercise Name,Weight,Reps\n${date},${exercise},${weight},8`;
+  for (const weight of ['', '   ']) {
+    assert.equal(planLegacy(csv('Pull Up', weight), empty).sessions[0].entries[0].sets[0].weight, 0);
+    for (const name of ['Bench Press', 'Unusual Press']) {
+      assert.throws(() => planLegacy(csv(name, weight), empty), { message: 'Missing Set weight in CSV.' });
+    }
+  }
+  assert.equal(planLegacy(csv('Bench Press', ' 0 '), empty).sessions[0].entries[0].sets[0].weight, 0);
+});
+
+test('CSV and v1 deduplicate normalized source names after renames and recognize old ID keys', () => {
+  const logs = [{ exerciseName: 'Unusual Press', sets: [{ weight: 80, reps: 8 }] }];
+  for (const text of [
+    `Date,Exercise Name,Weight,Reps\n${date},Unusual Press,80,8`,
+    JSON.stringify({ version: 1, sessions: [{ date, logs }] }),
+  ]) {
+    const first = planLegacy(text, empty);
+    const legacyKeys = first.importKeys.filter(([key]) => key.includes(':content:'));
+    assert.equal(planLegacy(text, { ...first, importKeys: legacyKeys }).duplicates, 1);
+    first.customExercises[0].name = 'New Name';
+    const again = planLegacy(text.replace('Unusual Press', 'UNUSUAL   press'), first);
+    assert.equal(again.duplicates, 1);
+    assert.deepEqual(again.sessions, []);
+    assert.deepEqual(again.customExercises, []);
+  }
+});
+
+test('CSV guards formula prefixes in all four text columns without changing backup data', () => {
+  const { sessions } = planLegacy(`Date,Exercise Name,Weight,Reps\n${date},Bench Press,80,8`, empty);
+  const [session] = sessions;
+  const [entry] = session.entries;
+  for (const prefix of ['=', '+', '-', '@', '\t', '\r', 'plain']) {
+    const value = prefix + 'a,"b"';
+    session.id = entry.exerciseId = entry.exerciseName = session.note = value;
+    const before = JSON.stringify(sessions);
+    const row = csvRows(csvExport(sessions))[1];
+    for (const i of [1, 3, 4, 10]) assert.equal(row[i], prefix === 'plain' ? value : "'" + value);
+    assert.equal(row[6], '80');
+    assert.equal(JSON.stringify(sessions), before);
+  }
+});
+
 test('v1 rejects incomplete totals and logs linked to another session', () => {
   const session = {
     id: 'A',
@@ -59,7 +114,20 @@ test('v1 rejects incomplete totals and logs linked to another session', () => {
       )
     );
 });
-test('V2 requires the version, valid settings and a single Active Session', () => {
+test('v1 rejects dates and durations outside the backup timestamp range', () => {
+  const logs = [{ exerciseName: 'Squat', sets: [{ weight: 60, reps: 8 }] }];
+  for (const session of [
+    { date, durationSeconds: 300000000000 },
+    { date, durationSeconds: Number.MAX_SAFE_INTEGER },
+    { date: '9999-12-31T23:59:59Z', durationSeconds: 1 },
+    { date: '+010000-01-01T00:00:00Z' },
+  ]) {
+    const text = JSON.stringify({ version: 1, sessions: [{ ...session, logs }] });
+    assert.throws(() => planLegacy(text, empty), /Invalid Session date or duration/);
+  }
+});
+
+test('V2 defaults missing fields and validates settings, sessions and body measurements', () => {
   const data = {
     ...empty,
     app: 'Muscle Lab',
@@ -71,20 +139,53 @@ test('V2 requires the version, valid settings and a single Active Session', () =
     deletedBuiltinExerciseIds: [],
     restDurations: {},
     exerciseNotes: {},
+    bodyMeasurements: [],
   };
   assert.deepEqual(validateBackup(JSON.parse(JSON.stringify(data))), data);
+  const { showSetDeleteButton: _button, ...oldSettings } = DEFAULT_SETTINGS;
+  assert.equal(validateBackup({ ...data, settings: oldSettings }).settings.showSetDeleteButton, false);
+  const settings = { ...oldSettings, showSetDeleteButton: true };
+  assert.deepEqual(validateBackup({ ...data, settings }).settings, settings);
   const {
     deletedBuiltinExerciseIds: _,
     exerciseNotes: _notes,
+    bodyMeasurements: _measurements,
     ...withoutOptional
   } = data;
   assert.deepEqual(
     validateBackup(JSON.parse(JSON.stringify(withoutOptional))),
     data
   );
+  const measurement = {
+    id: 'baseline',
+    measuredAt: date,
+    bodyweightKg: 80,
+    bodyFatPercent: 18,
+    measurementsCm: { chest: 105 },
+    note: '',
+  };
+  const withMeasurement = { ...data, bodyMeasurements: [measurement] };
+  assert.deepEqual(validateBackup(withMeasurement), withMeasurement);
+  assert.throws(
+    () => validateBackup({ ...data, bodyMeasurements: [measurement, measurement] }),
+    /Duplicate IDs/
+  );
+  for (const patch of [
+    { bodyweightKg: 401 },
+    { bodyFatPercent: 1 },
+    { measurementsCm: { waist: 9 } },
+    { measurementsCm: { unknown: 30 } },
+    { bodyweightKg: null, bodyFatPercent: null, measurementsCm: {} },
+    { extra: true },
+  ]) {
+    assert.throws(() =>
+      validateBackup({ ...data, bodyMeasurements: [{ ...measurement, ...patch }] })
+    );
+  }
   for (const bad of [
     { version: 1 },
     { settings: { ...DEFAULT_SETTINGS, hapticsEnabled: 1 } },
+    { settings: { ...DEFAULT_SETTINGS, showSetDeleteButton: 1 } },
     { settings: { ...DEFAULT_SETTINGS, defaultRestSeconds: 3601 } },
     {
       deletedBuiltinExerciseIds: [
