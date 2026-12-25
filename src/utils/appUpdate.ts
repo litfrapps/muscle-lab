@@ -33,10 +33,15 @@ export function getInstalledVersion(): InstalledVersion {
   return { version, versionCode };
 }
 
+const UPDATE_CHECK_TIMEOUT_MS = 15_000;
+
 export async function checkForUpdate(): Promise<UpdateCheckResult> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), UPDATE_CHECK_TIMEOUT_MS);
   try {
     const response = await fetch(`${UPDATE_MANIFEST_URL}?t=${Date.now()}`, {
       cache: 'no-store',
+      signal: controller.signal,
     });
 
     if (response.status === 404) {
@@ -65,6 +70,8 @@ export async function checkForUpdate(): Promise<UpdateCheckResult> {
       status: 'error',
       message: 'Could not reach GitHub. Check your connection.',
     };
+  } finally {
+    clearTimeout(timer);
   }
 }
 

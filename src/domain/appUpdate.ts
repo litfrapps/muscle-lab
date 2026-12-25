@@ -1,9 +1,6 @@
 export const UPDATE_MANIFEST_URL =
   'https://github.com/litfrapps/muscle-lab/releases/latest/download/version.json';
 
-export const DEFAULT_APK_URL =
-  'https://github.com/litfrapps/muscle-lab/releases/latest/download/muscle-lab.apk';
-
 export type UpdateManifest = {
   version: string;
   versionCode: number;
@@ -12,9 +9,18 @@ export type UpdateManifest = {
   notes?: string;
 };
 
-function isValidHttpsUrl(value: string): boolean {
+const ALLOWED_APK_HOST = 'github.com';
+const ALLOWED_APK_PATH_PREFIX = '/litfrapps/muscle-lab/releases/download/';
+
+function isAllowedApkUrl(value: string): boolean {
   try {
-    return new URL(value).protocol === 'https:';
+    const url = new URL(value);
+    return (
+      url.protocol === 'https:' &&
+      url.hostname === ALLOWED_APK_HOST &&
+      url.pathname.startsWith(ALLOWED_APK_PATH_PREFIX) &&
+      url.pathname.endsWith('.apk')
+    );
   } catch {
     return false;
   }
@@ -33,7 +39,7 @@ export function parseUpdateManifest(raw: unknown): UpdateManifest | null {
       : 0;
   const apkUrl = typeof record.apkUrl === 'string' ? record.apkUrl.trim() : '';
 
-  if (!version || versionCode <= 0 || !isValidHttpsUrl(apkUrl)) {
+  if (!version || versionCode <= 0 || !isAllowedApkUrl(apkUrl)) {
     return null;
   }
 

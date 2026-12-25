@@ -64,6 +64,32 @@ test('parseUpdateManifest rejects missing fields, non-https URLs, or invalid ver
     }),
     null
   );
+  assert.equal(
+    parseUpdateManifest({
+      version: '1.0.1',
+      versionCode: 220123456,
+      apkUrl: 'https://evil.example/muscle-lab.apk',
+    }),
+    null
+  );
+  assert.equal(
+    parseUpdateManifest({
+      version: '1.0.1',
+      versionCode: 220123456,
+      apkUrl:
+        'https://github.com/other-org/muscle-lab/releases/download/v1.0.1/muscle-lab.apk',
+    }),
+    null
+  );
+  assert.equal(
+    parseUpdateManifest({
+      version: '1.0.1',
+      versionCode: 220123456,
+      apkUrl:
+        'https://github.com/litfrapps/muscle-lab/releases/download/v1.0.1/not-an-apk.zip',
+    }),
+    null
+  );
 });
 
 test('isUpdateAvailable compares integer build numbers', () => {
