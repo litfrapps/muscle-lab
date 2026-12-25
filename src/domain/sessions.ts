@@ -33,11 +33,6 @@ export function parseRepsInput(raw: string): ParsedNumberInput {
   return { kind: 'valid', value };
 }
 
-export function nextSetCategory(current: SetCategory): SetCategory {
-  const index = SET_CATEGORIES.indexOf(current);
-  return SET_CATEGORIES[(index + 1) % SET_CATEGORIES.length];
-}
-
 function isValidSetCategory(value: unknown): value is SetCategory {
   return typeof value === 'string' && SET_CATEGORY_SET.has(value);
 }
@@ -74,6 +69,7 @@ export function validateSettingsUpdate(
     defaultRestSeconds,
     soundEnabled: patch.soundEnabled ?? current.soundEnabled,
     hapticsEnabled: patch.hapticsEnabled ?? current.hapticsEnabled,
+    showSetDeleteButton: patch.showSetDeleteButton ?? current.showSetDeleteButton,
   };
 }
 
@@ -117,6 +113,17 @@ export function formatElapsedDuration(totalSeconds: number): string {
     return `${hours}:${mm}:${ss}`;
   }
   return `${mm}:${ss}`;
+}
+
+export function formatCompactDuration(totalSeconds: number): string {
+  const safeSeconds = Math.max(0, Math.floor(totalSeconds));
+  if (safeSeconds === 0) return '0m';
+  const totalMinutes = Math.round(safeSeconds / 60);
+  if (totalMinutes === 0) return '< 1m';
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours === 0) return `${minutes}m`;
+  return minutes === 0 ? `${hours}h` : `${hours}h ${minutes}m`;
 }
 
 export function getElapsedSeconds(startedAtIso: string, nowMs: number = Date.now()): number {

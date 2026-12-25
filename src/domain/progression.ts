@@ -10,14 +10,19 @@ export function calculateE1RM(weight: number, reps: number) {
   return reps === 1 ? weight : Math.round(weight * (1 + reps / 30) * 10) / 10;
 }
 
-export function convertWeight(
+export function convertWeightExact(
   weight: number,
   from: WeightUnit,
   to: WeightUnit
-) {
+): number {
   if (!(weight > 0)) return 0;
   if (from === to) return weight;
-  return Math.round(weight * (from === 'kg' ? 2.20462 : 0.453592) * 10) / 10;
+  return weight * (from === 'kg' ? 2.20462262185 : 0.45359237);
+}
+
+export function convertWeight(weight: number, from: WeightUnit, to: WeightUnit) {
+  const converted = convertWeightExact(weight, from, to);
+  return from === to ? converted : Math.round(converted * 10) / 10;
 }
 
 export type CompletedSet = SessionSet & { weight: number; reps: number };

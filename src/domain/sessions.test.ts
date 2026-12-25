@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  formatCompactDuration,
   formatElapsedDuration,
   getElapsedSeconds,
-  nextSetCategory,
   parseRepsInput,
   parseWeightInput,
   summarizeCompletedSession,
@@ -42,13 +42,6 @@ test('parseRepsInput accepts positive safe integers only', () => {
   }
 });
 
-test('nextSetCategory cycles through all four categories', () => {
-  assert.equal(nextSetCategory('working'), 'warmup');
-  assert.equal(nextSetCategory('warmup'), 'failure');
-  assert.equal(nextSetCategory('failure'), 'dropset');
-  assert.equal(nextSetCategory('dropset'), 'working');
-});
-
 const validSet = { weight: 62.5, reps: 8, category: 'working', completed: true } as const;
 
 test('validateSetState allows placeholders and explicit zero load but requires both values on completion', () => {
@@ -82,6 +75,15 @@ test('formatElapsedDuration pads minutes and seconds, adds hours, and clamps neg
     [3600, '1:00:00'], [3661, '1:01:01'], [-1, '00:00'],
   ] as const) {
     assert.equal(formatElapsedDuration(seconds), elapsed, String(seconds));
+  }
+});
+
+test('formatCompactDuration formats hours and rounded minutes and clamps negatives', () => {
+  for (const [seconds, label] of [
+    [-5, '0m'], [0, '0m'], [29, '< 1m'], [30, '1m'],
+    [3252, '54m'], [3600, '1h'], [13320, '3h 42m'],
+  ] as const) {
+    assert.equal(formatCompactDuration(seconds), label, String(seconds));
   }
 });
 

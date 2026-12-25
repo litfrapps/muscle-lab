@@ -171,7 +171,7 @@ function damerauLevenshtein(a: string, b: string): number {
   return dp[m][n];
 }
 
-export interface SearchableExercise {
+interface SearchableExercise {
   name?: string;
   primaryMuscle?: string;
   secondaryMuscles?: readonly string[];
@@ -243,7 +243,7 @@ export function isBodyweightExercise(
   );
 }
 
-export interface ExerciseFilterOptions {
+interface ExerciseFilterOptions {
   query?: string;
   muscleGroup?: MuscleGroup | null;
   equipmentIds?: readonly string[];

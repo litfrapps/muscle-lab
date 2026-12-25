@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   calculateE1RM,
   convertWeight,
+  convertWeightExact,
   exerciseHistory,
   ghostValue,
   personalRecords,
@@ -47,6 +48,9 @@ test('Epley and unit rounding preserve singles and same-unit precision', () => {
   assert.equal(convertWeight(100, 'kg', 'lbs'), 220.5);
   assert.equal(convertWeight(225, 'lbs', 'kg'), 102.1);
   assert.equal(convertWeight(71.25, 'kg', 'kg'), 71.25);
+  assert.equal(convertWeightExact(1, 'lbs', 'kg'), 0.45359237);
+  assert.equal(convertWeightExact(1, 'kg', 'lbs'), 2.20462262185);
+  assert.equal(convertWeightExact(NaN, 'kg', 'kg'), 0);
 });
 
 test('Ghost Values use the last matching entry of newest Completed Session, without filling gaps', () => {

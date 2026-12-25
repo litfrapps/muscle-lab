@@ -11,6 +11,14 @@ export function historyCatalog(exercises: Exercise[], sessions: Session[]) {
   return exercises.filter((e) => !e.archivedAt || used.has(e.id));
 }
 
+export function compareSessionsChronologically(a: Session, b: Session) {
+  return (
+    Date.parse(a.completedAt ?? a.startedAt) -
+      Date.parse(b.completedAt ?? b.startedAt) ||
+    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  );
+}
+
 export function series(
   sessions: Session[],
   exerciseId: string,
@@ -25,10 +33,7 @@ export function series(
       if (!entries.some((e) => e.sets.some(qualifies))) return [];
       return [{ session, ...previousBest(entries, unit) }];
     })
-    .sort(
-      (a, b) =>
-        Date.parse(a.session.startedAt) - Date.parse(b.session.startedAt)
-    );
+    .sort((a, b) => compareSessionsChronologically(a.session, b.session));
 }
 
 export function editHistory(

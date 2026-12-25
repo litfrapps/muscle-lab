@@ -23,6 +23,7 @@ export interface AppSettings {
   defaultRestSeconds: number;
   soundEnabled: boolean;
   hapticsEnabled: boolean;
+  showSetDeleteButton: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -30,6 +31,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultRestSeconds: 120,
   soundEnabled: true,
   hapticsEnabled: true,
+  showSetDeleteButton: false,
 };
 
 export interface Exercise {
