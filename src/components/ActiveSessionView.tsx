@@ -28,6 +28,7 @@ import { SurfaceCard } from '@/components/ScreenShell';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { useRepository } from '@/data/RepositoryProvider';
 import { isBodyweightExercise } from '@/domain/exercises';
+import { shouldAutoStartRest } from '@/domain/rest';
 import {
   formatElapsedDuration,
   getElapsedSeconds,
@@ -437,7 +438,10 @@ export function ActiveSessionView({
                 }
               : prev
           );
-          if (patch.completed) {
+          if (
+            patch.completed &&
+            shouldAutoStartRest(settings.autoStartRestMode, updated.category)
+          ) {
             const entry = session.entries.find(
               (e) => e.id === updated.exerciseEntryId
             );
@@ -448,6 +452,7 @@ export function ActiveSessionView({
                 seconds:
                   rest.durations[entry.exerciseId] ??
                   settings.defaultRestSeconds,
+                remember: false,
               });
           }
           if (achievedPR) {

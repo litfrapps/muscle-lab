@@ -24,6 +24,7 @@ import {
   FileSpreadsheet,
   FileUp,
   Minus,
+  Play,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -57,6 +58,7 @@ import type { ImportPlan } from '@/domain/csv-import';
 import { formatElapsedDuration } from '@/domain/sessions';
 import type {
   AppSettings,
+  AutoStartRestMode,
   Exercise,
   MeasurementUnit,
   WeightUnit,
@@ -91,6 +93,15 @@ const MEASUREMENT_UNIT_OPTIONS: readonly {
 }[] = [
   { value: 'cm', label: 'CM' },
   { value: 'in', label: 'IN' },
+];
+
+const AUTO_REST_OPTIONS: readonly {
+  value: AutoStartRestMode;
+  label: string;
+}[] = [
+  { value: 'all', label: 'All sets' },
+  { value: 'working_only', label: 'Skip warmups' },
+  { value: 'manual', label: 'Manual' },
 ];
 
 type SetDeleteMode = 'swipe' | 'button';
@@ -574,6 +585,25 @@ export default function SettingsScreen() {
               );
             })}
           </View>
+        </View>
+
+        <View style={[styles.restRow, styles.hairlineTop]}>
+          <View style={styles.prefLabelGroup}>
+            <Play color={colors.inkSecondary} size={16} strokeWidth={1.9} />
+            <Text style={styles.rowTitle} numberOfLines={1}>
+              Auto-start rest
+            </Text>
+          </View>
+          <CompactSegment
+            disabled={busy}
+            value={settings.autoStartRestMode}
+            onChange={(mode) => {
+              if (mode !== settings.autoStartRestMode) {
+                update({ autoStartRestMode: mode });
+              }
+            }}
+            options={AUTO_REST_OPTIONS}
+          />
         </View>
 
         <PreferenceRow

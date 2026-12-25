@@ -1,6 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { remaining, transition } from './rest.ts';
+import { remaining, shouldAutoStartRest, transition } from './rest.ts';
+import { SET_CATEGORIES } from './types.ts';
+
+test('automatic rest includes failure and dropsets but can exclude warmups or all sets', () => {
+  for (const category of SET_CATEGORIES) {
+    assert.equal(shouldAutoStartRest('all', category), true);
+    assert.equal(shouldAutoStartRest('working_only', category), category !== 'warmup');
+    assert.equal(shouldAutoStartRest('manual', category), false);
+  }
+});
+
 test('Rest Timer uses a deadline, replaces alerts and cancels on every exit', () => {
   const start = transition(
     null,

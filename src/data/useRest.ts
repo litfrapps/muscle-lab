@@ -43,7 +43,9 @@ export function useRest(settings: AppSettings) {
       setTimer(next);
       setMessage('');
       try {
-        const remember = action.type === 'start' || action.type === 'reset';
+        const remember =
+          (action.type === 'start' || action.type === 'reset') &&
+          action.remember !== false;
         const saving = repository.setRestTimer(next, remember);
         if (intent !== 'schedule') void cancelAlert(old);
         await saving;

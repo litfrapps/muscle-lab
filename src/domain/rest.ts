@@ -1,3 +1,9 @@
+import type { AutoStartRestMode, SetCategory } from './types.ts';
+
+export function shouldAutoStartRest(mode: AutoStartRestMode, category: SetCategory): boolean {
+  return mode === 'all' || (mode === 'working_only' && category !== 'warmup');
+}
+
 export interface RestTimer {
   entryId: string;
   endTime: number;
@@ -6,7 +12,7 @@ export interface RestTimer {
 }
 
 export type RestAction =
-  | { type: 'start' | 'reset'; entryId: string; seconds: number }
+  | { type: 'start' | 'reset'; entryId: string; seconds: number; remember?: boolean }
   | { type: 'extend' }
   | { type: 'skip' | 'expire' | 'finish' | 'discard' };
 
