@@ -1,5 +1,5 @@
 import type { Exercise, Session, WeightUnit } from './types.ts';
-import { validateSetState } from './sessions.ts';
+import { normalizeSessionName, validateSetState } from './sessions.ts';
 import { previousBest, qualifies } from './progression.ts';
 
 export function historyCatalog(exercises: Exercise[], sessions: Session[]) {
@@ -65,7 +65,12 @@ export function editHistory(
       }),
     };
   });
-  return { ...current, note: edited.note, entries };
+  return {
+    ...current,
+    note: edited.note,
+    routineName: normalizeSessionName(edited.routineName),
+    entries,
+  };
 }
 
 export function uniqueIds(sessions: Session[]) {

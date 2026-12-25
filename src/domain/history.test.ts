@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { series, historyCatalog } from './history.ts';
+import { editHistory, series, historyCatalog } from './history.ts';
 import { BUILTIN_EXERCISES } from './exercises.ts';
 import type { Session } from './types.ts';
 test('Progress keeps archived history and aggregates repeated entries in one unit', () => {
@@ -42,4 +42,13 @@ test('Progress keeps archived history and aggregates repeated entries in one uni
   assert.deepEqual(series([session], ex.id, 'kg'), [
     { session, weight: 49.9, reps: 10, e1rm: 60.5 },
   ]);
+  assert.equal(
+    editHistory(session, { ...session, routineName: '  Chest & Tris  ' })
+      .routineName,
+    'Chest & Tris'
+  );
+  assert.equal(
+    editHistory(session, { ...session, routineName: '   ' }).routineName,
+    null
+  );
 });

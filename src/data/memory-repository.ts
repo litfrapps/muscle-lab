@@ -17,6 +17,7 @@ import {
   validateCustomExerciseInput,
 } from '../domain/exercises.ts';
 import {
+  normalizeSessionName,
   validateSetState,
   validateSettingsUpdate,
   validateWeightUnit,
@@ -483,6 +484,17 @@ export function createMemoryRepository(
         );
       sessions.set(created.id, created);
       return cloneSession(created);
+    },
+
+    async updateActiveSessionName(sessionId: string, name: string | null) {
+      const session = sessions.get(sessionId);
+      if (!session) {
+        throw new Error(`Session not found: ${sessionId}`);
+      }
+      requireActive(session);
+      const normalized = normalizeSessionName(name);
+      session.routineName = normalized;
+      return normalized;
     },
 
     async updateExerciseEntryNote(entryId: string, note: string) {

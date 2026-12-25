@@ -4,12 +4,15 @@ import {
   formatCompactDuration,
   formatElapsedDuration,
   getElapsedSeconds,
+  normalizeSessionName,
   parseRepsInput,
   parseWeightInput,
+  sessionAutoTitle,
+  sessionDisplayTitle,
   summarizeCompletedSession,
   validateSetState,
 } from './sessions.ts';
-import type { Session, SetCategory } from './types.ts';
+import type { MuscleGroup, Session, SetCategory } from './types.ts';
 
 test('parseWeightInput accepts nonnegative weights and rejects unfinished or invalid input', () => {
   for (const raw of ['', ' \t\n']) {
@@ -146,4 +149,130 @@ test('summarizeCompletedSession counts only completed Sets across Exercise Entri
     warmupSets: 0,
     durationSeconds: 0,
   });
+});
+
+test('sessionAutoTitle and sessionDisplayTitle rank primary muscles and honor custom names', () => {
+  const catalog = new Map<string, { primaryMuscle: MuscleGroup }>([
+    ['bench', { primaryMuscle: 'Chest' }],
+    ['db-bench', { primaryMuscle: 'Chest' }],
+    ['hip-thrust', { primaryMuscle: 'Glutes' }],
+    ['ohp', { primaryMuscle: 'Shoulders' }],
+    ['triceps', { primaryMuscle: 'Triceps' }],
+    ['squat', { primaryMuscle: 'Quads' }],
+  ]);
+
+  const makeEntry = (
+    exerciseId: string,
+    sets: readonly (readonly [SetCategory, boolean])[]
+  ) => ({
+    id: `entry-${exerciseId}`,
+    sessionId: 's1',
+    exerciseId,
+    exerciseName: exerciseId,
+    unit: 'kg' as const,
+    entryOrder: 0,
+    sets: sets.map(([category, completed], i) => ({
+      ...validSet,
+      id: `${exerciseId}-${i}`,
+      exerciseEntryId: `entry-${exerciseId}`,
+      setOrder: i + 1,
+      category,
+      completed,
+    })),
+  });
+
+  // Explicit routine/custom name wins and trims; blank falls back to auto-title.
+  assert.equal(normalizeSessionName('  Arm Pump  '), 'Arm Pump');
+  assert.equal(normalizeSessionName('   '), null);
+  assert.equal(
+    sessionDisplayTitle(
+      { routineName: '  Upper B  ', entries: [makeEntry('bench', [['working', true]])] },
+      catalog
+    ),
+    'Upper B'
+  );
+  assert.equal(
+    sessionDisplayTitle(
+      { routineName: '   ', entries: [makeEntry('bench', [['working', true]])] },
+      catalog
+    ),
+    'Chest Session'
+  );
+
+  // Ranks by qualifying completed sets (Chest: 2, Glutes: 1) -> Chest & Glutes.
+  assert.equal(
+    sessionAutoTitle(
+      {
+        entries: [
+          makeEntry('hip-thrust', [['working', true]]),
+          makeEntry('bench', [['working', true]]),
+          makeEntry('db-bench', [['working', true]]),
+        ],
+      },
+      catalog
+    ),
+    'Chest & Glutes'
+  );
+
+  // Ties preserve entry order.
+  assert.equal(
+    sessionAutoTitle(
+      {
+        entries: [
+          makeEntry('ohp', [['working', true]]),
+          makeEntry('bench', [['working', true]]),
+          makeEntry('triceps', [['working', true]]),
+        ],
+      },
+      catalog
+    ),
+    'Shoulders, Chest & Triceps'
+  );
+
+  // 4+ distinct primary muscles collapse to Full Body.
+  assert.equal(
+    sessionAutoTitle(
+      {
+        entries: [
+          makeEntry('bench', [['working', true]]),
+          makeEntry('hip-thrust', [['working', true]]),
+          makeEntry('ohp', [['working', true]]),
+          makeEntry('squat', [['working', true]]),
+        ],
+      },
+      catalog
+    ),
+    'Full Body'
+  );
+
+  // Warmup-only falls back to completed sets; uncompleted active session falls back to entries.
+  assert.equal(
+    sessionAutoTitle(
+      { entries: [makeEntry('bench', [['warmup', true]])] },
+      catalog
+    ),
+    'Chest Session'
+  );
+  assert.equal(
+    sessionAutoTitle(
+      {
+        entries: [
+          makeEntry('bench', [['working', false]]),
+          makeEntry('hip-thrust', [['working', false]]),
+        ],
+      },
+      catalog
+    ),
+    'Chest & Glutes'
+  );
+
+  // Empty or unmapped catalog entries fall back to Quick Session.
+  assert.equal(sessionAutoTitle({ entries: [] }, catalog), 'Quick Session');
+  assert.equal(
+    sessionAutoTitle(
+      { entries: [makeEntry('unknown', [['working', true]])] },
+      catalog
+    ),
+    'Quick Session'
+  );
 });

@@ -3,7 +3,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useCatalog } from '@/data/useCatalog';
 import { Action, ui } from '@/components/Controls';
 import { MuscleCoverage } from '@/components/MuscleCoverage';
-import { MUSCLE_GROUPS, type Session } from '@/domain/types';
+import { MUSCLE_GROUPS, type Exercise, type Session } from '@/domain/types';
 import {
   weekSessions,
   weeklyStats,
@@ -13,6 +13,7 @@ import {
 import {
   formatCompactDuration,
   formatElapsedDuration,
+  sessionDisplayTitle,
   summarizeCompletedSession,
 } from '@/domain/sessions';
 import {
@@ -116,23 +117,17 @@ function WeeklyStat({
   );
 }
 
-function sessionDisplayTitle(session: Session): string {
-  return (
-    session.routineName ||
-    session.entries.map((entry) => entry.exerciseName).join(' · ') ||
-    'Workout'
-  );
-}
-
 function WorkoutSummary({
   session,
+  catalog,
   divided = true,
 }: {
   session: Session;
+  catalog: ReadonlyMap<string, Exercise>;
   divided?: boolean;
 }) {
   const { completedSets } = summarizeCompletedSession(session);
-  const title = sessionDisplayTitle(session);
+  const title = sessionDisplayTitle(session, catalog);
   const duration =
     session.durationSeconds === null
       ? null
@@ -300,7 +295,7 @@ export default function HomeScreen() {
               week
             </Text>
             {week.length ? (
-              week.map((s) => <WorkoutSummary key={s.id} session={s} />)
+              week.map((s) => <WorkoutSummary key={s.id} session={s} catalog={catalog} />)
             ) : (
               <Text style={ui.meta}>
                 No workouts logged Monday through Sunday yet.
@@ -349,7 +344,7 @@ export default function HomeScreen() {
                   <View key={s.id} style={[ui.line, styles.breakdownRow]}>
                     <View style={styles.breakdownName}>
                       <Text style={ui.label} numberOfLines={2}>
-                        {sessionDisplayTitle(s)}
+                        {sessionDisplayTitle(s, catalog)}
                       </Text>
                       <Text style={ui.meta}>
                         {new Date(s.startedAt).toLocaleDateString(undefined, {
@@ -414,7 +409,7 @@ export default function HomeScreen() {
           <SectionRail title="Recent Completed Sessions" />
           <SurfaceCard>
             {completedSessions.slice(0, 5).map((s, i) => (
-              <WorkoutSummary key={s.id} session={s} divided={i > 0} />
+              <WorkoutSummary key={s.id} session={s} catalog={catalog} divided={i > 0} />
             ))}
           </SurfaceCard>
         </>

@@ -9,6 +9,25 @@
 
 **Verified.** `npm run type-check`, `npm run lint`, and `npm test` passed. Manual browser reload on `npm run web` remains for the user.
 
+## 2026-12-25 — Muscle-based auto-titles and optional renaming for Sessions
+
+**User request.** Replace the long exercise-name list shown on non-Routine Completed Sessions with a concise Primary Muscle auto-title and add optional Session renaming.
+
+**User preferences.**
+- Auto-title freestyle Sessions from Primary Muscles trained (`<Muscle> Session`, `<A> & <B>`, `<A>, <B> & <C>`, `Full Body` for 4+ muscles, or `Quick Session` when empty/unmapped), while keeping explicit Routine or custom names when set.
+- Allow optional renaming of Sessions, with blank input reverting to the auto-title.
+
+**Implemented.**
+- Added `normalizeSessionName`, `sessionAutoTitle`, and `sessionDisplayTitle` in `src/domain/sessions.ts` (ranking Primary Muscles by qualifying completed sets, falling back to completed sets then entries for in-progress Sessions).
+- Updated `editHistory` (`src/domain/history.ts`) and `editCompletedSession` (`src/data/sqlite-repository.ts`) to persist normalized `routineName`, and added `updateActiveSessionName` (guarded by `status === 'in_progress'`) across `src/data/types.ts`, `src/data/sqlite-repository.ts`, and `src/data/memory-repository.ts`.
+- Added `RenameSessionDialog` in `src/components/Controls.tsx` matching `ConfirmDialog`/`AlertDialog` (neutral charcoal surface, solid crimson `Save`, `withinModal` support, placeholder previewing the auto-title).
+- Wired `sessionDisplayTitle` and rename controls across `src/components/ActiveSessionView.tsx` (tappable title + pencil in sticky header), `src/components/SessionDetail.tsx` (quick rename in view mode + title input in edit mode + updated `SaveRoutine` prop), `src/app/(tabs)/index.tsx` (tappable `Recent Completed Sessions` opening `SessionDetail` + weekly popup), and `src/components/analytics/AnalyticsHistory.tsx`.
+- Added unit and repository contract tests in `src/domain/sessions.test.ts`, `src/domain/history.test.ts`, and `src/data/repository.contract.test.ts`.
+
+**Implementation choices.** Reused the existing nullable `sessions.routine_name` column (`Session.routineName`) so no SQLite migration or Native Backup v2 schema change is required, and renamed Sessions automatically carry their title into `SaveRoutine` and Analytics History filters.
+
+**Verified.** `npm run type-check`, ESLint on all touched files, and `npm test` (157/157 tests) passed (a pre-existing `react-hooks/set-state-in-effect` lint error in unrelated `src/app/settings.tsx:433` remains untouched). Visual inspection on web and physical Android testing remain manual.
+
 ## 2026-12-25 — Remove Hypertrophy Lab v1 migration and rename to CSV Import
 
 **User request.** Remove everything related to migrating from `hypertrophy-lab` v1 before making Muscle Lab public, since the author was the only user of v1.

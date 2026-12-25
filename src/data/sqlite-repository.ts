@@ -17,6 +17,7 @@ import {
   validateCustomExerciseInput,
 } from '../domain/exercises.ts';
 import {
+  normalizeSessionName,
   validateSetState,
   validateSettingsUpdate,
   validateWeightUnit,
@@ -871,8 +872,9 @@ export function createSqliteRepository(
         );
         await removeEntries(txn, session.id);
         await insertEntries(txn, next.entries);
-        await txn.run('UPDATE sessions SET note=? WHERE id=?', [
-          session.note,
+        await txn.run('UPDATE sessions SET note=?, routine_name=? WHERE id=?', [
+          next.note,
+          next.routineName,
           session.id,
         ]);
         return next;
@@ -941,6 +943,19 @@ export function createSqliteRepository(
           entries,
         };
       });
+    },
+
+    async updateActiveSessionName(sessionId: string, name: string | null) {
+      await ensureInit();
+      const normalized = normalizeSessionName(name);
+      await executor.withTransaction(async (txn) => {
+        await requireActiveSession(txn, sessionId);
+        await txn.run('UPDATE sessions SET routine_name = ? WHERE id = ?;', [
+          normalized,
+          sessionId,
+        ]);
+      });
+      return normalized;
     },
 
     async updateExerciseEntryNote(entryId: string, note: string) {

@@ -1,5 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Keyboard, TextInput, Text, View } from 'react-native';
+import {
+  Keyboard,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { Pencil } from 'lucide-react-native';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { useRepository } from '@/data/RepositoryProvider';
 import type {
@@ -8,10 +16,22 @@ import type {
   ExerciseEntry,
   SessionSet,
 } from '@/domain/types';
-import { formatElapsedDuration } from '@/domain/sessions';
-import { colors } from '@/theme/tokens';
-import { Action, AlertDialog, ConfirmDialog, ui, Sheet } from './Controls';
-import { triggerWarningHaptic } from '@/utils/haptics';
+import {
+  formatElapsedDuration,
+  normalizeSessionName,
+  sessionAutoTitle,
+  sessionDisplayTitle,
+} from '@/domain/sessions';
+import { colors, spacing, touchTargets } from '@/theme/tokens';
+import {
+  Action,
+  AlertDialog,
+  ConfirmDialog,
+  RenameSessionDialog,
+  ui,
+  Sheet,
+} from './Controls';
+import { triggerLightHaptic, triggerWarningHaptic } from '@/utils/haptics';
 import { SaveRoutine } from './Routines';
 import { SetRow } from './SetRow';
 import { ExercisePickerModal } from './ExercisePickerModal';
@@ -43,8 +63,14 @@ export function SessionDetail({
   const [editing, setEditing] = useState(false);
   const [deleting, confirm] = useState(false);
   const [picker, pick] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [savingName, setSavingName] = useState(false);
+  const [renameError, setRenameError] = useState('');
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
   const [error, setError] = useState('');
+
+  const autoTitle = sessionAutoTitle(draft, catalog);
+  const displayTitle = sessionDisplayTitle(draft, catalog);
 
   useEffect(() => {
     let active = true;
@@ -75,6 +101,28 @@ export function SessionDetail({
       Keyboard.dismiss();
       triggerWarningHaptic(settings.hapticsEnabled);
       setError(e instanceof Error ? e.message : 'Unable to update Session.');
+    }
+  }
+  async function handleQuickRename(nextName: string) {
+    if (savingName) return;
+    setSavingName(true);
+    setRenameError('');
+    try {
+      const saved = await repository.editCompletedSession({
+        ...draft,
+        routineName: normalizeSessionName(nextName),
+      });
+      edit(saved);
+      await refreshActiveSession();
+      setRenaming(false);
+      triggerLightHaptic(settings.hapticsEnabled);
+    } catch (e) {
+      triggerWarningHaptic(settings.hapticsEnabled);
+      setRenameError(
+        e instanceof Error ? e.message : 'Unable to rename Session.'
+      );
+    } finally {
+      setSavingName(false);
     }
   }
   if (picker)
@@ -129,24 +177,80 @@ export function SessionDetail({
   return (
     <Sheet
       title={editing ? 'Edit Session' : 'Completed Session'}
-      close={error ? () => setError('') : close}
+      close={
+        error
+          ? () => setError('')
+          : renaming
+            ? () => {
+                if (!savingName) {
+                  setRenameError('');
+                  setRenaming(false);
+                }
+              }
+            : close
+      }
       overlay={
-        <AlertDialog
-          withinModal
-          visible={Boolean(error)}
-          title="Can't Save Session"
-          message={error}
-          onDismiss={() => setError('')}
-        />
+        <>
+          <RenameSessionDialog
+            withinModal
+            visible={renaming}
+            initialValue={draft.routineName ?? ''}
+            autoTitle={autoTitle}
+            error={renameError || undefined}
+            saving={savingName}
+            onCancel={() => {
+              setRenameError('');
+              setRenaming(false);
+            }}
+            onSave={(value) => void handleQuickRename(value)}
+          />
+          <AlertDialog
+            withinModal
+            visible={Boolean(error)}
+            title="Can't Save Session"
+            message={error}
+            onDismiss={() => setError('')}
+          />
+        </>
       }
     >
-      <Text style={ui.label}>
+      <Text style={ui.meta}>
         {new Date(session.startedAt).toLocaleString()}
         {session.durationSeconds !== null
           ? ` · ${formatElapsedDuration(session.durationSeconds)}`
           : ''}
       </Text>
-      <Text style={ui.body}>{session.routineName || 'No source Routine'}</Text>
+      {editing ? (
+        <View style={styles.titleField}>
+          <Text style={ui.meta}>Session title (blank uses {autoTitle})</Text>
+          <TextInput
+            accessibilityLabel="Session title"
+            maxLength={80}
+            placeholder={autoTitle}
+            placeholderTextColor={colors.inkMuted}
+            style={ui.input}
+            value={draft.routineName ?? ''}
+            onChangeText={(routineName) => edit({ ...draft, routineName })}
+          />
+        </View>
+      ) : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Rename session, currently ${displayTitle}`}
+          hitSlop={6}
+          onPress={() => {
+            setRenameError('');
+            setRenaming(true);
+          }}
+          style={({ pressed }) => [
+            styles.titleRow,
+            pressed && styles.titleRowPressed,
+          ]}
+        >
+          <Text style={[ui.label, styles.titleText]}>{displayTitle}</Text>
+          <Pencil color={colors.inkMuted} size={14} strokeWidth={2} />
+        </Pressable>
+      )}
       {entries.map((entry) => (
         <View key={entry.id} style={ui.stack}>
           <Text style={ui.label}>
@@ -239,7 +343,7 @@ export function SessionDetail({
             primary
             onPress={() => setEditing(true)}
           />
-          <SaveRoutine session={session} />
+          <SaveRoutine session={draft} />
           <Action
             label="Delete Session"
             onPress={() => {
@@ -253,3 +357,23 @@ export function SessionDetail({
     </Sheet>
   );
 }
+
+const styles = StyleSheet.create({
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    minHeight: touchTargets.minimum,
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+  },
+  titleRowPressed: {
+    opacity: 0.72,
+  },
+  titleText: {
+    flexShrink: 1,
+  },
+  titleField: {
+    gap: spacing.xs,
+  },
+});

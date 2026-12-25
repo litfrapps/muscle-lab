@@ -280,6 +280,7 @@ function repositoryContract(
       const before = await repo.exportBackup();
       const setId = bench.sets[0].id;
       for (const edit of [
+        () => repo.updateActiveSessionName(id, 'Late title'),
         () => repo.updateExerciseEntryNote(bench.id, 'Late note'),
         () => repo.addExerciseEntry(id, benchPress),
         () => repo.removeExerciseEntry(bench.id),
@@ -300,6 +301,13 @@ function repositoryContract(
     test('Completed Session edits are atomic and deletion removes children without touching the Active Session', async (context) => {
       const repo = createRepository(context);
       const s = await repo.startActiveSession();
+      assert.equal(
+        await repo.updateActiveSessionName(s.id, '  Chest Focus  '),
+        'Chest Focus'
+      );
+      assert.equal((await repo.getActiveSession())?.routineName, 'Chest Focus');
+      assert.equal(await repo.updateActiveSessionName(s.id, '   '), null);
+      assert.equal((await repo.getActiveSession())?.routineName, null);
       const entry = await repo.addExerciseEntry(s.id, benchPress);
       const id = entry.sets[0].id;
       await repo.updateSet(id, { weight: 90, reps: 3, completed: true });
@@ -310,10 +318,12 @@ function repositoryContract(
       assert.deepEqual(await repo.listCompletedSessions(), [old]);
       old.entries[0].sets[0].reps = 12;
       old.entries[0].note = 'Corrected';
-      await repo.editCompletedSession(old);
+      old.routineName = 'Bench Day';
+      await repo.editCompletedSession({ ...old, routineName: '  Bench Day  ' });
       assert.deepEqual(await repo.listCompletedSessions(), [old]);
       old.entries[0].note = '';
-      await repo.editCompletedSession(old);
+      old.routineName = null;
+      await repo.editCompletedSession({ ...old, routineName: '   ' });
       delete old.entries[0].note;
       assert.deepEqual(await repo.listCompletedSessions(), [old]);
       await repo.deleteCompletedSession(old.id);

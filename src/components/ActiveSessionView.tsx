@@ -10,8 +10,12 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Plus, Trash2 } from 'lucide-react-native';
-import { AlertDialog, ConfirmDialog } from '@/components/Controls';
+import { Pencil, Plus, Trash2 } from 'lucide-react-native';
+import {
+  AlertDialog,
+  ConfirmDialog,
+  RenameSessionDialog,
+} from '@/components/Controls';
 import { ExerciseEntryCard } from '@/components/ExerciseEntryCard';
 import { ExercisePickerModal } from '@/components/ExercisePickerModal';
 import { SaveRoutine } from '@/components/Routines';
@@ -19,7 +23,12 @@ import { SurfaceCard } from '@/components/ScreenShell';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { useRepository } from '@/data/RepositoryProvider';
 import { isBodyweightExercise } from '@/domain/exercises';
-import { formatElapsedDuration, getElapsedSeconds } from '@/domain/sessions';
+import {
+  formatElapsedDuration,
+  getElapsedSeconds,
+  sessionAutoTitle,
+  sessionDisplayTitle,
+} from '@/domain/sessions';
 import type {
   CustomExerciseInput,
   Exercise,
@@ -73,6 +82,9 @@ export function ActiveSessionView({
 
   const [pickerVisible, setPickerVisible] = useState(false);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [savingName, setSavingName] = useState(false);
+  const [renameError, setRenameError] = useState('');
   const [alert, setAlert] = useState<{ title: string; message: string } | null>(
     null
   );
@@ -564,6 +576,35 @@ export function ActiveSessionView({
     }
   }
 
+  const autoTitle = sessionAutoTitle(session, exerciseById);
+  const displayTitle = sessionDisplayTitle(session, exerciseById);
+
+  async function handleSaveSessionName(nextName: string) {
+    if (finalizingRef.current || savingName) return;
+    setSavingName(true);
+    setRenameError('');
+    try {
+      const normalized = await repository.updateActiveSessionName(
+        sessionId,
+        nextName
+      );
+      setActiveSession((prev) =>
+        prev && prev.id === sessionId
+          ? { ...prev, routineName: normalized }
+          : prev
+      );
+      setRenaming(false);
+      triggerLightHaptic(settings.hapticsEnabled);
+    } catch (err) {
+      triggerWarningHaptic(settings.hapticsEnabled);
+      setRenameError(
+        err instanceof Error ? err.message : 'Unable to rename Session.'
+      );
+    } finally {
+      setSavingName(false);
+    }
+  }
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <KeyboardAvoidingView
@@ -573,7 +614,27 @@ export function ActiveSessionView({
         <View style={styles.stickyHeader}>
           <View style={styles.stickyHeaderInner}>
             <View style={styles.liveHeading}>
-              <Text style={styles.liveTitle}>ACTIVE SESSION</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Rename session, currently ${displayTitle}`}
+                disabled={finalizing}
+                hitSlop={6}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setRenameError('');
+                  setRenaming(true);
+                }}
+                style={({ pressed }) => [
+                  styles.liveTitleRow,
+                  pressed && styles.liveTitlePressed,
+                  finalizing && styles.disabledControl,
+                ]}
+              >
+                <Text style={styles.liveTitle} numberOfLines={1}>
+                  {displayTitle}
+                </Text>
+                <Pencil color={colors.inkMuted} size={13} strokeWidth={2} />
+              </Pressable>
               <Text style={styles.liveTimer}>
                 {formatElapsedDuration(elapsedSeconds)}
               </Text>
@@ -697,6 +758,19 @@ export function ActiveSessionView({
         onConfirm={() => void handleConfirmDiscard()}
       />
 
+      <RenameSessionDialog
+        visible={renaming}
+        initialValue={session.routineName ?? ''}
+        autoTitle={autoTitle}
+        error={renameError || undefined}
+        saving={savingName}
+        onCancel={() => {
+          setRenameError('');
+          setRenaming(false);
+        }}
+        onSave={(value) => void handleSaveSessionName(value)}
+      />
+
       <AlertDialog
         visible={alert !== null}
         title={alert?.title ?? ''}
@@ -745,11 +819,24 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   liveHeading: {
+    flex: 1,
+    minWidth: 0,
     gap: 2,
+  },
+  liveTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+  },
+  liveTitlePressed: {
+    opacity: 0.72,
   },
   liveTitle: {
     ...typography.sectionHeader,
     color: colors.inkPrimary,
+    flexShrink: 1,
   },
   liveTimer: {
     ...typography.metricLarge,

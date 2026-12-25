@@ -1,6 +1,8 @@
 import {
   SET_CATEGORIES,
   type AppSettings,
+  type Exercise,
+  type MuscleGroup,
   type Session,
   type SetCategory,
   type WeightUnit,
@@ -164,4 +166,59 @@ export function summarizeCompletedSession(session: Session): CompletedSessionSum
     warmupSets,
     durationSeconds: session.durationSeconds ?? 0,
   };
+}
+
+export function normalizeSessionName(
+  name: string | null | undefined
+): string | null {
+  const trimmed = name?.trim();
+  return trimmed ? trimmed : null;
+}
+
+export function sessionAutoTitle(
+  session: Pick<Session, 'entries'>,
+  catalog: ReadonlyMap<string, Pick<Exercise, 'primaryMuscle'>>
+): string {
+  const tallyBy = (mode: 'qualifying' | 'completed' | 'entries') => {
+    const map = new Map<MuscleGroup, number>();
+    for (const entry of session.entries) {
+      const muscle = catalog.get(entry.exerciseId)?.primaryMuscle;
+      if (!muscle) continue;
+      const weight =
+        mode === 'entries'
+          ? 1
+          : entry.sets.filter(
+              (s) =>
+                s.completed &&
+                (mode === 'completed' || s.category !== 'warmup')
+            ).length;
+      if (weight > 0) map.set(muscle, (map.get(muscle) ?? 0) + weight);
+    }
+    return map;
+  };
+
+  let tally = tallyBy('qualifying');
+  if (tally.size === 0) tally = tallyBy('completed');
+  if (tally.size === 0) tally = tallyBy('entries');
+
+  if (tally.size === 0) return 'Quick Session';
+  if (tally.size >= 4) return 'Full Body';
+
+  const ranked = [...tally.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([muscle]) => muscle);
+
+  if (ranked.length === 1) return `${ranked[0]} Session`;
+  if (ranked.length === 2) return `${ranked[0]} & ${ranked[1]}`;
+  return `${ranked[0]}, ${ranked[1]} & ${ranked[2]}`;
+}
+
+export function sessionDisplayTitle(
+  session: Pick<Session, 'routineName' | 'entries'>,
+  catalog: ReadonlyMap<string, Pick<Exercise, 'primaryMuscle'>>
+): string {
+  return (
+    normalizeSessionName(session.routineName) ??
+    sessionAutoTitle(session, catalog)
+  );
 }

@@ -20,6 +20,7 @@ import {
 import { convertWeightExact, qualifies } from '@/domain/progression';
 import {
   formatElapsedDuration,
+  sessionDisplayTitle,
   summarizeCompletedSession,
 } from '@/domain/sessions';
 import {
@@ -374,10 +375,7 @@ export function AnalyticsHistory({
           <View>
             {filteredSessions.slice(0, visibleCount).map((session, idx) => {
               const { completedSets } = summarizeCompletedSession(session);
-              const title =
-                session.routineName ||
-                session.entries.map((e) => e.exerciseName).join(' · ') ||
-                'Completed Session';
+              const title = sessionDisplayTitle(session, catalog);
               const tonnage = sessionTonnage(session, unit);
               const duration =
                 session.durationSeconds !== null

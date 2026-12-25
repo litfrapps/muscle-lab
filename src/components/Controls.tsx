@@ -1,14 +1,17 @@
+import { useState, type ReactNode } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import type { ReactNode } from 'react';
 import {
   colors,
   spacing,
@@ -89,6 +92,12 @@ export const ui = StyleSheet.create({
   },
   cancel: { backgroundColor: colors.borderStrong },
   cancelPressed: { opacity: 0.85 },
+  primaryDialogButton: { backgroundColor: colors.crimsonPrimary },
+  primaryDialogLabel: {
+    ...typography.bodyStrong,
+    color: colors.obsidianGround,
+    textAlign: 'center',
+  },
   dangerPressed: { backgroundColor: colors.surfaceInteractive },
   disabled: { opacity: 0.5 },
   dangerLabel: {
@@ -394,6 +403,129 @@ export function AlertDialog({
       statusBarTranslucent
       animationType="fade"
       onRequestClose={onDismiss}
+    >
+      {content}
+    </Modal>
+  );
+}
+
+export function RenameSessionDialog(props: {
+  visible: boolean;
+  initialValue: string;
+  autoTitle: string;
+  error?: string;
+  saving?: boolean;
+  withinModal?: boolean;
+  onCancel: () => void;
+  onSave: (value: string) => void;
+}) {
+  if (!props.visible) return null;
+  return <RenameSessionDialogContent {...props} />;
+}
+
+function RenameSessionDialogContent({
+  initialValue,
+  autoTitle,
+  error,
+  saving = false,
+  withinModal = false,
+  onCancel,
+  onSave,
+}: {
+  initialValue: string;
+  autoTitle: string;
+  error?: string;
+  saving?: boolean;
+  withinModal?: boolean;
+  onCancel: () => void;
+  onSave: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState(initialValue);
+
+  const content = (
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={[ui.dialogOverlay, withinModal && StyleSheet.absoluteFill]}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Cancel rename"
+        disabled={saving}
+        onPress={onCancel}
+        style={StyleSheet.absoluteFill}
+      />
+      <View accessibilityViewIsModal style={ui.dialog}>
+        <Text style={ui.title}>Rename Session</Text>
+        <TextInput
+          accessibilityLabel="Session title"
+          autoFocus
+          editable={!saving}
+          maxLength={80}
+          placeholder={autoTitle}
+          placeholderTextColor={colors.inkMuted}
+          returnKeyType="done"
+          style={ui.input}
+          value={draft}
+          onChangeText={setDraft}
+          onSubmitEditing={() => {
+            if (!saving) onSave(draft);
+          }}
+        />
+        <Text style={ui.meta}>
+          Leave blank to auto-name as “{autoTitle}”.
+        </Text>
+        {error ? (
+          <Text accessibilityRole="alert" style={ui.error}>
+            {error}
+          </Text>
+        ) : null}
+        <View style={ui.confirmationActions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Cancel rename"
+            disabled={saving}
+            onPress={onCancel}
+            style={({ pressed }) => [
+              ui.confirmationButton,
+              ui.cancel,
+              pressed && !saving && ui.cancelPressed,
+              saving && ui.disabled,
+            ]}
+          >
+            <Text style={ui.label}>Cancel</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Save session title"
+            disabled={saving}
+            onPress={() => onSave(draft)}
+            style={({ pressed }) => [
+              ui.confirmationButton,
+              ui.primaryDialogButton,
+              pressed && !saving && ui.cancelPressed,
+              saving && ui.disabled,
+            ]}
+          >
+            <Text style={ui.primaryDialogLabel}>
+              {saving ? 'Saving...' : 'Save'}
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+    </KeyboardAvoidingView>
+  );
+
+  if (withinModal) return content;
+
+  return (
+    <Modal
+      visible
+      transparent
+      statusBarTranslucent
+      animationType="fade"
+      onRequestClose={() => {
+        if (!saving) onCancel();
+      }}
     >
       {content}
     </Modal>
