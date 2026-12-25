@@ -10,7 +10,10 @@ import type {
   SessionSet,
   WeightUnit,
 } from '../domain/types.ts';
-import { createMemoryRepository } from './memory-repository.ts';
+import {
+  createMemoryRepository,
+  createSeededWebRepository,
+} from './memory-repository.ts';
 import { createNodeSqliteExecutor } from './node-sqlite-executor.ts';
 import { createSqliteRepository } from './sqlite-repository.ts';
 import type { MuscleLabRepository } from './types.ts';
@@ -20,6 +23,7 @@ const defaultSettings: AppSettings = {
   defaultRestSeconds: 120,
   soundEnabled: true,
   hapticsEnabled: true,
+  showSetDeleteButton: false,
 };
 
 const customInput: CustomExerciseInput = {
@@ -39,6 +43,13 @@ const updatedInput: CustomExerciseInput = {
 };
 
 const startedAt = '2026-12-01T08:00:00.000Z';
+const measurement = {
+  measuredAt: startedAt,
+  bodyweightKg: 80.5,
+  bodyFatPercent: 17.2,
+  measurementsCm: { waist: 84.5, chest: 103 },
+  note: 'Morning',
+};
 const benchPress = {
   exerciseId: 'flat-barbell-bench-press',
   exerciseName: 'Flat Barbell Bench Press',
@@ -56,6 +67,94 @@ function repositoryContract(
   createRepository: (context: TestContext) => MuscleLabRepository
 ) {
   describe(name, () => {
+    test('body measurements create, update, sort by instant and delete independent copies', async (context) => {
+      const repo = createRepository(context);
+      const input = {
+        ...measurement,
+        measurementsCm: { ...measurement.measurementsCm },
+      };
+      const saved = await repo.saveBodyMeasurement(input);
+      assert.ok(saved.id);
+      const older = await repo.saveBodyMeasurement({
+        ...measurement,
+        id: 'baseline',
+        measuredAt: '2026-12-01T10:00:00+08:00',
+      });
+      assert.equal(older.id, 'baseline');
+      input.measurementsCm.waist = 90;
+      saved.measurementsCm.chest = 110;
+      const expected = { ...measurement, id: saved.id };
+      const listed = await repo.listBodyMeasurements();
+      assert.deepEqual(listed, [expected, older]);
+      listed[0].measurementsCm.waist = 95;
+      assert.deepEqual(await repo.listBodyMeasurements(), [expected, older]);
+
+      const update = {
+        ...older,
+        measuredAt: '2026-12-02T08:00:00Z',
+        bodyweightKg: null,
+        bodyFatPercent: null,
+        measurementsCm: { waist: 83 },
+        note: '',
+      };
+      assert.deepEqual(await repo.saveBodyMeasurement(update), update);
+      assert.deepEqual(await repo.listBodyMeasurements(), [update, expected]);
+      await repo.deleteBodyMeasurement(older.id);
+      assert.deepEqual(await repo.listBodyMeasurements(), [expected]);
+    });
+
+    test('invalid body measurements cannot overwrite a saved entry', async (context) => {
+      const repo = createRepository(context);
+      const saved = await repo.saveBodyMeasurement(measurement);
+      for (const patch of [
+        { measuredAt: 'yesterday' },
+        { id: ' ' },
+        { bodyweightKg: NaN },
+        { bodyweightKg: 19 },
+        { bodyFatPercent: 71 },
+        { measurementsCm: { chest: 301 } },
+        { bodyweightKg: null, bodyFatPercent: null, measurementsCm: {} },
+      ]) {
+        await assert.rejects(repo.saveBodyMeasurement({ ...saved, ...patch }), {
+          name: 'Error',
+          message: /^[A-Z][^\[\]{}\n]+\.$/,
+        });
+      }
+      assert.deepEqual(await repo.listBodyMeasurements(), [saved]);
+    });
+
+    test('Native Backup v2 replaces body measurements and rejects invalid restores atomically', async (context) => {
+      const repo = createRepository(context);
+      const saved = await repo.saveBodyMeasurement(measurement);
+      const second = await repo.saveBodyMeasurement({
+        ...measurement,
+        measuredAt: '2026-12-03T08:00:00Z',
+        measurementsCm: {},
+      });
+      const backup = await repo.exportBackup();
+      assert.equal(backup.version, 2);
+      assert.deepEqual(backup.bodyMeasurements, [second, saved]);
+      await repo.deleteBodyMeasurement(saved.id);
+      const extra = await repo.saveBodyMeasurement({
+        ...measurement,
+        id: 'extra',
+      });
+      await assert.rejects(
+        repo.restoreBackup({ ...backup, bodyMeasurements: [saved, saved] }),
+        /Duplicate IDs/
+      );
+      assert.deepEqual(await repo.listBodyMeasurements(), [second, extra]);
+      await repo.restoreBackup(JSON.parse(JSON.stringify(backup)));
+      assert.deepEqual(await repo.listBodyMeasurements(), [second, saved]);
+      assert.deepEqual((await repo.exportBackup()).bodyMeasurements, [
+        second,
+        saved,
+      ]);
+      const { bodyMeasurements: _, ...legacy } = backup;
+      await repo.restoreBackup(legacy);
+      assert.deepEqual(await repo.listBodyMeasurements(), []);
+    });
+
     test('v1 retains log details, repeated numbers and retired exercise history through v2', async (context) => {
       const repo = createRepository(context);
       const exerciseId = 'dragon-flag';
@@ -217,6 +316,36 @@ function repositoryContract(
       ]);
     });
 
+    test('active entry and set edits reject completed sessions without changing the backup', async (context) => {
+      const repo = createRepository(context);
+      const { id } = await repo.startActiveSession();
+      const bench = await repo.addExerciseEntry(id, benchPress);
+      const legs = await repo.addExerciseEntry(id, squat);
+      for (const entry of [bench, legs]) {
+        await repo.updateSet(entry.sets[0].id, { weight: 90, reps: 3, completed: true });
+      }
+      await repo.finishActiveSession(id);
+      await repo.startActiveSession();
+      const before = await repo.exportBackup();
+      const setId = bench.sets[0].id;
+      for (const edit of [
+        () => repo.updateExerciseEntryNote(bench.id, 'Late note'),
+        () => repo.addExerciseEntry(id, benchPress),
+        () => repo.removeExerciseEntry(bench.id),
+        () => repo.reorderExerciseEntries(id, [legs.id, bench.id]),
+        () => repo.updateExerciseEntryUnit(bench.id, 'lbs'),
+        () => repo.addSet(bench.id),
+        () => repo.updateSet(setId, { reps: 8 }),
+        () => repo.deleteSet(setId),
+      ]) {
+        await assert.rejects(edit(), {
+          message: 'Only an in-progress Active Session can be modified.',
+        });
+        const after = await repo.exportBackup();
+        assert.deepEqual({ ...after, exportedAt: before.exportedAt }, before);
+      }
+    });
+
     test('Completed Session edits are atomic and deletion removes children without touching the Active Session', async (context) => {
       const repo = createRepository(context);
       const s = await repo.startActiveSession();
@@ -302,6 +431,19 @@ function repositoryContract(
       }
     });
 
+    test('completed sessions sort by instant then descending ID across offsets', async (context) => {
+      const repo = createRepository(context);
+      const backup = await repo.exportBackup();
+      const { sessions } = await repo.legacyImport(
+        'Date,Exercise Name,Weight,Reps\n2026-11-27,Bench Press,80,5\n2026-11-28,Bench Press,90,5\n2026-11-29,Bench Press,100,5',
+        false
+      );
+      const times = ['2026-12-01T10:00:00+08:00', startedAt, '2026-12-01T03:00:00-05:00'];
+      const restored = sessions.map((s, i) => ({ ...s, completedAt: times[i] }));
+      await repo.restoreBackup({ ...backup, sessions: restored });
+      assert.deepEqual(await repo.listCompletedSessions(), restored.reverse());
+    });
+
     test('initializes default settings and persists partial updates', async (context) => {
       const repository = createRepository(context);
       await repository.init();
@@ -310,6 +452,7 @@ function repositoryContract(
       const unitAndSound = {
         preferredUnit: 'lbs',
         soundEnabled: false,
+        showSetDeleteButton: true,
       } as const;
       const first = { ...defaultSettings, ...unitAndSound };
       assert.deepEqual(await repository.updateSettings(unitAndSound), first);
@@ -318,6 +461,11 @@ function repositoryContract(
       const restAndHaptics = { defaultRestSeconds: 75, hapticsEnabled: false };
       const second = { ...first, ...restAndHaptics };
       assert.deepEqual(await repository.updateSettings(restAndHaptics), second);
+      assert.deepEqual(await repository.getSettings(), second);
+      const backup = await repository.exportBackup();
+      await repository.updateSettings({ showSetDeleteButton: false });
+      assert.equal((await repository.getSettings()).showSetDeleteButton, false);
+      await repository.restoreBackup(backup);
       assert.deepEqual(await repository.getSettings(), second);
     });
 
@@ -608,25 +756,35 @@ function repositoryContract(
       });
     });
 
-    test('switches Exercise Entry units in both directions while preserving typed Set weights', async (context) => {
+    test('unit switches convert completed and draft weights and preserve zero and null', async (context) => {
       const repository = createRepository(context);
       const active = await repository.startActiveSession({ startedAt });
       const entry = await repository.addExerciseEntry(active.id, {
         ...benchPress,
         unit: 'kg',
-        initialSetCount: 2,
+        initialSetCount: 4,
       });
       const first = await repository.updateSet(entry.sets[0].id, {
-        weight: 62.5,
+        weight: 100,
         reps: 8,
         completed: true,
       });
       const second = await repository.updateSet(entry.sets[1].id, {
         weight: 0,
       });
+      const draft = await repository.updateSet(entry.sets[2].id, { weight: 50 });
 
-      for (const unit of ['lbs', 'kg'] as const) {
-        const expected = { ...entry, unit, sets: [first, second] };
+      for (const unit of ['lbs', 'lbs', 'kg'] as const) {
+        const expected = {
+          ...entry,
+          unit,
+          sets: [
+            { ...first, weight: unit === 'lbs' ? 220.5 : 100 },
+            second,
+            { ...draft, weight: unit === 'lbs' ? 110.2 : 50 },
+            entry.sets[3],
+          ],
+        };
         assert.deepEqual(
           await repository.updateExerciseEntryUnit(entry.id, unit),
           expected
@@ -636,6 +794,39 @@ function repositoryContract(
           entries: [expected],
         });
       }
+
+      const secondEntry = await repository.addExerciseEntry(active.id, {
+        ...squat,
+        unit: 'kg',
+        initialSetCount: 2,
+      });
+      await repository.updateSet(secondEntry.sets[0].id, {
+        weight: 60,
+        reps: 5,
+        completed: true,
+      });
+      await repository.updateSet(secondEntry.sets[1].id, {
+        weight: Number.MAX_VALUE,
+      });
+      const beforeOverflow = await repository.getActiveSession();
+      await assert.rejects(
+        repository.updateSettings({ preferredUnit: 'lbs' }),
+        /finite/i
+      );
+      assert.equal((await repository.getSettings()).preferredUnit, 'kg');
+      assert.deepEqual(await repository.getActiveSession(), beforeOverflow);
+
+      await repository.deleteSet(secondEntry.sets[1].id);
+      await repository.updateSettings({ preferredUnit: 'lbs' });
+      const converted = await repository.getActiveSession();
+      assert.equal((await repository.getSettings()).preferredUnit, 'lbs');
+      assert.deepEqual(
+        converted?.entries.map((e) => [e.unit, e.sets[0].weight]),
+        [
+          ['lbs', 220.5],
+          ['lbs', 132.3],
+        ]
+      );
     });
 
     test('commits each Set edit and Exercise Entry note immediately and compacts Set order after deletion', async (context) => {
@@ -873,7 +1064,51 @@ repositoryContract('Memory repository contract', () =>
   createMemoryRepository()
 );
 
+test('web preview includes three dated body measurements for comparison', async () => {
+  const repo = createSeededWebRepository();
+  const entries = await repo.listBodyMeasurements();
+  assert.equal(entries.length, 3);
+  assert.equal(
+    Date.parse(entries[0].measuredAt) - Date.parse(entries[2].measuredAt),
+    40 * 86_400_000
+  );
+  assert.deepEqual((await repo.exportBackup()).bodyMeasurements, entries);
+});
+
 describe('SQLite database constraints and migrations', () => {
+  test('history and backup preserve entry and set order across 500-ID batches', async (context) => {
+    const { executor, repository } = sqliteFixture(context);
+    const log = {
+      ...benchPress,
+      sets: [{ weight: 60, reps: 8 }, { weight: 70, reps: 5 }],
+    };
+    const sessions = Array.from({ length: 501 }, (_, i) => ({
+      date: new Date(Date.parse(startedAt) - i * 1000).toISOString(),
+      logs: i === 0 ? Array(600).fill(log) : [log],
+    }));
+    const plan = await repository.legacyImport(JSON.stringify({ version: 1, sessions }), true);
+    const reads = context.mock.method(executor, 'getAll');
+    assert.deepEqual(await repository.listCompletedSessions(), plan.sessions);
+    for (const { arguments: [, ids] } of reads.mock.calls) {
+      assert.ok(!ids || ids.length <= 500);
+    }
+    assert.deepEqual((await repository.exportBackup()).sessions, plan.sessions);
+  });
+
+  test('body measurement limits hold for direct SQLite writes', async (context) => {
+    const { executor, repository } = sqliteFixture(context);
+    await repository.init();
+    for (const values of [[19, null], [401, null], [null, 1], [null, 71]]) {
+      await assert.rejects(
+        executor.run(
+          'INSERT INTO body_measurements(id, measured_at, bodyweight_kg, body_fat_percent) VALUES(?,?,?,?)',
+          ['invalid', startedAt, ...values]
+        ),
+        /CHECK constraint failed/i
+      );
+    }
+  });
+
   test('upgrade keeps only previously referenced retired exercises', async (context) => {
     const { executor, repository } = sqliteFixture(context);
     for (const migration of MIGRATIONS.filter((m) => m.version <= 5))
@@ -934,6 +1169,7 @@ describe('SQLite database constraints and migrations', () => {
     for (const sql of [
       "UPDATE settings SET preferred_unit = 'stone' WHERE id = 1;",
       'UPDATE settings SET default_rest_seconds = 0 WHERE id = 1;',
+      'UPDATE settings SET show_set_delete_button = 2 WHERE id = 1;',
     ]) {
       await assert.rejects(executor.run(sql), /CHECK constraint failed/i);
     }
@@ -1061,7 +1297,7 @@ describe('SQLite database constraints and migrations', () => {
     assert.deepEqual(await fresh.listCompletedSessions(), []);
   });
 
-  test('reopening a file-backed SQLite database resumes committed Active Session and Sets', async () => {
+  test('reopening SQLite retains the Active Session, Sets and body measurements', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'muscle-lab-db-'));
     const dbPath = path.join(tempDir, 'muscle-lab.db');
     let firstExecutor: ReturnType<typeof createNodeSqliteExecutor> | null =
@@ -1072,6 +1308,7 @@ describe('SQLite database constraints and migrations', () => {
     try {
       firstExecutor = createNodeSqliteExecutor(dbPath);
       const firstRepo = createSqliteRepository(firstExecutor);
+      const saved = await firstRepo.saveBodyMeasurement(measurement);
       const active = await firstRepo.startActiveSession({
         startedAt,
         routineName: 'Reopen Test',
@@ -1089,6 +1326,7 @@ describe('SQLite database constraints and migrations', () => {
 
       secondExecutor = createNodeSqliteExecutor(dbPath);
       const secondRepo = createSqliteRepository(secondExecutor);
+      assert.deepEqual(await secondRepo.listBodyMeasurements(), [saved]);
       assert.deepEqual(await secondRepo.getActiveSession(), {
         ...active,
         entries: [{ ...entry, note: 'Persisted on disk', sets: [completed] }],

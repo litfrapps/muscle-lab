@@ -1,6 +1,11 @@
 import { validateBackup } from '../domain/backup.ts';
+import { convertWeight } from '../domain/progression.ts';
+import {
+  validateBodyMeasurement,
+  type BodyMeasurementEntry,
+} from '../domain/measurements.ts';
 import { planLegacy } from '../domain/legacy.ts';
-import { editHistory, uniqueIds } from '../domain/history.ts';
+import { compareSessionsChronologically, editHistory, uniqueIds } from '../domain/history.ts';
 import {
   routineEntries,
   validateRoutine,
@@ -42,6 +47,7 @@ export interface MemoryRepositorySeed {
   favoriteExerciseIds?: string[];
   exerciseNotes?: Record<string, string>;
   sessions?: Session[];
+  bodyMeasurements?: BodyMeasurementEntry[];
 }
 
 let memoryIdCounter = 0;
@@ -57,6 +63,10 @@ function cloneExercise(exercise: Exercise): Exercise {
     secondaryMuscles: [...exercise.secondaryMuscles],
     ...(exercise.aliases ? { aliases: [...exercise.aliases] } : {}),
   };
+}
+
+function cloneBodyMeasurement(entry: BodyMeasurementEntry): BodyMeasurementEntry {
+  return { ...entry, measurementsCm: { ...entry.measurementsCm } };
 }
 
 function cloneSet(set: SessionSet): SessionSet {
@@ -80,6 +90,18 @@ function cloneSession(session: Session): Session {
 export function createMemoryRepository(
   seed: MemoryRepositorySeed = {}
 ): MuscleLabRepository {
+  const bodyMeasurements = new Map<string, BodyMeasurementEntry>();
+  for (const entry of seed.bodyMeasurements ?? []) {
+    validateBodyMeasurement(entry);
+    bodyMeasurements.set(entry.id, cloneBodyMeasurement(entry));
+  }
+
+  function readBodyMeasurements() {
+    return [...bodyMeasurements.values()].sort(
+      (a, b) => Date.parse(b.measuredAt) - Date.parse(a.measuredAt)
+    );
+  }
+
   const routines = new Map<string, Routine>();
   const copyRoutine = (r: Routine) => ({
     ...r,
@@ -121,33 +143,33 @@ export function createMemoryRepository(
     sessions.set(session.id, cloneSession(session));
   }
 
-  function findEntryContext(
-    entryId: string
-  ): { session: Session; entry: ExerciseEntry; entryIndex: number } | null {
+  function requireActive(session: Session) {
+    if (session.status !== 'in_progress')
+      throw Error('Only an in-progress Active Session can be modified.');
+  }
+
+  function requireActiveEntry(entryId: string) {
     for (const session of sessions.values()) {
       const entryIndex = session.entries.findIndex((e) => e.id === entryId);
       if (entryIndex >= 0) {
+        requireActive(session);
         return { session, entry: session.entries[entryIndex], entryIndex };
       }
     }
-    return null;
+    throw new Error(`Exercise Entry not found: ${entryId}`);
   }
 
-  function findSetContext(setId: string): {
-    session: Session;
-    entry: ExerciseEntry;
-    set: SessionSet;
-    setIndex: number;
-  } | null {
+  function requireActiveSet(setId: string) {
     for (const session of sessions.values()) {
       for (const entry of session.entries) {
         const setIndex = entry.sets.findIndex((s) => s.id === setId);
         if (setIndex >= 0) {
-          return { session, entry, set: entry.sets[setIndex], setIndex };
+          requireActive(session);
+          return { entry, set: entry.sets[setIndex], setIndex };
         }
       }
     }
-    return null;
+    throw new Error(`Set not found: ${setId}`);
   }
 
   return {
@@ -168,6 +190,7 @@ export function createMemoryRepository(
         exerciseNotes: Object.fromEntries(exerciseNotes),
         routines: [...routines.values()],
         sessions: [...sessions.values()],
+        bodyMeasurements: readBodyMeasurements(),
         importKeys,
       });
     },
@@ -194,6 +217,9 @@ export function createMemoryRepository(
         exerciseNotes.set(id, note);
       sessions.clear();
       for (const s of data.sessions) sessions.set(s.id, s);
+      bodyMeasurements.clear();
+      for (const entry of data.bodyMeasurements)
+        bodyMeasurements.set(entry.id, entry);
       routines.clear();
       for (const r of data.routines) routines.set(r.id, r);
       importKeys = data.importKeys;
@@ -222,7 +248,31 @@ export function createMemoryRepository(
     },
 
     async updateSettings(patch) {
-      settings = validateSettingsUpdate(settings, patch);
+      const next = validateSettingsUpdate(settings, patch);
+      if (next.preferredUnit !== settings.preferredUnit) {
+        const active = [...sessions.values()].find(
+          (s) => s.status === 'in_progress'
+        );
+        if (active) {
+          const convertedEntries = active.entries.map((entry) => {
+            if (entry.unit === next.preferredUnit) return entry;
+            const sets = entry.sets.map((set) => {
+              if (set.weight === null) return set;
+              const weight = convertWeight(
+                set.weight,
+                entry.unit,
+                next.preferredUnit
+              );
+              const converted = { ...set, weight };
+              validateSetState(converted);
+              return converted;
+            });
+            return { ...entry, unit: next.preferredUnit, sets };
+          });
+          active.entries = convertedEntries;
+        }
+      }
+      settings = next;
       return { ...settings };
     },
 
@@ -335,6 +385,21 @@ export function createMemoryRepository(
       return null;
     },
 
+    async listBodyMeasurements() {
+      return readBodyMeasurements().map(cloneBodyMeasurement);
+    },
+    async saveBodyMeasurement(input) {
+      const saved = validateBodyMeasurement({
+        ...input,
+        id: input.id || nextMemoryId('measurement'),
+      });
+      bodyMeasurements.set(saved.id, saved);
+      return cloneBodyMeasurement(saved);
+    },
+    async deleteBodyMeasurement(id) {
+      bodyMeasurements.delete(id);
+    },
+
     async listRoutines() {
       return Array.from(routines.values(), copyRoutine);
     },
@@ -388,14 +453,7 @@ export function createMemoryRepository(
       const completed = [...sessions.values()].filter(
         (session) => session.status === 'completed'
       );
-      completed.sort((a, b) => {
-        const aTime = a.completedAt ?? a.startedAt;
-        const bTime = b.completedAt ?? b.startedAt;
-        if (aTime !== bTime) {
-          return aTime < bTime ? 1 : -1;
-        }
-        return a.id < b.id ? 1 : -1;
-      });
+      completed.sort((a, b) => compareSessionsChronologically(b, a));
       return completed.map(cloneSession);
     },
 
@@ -430,10 +488,7 @@ export function createMemoryRepository(
     },
 
     async updateExerciseEntryNote(entryId: string, note: string) {
-      const ctx = findEntryContext(entryId);
-      if (!ctx) {
-        throw new Error(`Exercise Entry not found: ${entryId}`);
-      }
+      const ctx = requireActiveEntry(entryId);
       if (note.length > 0) {
         ctx.entry.note = note;
         exerciseNotes.set(ctx.entry.exerciseId, note);
@@ -469,6 +524,7 @@ export function createMemoryRepository(
       if (!session) {
         throw new Error(`Session not found: ${sessionId}`);
       }
+      requireActive(session);
 
       const unit = validateWeightUnit(input.unit ?? settings.preferredUnit);
       const entryId = nextMemoryId('entry');
@@ -501,11 +557,8 @@ export function createMemoryRepository(
     },
 
     async removeExerciseEntry(entryId: string) {
+      const ctx = requireActiveEntry(entryId);
       if (timer?.entryId === entryId) timer = null;
-      const ctx = findEntryContext(entryId);
-      if (!ctx) {
-        throw new Error(`Exercise Entry not found: ${entryId}`);
-      }
       ctx.session.entries.splice(ctx.entryIndex, 1);
       ctx.session.entries.forEach((entry, index) => {
         entry.entryOrder = index;
@@ -520,6 +573,7 @@ export function createMemoryRepository(
       if (!session) {
         throw new Error(`Session not found: ${sessionId}`);
       }
+      requireActive(session);
 
       const byId = new Map(session.entries.map((entry) => [entry.id, entry]));
       const uniqueOrdered = new Set(orderedEntryIds);
@@ -544,12 +598,18 @@ export function createMemoryRepository(
 
     async updateExerciseEntryUnit(entryId: string, unit: WeightUnit) {
       const validatedUnit = validateWeightUnit(unit);
-      const ctx = findEntryContext(entryId);
-      if (!ctx) {
-        throw new Error(`Exercise Entry not found: ${entryId}`);
+      const { entry } = requireActiveEntry(entryId);
+      if (entry.unit !== validatedUnit) {
+        entry.sets = entry.sets.map((set) => {
+          if (set.weight === null) return set;
+          const weight = convertWeight(set.weight, entry.unit, validatedUnit);
+          const converted = { ...set, weight };
+          validateSetState(converted);
+          return converted;
+        });
+        entry.unit = validatedUnit;
       }
-      ctx.entry.unit = validatedUnit;
-      return cloneEntry(ctx.entry);
+      return cloneEntry(entry);
     },
 
     async addSet(entryId: string, initial: AddSetInput = {}) {
@@ -558,10 +618,7 @@ export function createMemoryRepository(
       const category = initial.category ?? 'working';
       validateSetState({ weight, reps, category, completed: false });
 
-      const ctx = findEntryContext(entryId);
-      if (!ctx) {
-        throw new Error(`Exercise Entry not found: ${entryId}`);
-      }
+      const ctx = requireActiveEntry(entryId);
 
       const set: SessionSet = {
         id: nextMemoryId('set'),
@@ -577,10 +634,7 @@ export function createMemoryRepository(
     },
 
     async updateSet(setId: string, patch: SetUpdatePatch) {
-      const ctx = findSetContext(setId);
-      if (!ctx) {
-        throw new Error(`Set not found: ${setId}`);
-      }
+      const ctx = requireActiveSet(setId);
 
       const nextWeight =
         patch.weight !== undefined ? patch.weight : ctx.set.weight;
@@ -604,10 +658,7 @@ export function createMemoryRepository(
     },
 
     async deleteSet(setId: string) {
-      const ctx = findSetContext(setId);
-      if (!ctx) {
-        throw new Error(`Set not found: ${setId}`);
-      }
+      const ctx = requireActiveSet(setId);
       ctx.entry.sets.splice(ctx.setIndex, 1);
       ctx.entry.sets.forEach((set, index) => {
         set.setOrder = index + 1;
@@ -685,6 +736,47 @@ export function createSeededWebRepository(): MuscleLabRepository {
   const twoDaysAgoEnd = new Date(now - 2 * 86_400_000 + 3120_000).toISOString();
 
   return createMemoryRepository({
+    bodyMeasurements: [
+      {
+        id: 'seed-measurement-1',
+        measuredAt: new Date(now - 42 * 86_400_000).toISOString(),
+        bodyweightKg: 81.6,
+        bodyFatPercent: 18.5,
+        measurementsCm: {
+          chest: 103, waist: 86, shoulders: 119,
+          bicepLeft: 35, bicepRight: 35.5,
+          thighLeft: 57.5, thighRight: 58,
+          calfLeft: 37, calfRight: 37.5,
+        },
+        note: '',
+      },
+      {
+        id: 'seed-measurement-2',
+        measuredAt: new Date(now - 21 * 86_400_000).toISOString(),
+        bodyweightKg: 80.9,
+        bodyFatPercent: 17.8,
+        measurementsCm: {
+          chest: 103.5, waist: 85, shoulders: 119.5,
+          bicepLeft: 35.3, bicepRight: 35.7,
+          thighLeft: 58, thighRight: 58.3,
+          calfLeft: 37.2, calfRight: 37.5,
+        },
+        note: '',
+      },
+      {
+        id: 'seed-measurement-3',
+        measuredAt: twoDaysAgoStart,
+        bodyweightKg: 80.2,
+        bodyFatPercent: 17.1,
+        measurementsCm: {
+          chest: 104, waist: 84, shoulders: 120,
+          bicepLeft: 35.6, bicepRight: 36,
+          thighLeft: 58.4, thighRight: 58.7,
+          calfLeft: 37.4, calfRight: 37.7,
+        },
+        note: '',
+      },
+    ],
     favoriteExerciseIds: [
       'flat-barbell-bench-press',
       'incline-dumbbell-press',

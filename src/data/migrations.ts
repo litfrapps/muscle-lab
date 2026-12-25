@@ -189,6 +189,33 @@ CREATE TABLE routine_items(routine_id TEXT NOT NULL REFERENCES routines(id) ON D
       `);
     },
   },
+  {
+    version: 9,
+    name: 'body-measurements',
+    async up(txn) {
+      await txn.exec(`
+        CREATE TABLE IF NOT EXISTS body_measurements (
+          id TEXT PRIMARY KEY,
+          measured_at TEXT NOT NULL,
+          bodyweight_kg REAL CHECK (bodyweight_kg IS NULL OR (bodyweight_kg >= 20 AND bodyweight_kg <= 400)),
+          body_fat_percent REAL CHECK (body_fat_percent IS NULL OR (body_fat_percent >= 2 AND body_fat_percent <= 70)),
+          measurements_cm_json TEXT NOT NULL DEFAULT '{}',
+          note TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS idx_body_measurements_date ON body_measurements(measured_at DESC);
+      `);
+    },
+  },
+  {
+    version: 10,
+    name: 'show-set-delete-button',
+    async up(txn) {
+      await txn.exec(`
+        ALTER TABLE settings ADD COLUMN show_set_delete_button INTEGER NOT NULL DEFAULT 0
+          CHECK (show_set_delete_button IN (0, 1));
+      `);
+    },
+  },
 ];
 
 export async function runMigrations(executor: SqlExecutor): Promise<void> {

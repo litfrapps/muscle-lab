@@ -1,5 +1,9 @@
 import type { Backup } from '../domain/backup.ts';
 import type { ImportPlan } from '../domain/legacy.ts';
+import type {
+  BodyMeasurementEntry,
+  BodyMeasurementInput,
+} from '../domain/measurements.ts';
 import type { Routine } from '../domain/routines.ts';
 import type { RestTimer } from '../domain/rest.ts';
 import type {
@@ -57,6 +61,9 @@ export interface MuscleLabRepository {
   deleteBuiltinExercise(exerciseId: string): Promise<void>;
   getFavoriteExerciseIds(): Promise<string[]>;
   toggleFavoriteExercise(exerciseId: string): Promise<boolean>;
+  listBodyMeasurements(): Promise<BodyMeasurementEntry[]>;
+  saveBodyMeasurement(input: BodyMeasurementInput): Promise<BodyMeasurementEntry>;
+  deleteBodyMeasurement(id: string): Promise<void>;
 
   // Sessions, Exercise Entries & Sets
   listRoutines(): Promise<Routine[]>;
