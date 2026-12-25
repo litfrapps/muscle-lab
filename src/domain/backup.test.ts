@@ -45,6 +45,14 @@ test('CSV dates reject calendar overflow and keep date-only workouts at local mi
   assert.equal(planCsvImport(csv('2024-02-29'), empty).sessions[0].startedAt, new Date(2024, 1, 29).toISOString());
   assert.equal(planCsvImport(csv('2/29/2024'), empty).sessions[0].startedAt, new Date(2024, 1, 29).toISOString());
   assert.equal(planCsvImport(csv('29 Feb 2024 07:00'), empty).sessions[0].startedAt, new Date(2024, 1, 29, 7).toISOString());
+  assert.equal(
+    planCsvImport(csv('2026-12-01T08:00Z'), empty).sessions[0].startedAt,
+    '2026-12-01T08:00:00.000Z'
+  );
+  assert.equal(
+    planCsvImport(csv('2026-12-01T8:05Z'), empty).sessions[0].startedAt,
+    '2026-12-01T08:05:00.000Z'
+  );
 });
 
 test('only bodyweight exercises allow blank CSV weights', () => {
@@ -236,6 +244,8 @@ test('Hevy and Strong headers, alias matching, RFC 4180 quoting and scoped dupli
     ',Bench Press (Barbell),normal,60,10,"note, ""A""\nB"';
   const a = planCsvImport(hevy, empty);
   const entry = a.sessions[0].entries[0];
+  assert.equal(a.sessions[0].routineName, 'Push');
+  assert.equal(a.sessions[0].note, 'note, "A"\nB');
   assert.equal(entry.exerciseId, 'flat-barbell-bench-press');
   assert.equal(csvRows(csvExport(a.sessions))[1][10], 'note, "A"\nB');
   const strong =
@@ -297,4 +307,39 @@ test('Unmapped names reuse normalized Custom Exercises', () => {
   );
   assert.equal(b.customExercises.length, 0);
   assert.equal(b.sessions[0].entries[0].exerciseId, a.customExercises[0].id);
+});
+
+test('CSV parser handles AM/PM boundaries and rejects malformed rows or missing columns', () => {
+  const csv = (day: string) =>
+    `Date,Exercise Name,Weight,Reps\n${day},Bench Press,80,8`;
+  assert.equal(
+    planCsvImport(csv('2026-03-10 12:15 AM'), empty).sessions[0].startedAt,
+    new Date(2026, 2, 10, 0, 15).toISOString()
+  );
+  assert.equal(
+    planCsvImport(csv('2026-03-10 12:15 PM'), empty).sessions[0].startedAt,
+    new Date(2026, 2, 10, 12, 15).toISOString()
+  );
+  for (const bad of ['2026-03-10 0:15 AM', '2026-03-10 13:00 PM']) {
+    assert.throws(() => planCsvImport(csv(bad), empty), /Invalid Session date/);
+  }
+  assert.throws(() => csvRows('a,b"c'), /Invalid CSV quoting/);
+  assert.throws(() => csvRows('"a"b,c'), /Invalid CSV quoting/);
+  assert.throws(
+    () => planCsvImport('Date,Exercise Name,Weight,Reps\n', empty),
+    /No CSV Sets found/
+  );
+  assert.throws(
+    () =>
+      planCsvImport(
+        `Date,Exercise Name,Weight,Reps\n${date},Bench Press,80`,
+        empty
+      ),
+    /CSV column count does not match/
+  );
+  assert.throws(
+    () =>
+      planCsvImport(`Date,Exercise Name,Reps\n${date},Bench Press,8`, empty),
+    /Missing weight column/
+  );
 });

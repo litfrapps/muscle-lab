@@ -13,7 +13,6 @@ const csvSet = z.object({
   weight: z.number().nonnegative(),
   reps: z.int().positive(),
   category: z.enum(SET_CATEGORIES).default('working'),
-  unit: unit.optional(),
   setNumber: z.int().optional(),
 });
 const csvEntry = z.object({
@@ -100,11 +99,13 @@ function timestamp(value: string) {
     // A time without an offset keeps date-only imports at local midnight.
     timePart = 'T00:00:00';
   } else {
-    timePart = timePart
-      .replace(/^(\d):/, '0$1:')
-      .replace(/^(\d\d:\d\d)(?=$|[Zz+-])/, '$1:00')
-      .replace(/([+-]\d\d)(\d\d)$/, '$1:$2');
-    if (!timePart.startsWith('T')) timePart = 'T' + timePart;
+    timePart =
+      'T' +
+      timePart
+        .replace(/^T/i, '')
+        .replace(/^(\d):/, '0$1:')
+        .replace(/^(\d\d:\d\d)(?=$|[Zz+-])/, '$1:00')
+        .replace(/([+-]\d\d)(\d\d)$/, '$1:$2');
   }
   const iso = date + timePart;
   if (!importDate.safeParse(iso).success) throw Error('Invalid Session date.');
@@ -152,7 +153,8 @@ function fromCsv(
       sessions.set(key, {
         date,
         id: get('workout id', 'session id') || undefined,
-        notes: get('description', 'workout notes') || title,
+        routineName: title || undefined,
+        notes: get('description', 'workout notes'),
         durationSeconds,
         logs: [],
       });
@@ -324,36 +326,28 @@ export function planCsvImport(
       const sourceExerciseKey = log.exerciseId
         ? 'id:' + log.exerciseId
         : 'name:' + normalize(log.exerciseName);
-      let entry: Session['entries'][number] | undefined;
-      for (const set of log.sets) {
-        const u = set.unit ?? log.unit;
-        if (!entry || entry.unit !== u) {
-          const i = session.entries.length;
-          entry = {
-            id: id + '-' + i,
-            sessionId: id,
-            entryOrder: i,
-            exerciseId: ex.id,
-            exerciseName: log.exerciseName,
-            ...(log.notes && { note: log.notes }),
-            unit: u,
-            sets: [],
-          };
-          session.entries.push(entry);
-          sourceExerciseKeys.push(sourceExerciseKey);
-        }
-        const n = entry.sets.length + 1;
-        entry.sets.push({
-          id: entry.id + '-' + n,
-          exerciseEntryId: entry.id,
-          setOrder: n,
+      const i = session.entries.length;
+      const entry: Session['entries'][number] = {
+        id: id + '-' + i,
+        sessionId: id,
+        entryOrder: i,
+        exerciseId: ex.id,
+        exerciseName: log.exerciseName,
+        ...(log.notes && { note: log.notes }),
+        unit: log.unit,
+        sets: log.sets.map((set, idx) => ({
+          id: `${id}-${i}-${idx + 1}`,
+          exerciseEntryId: id + '-' + i,
+          setOrder: idx + 1,
           ...(set.setNumber != null && { sourceSetNumber: set.setNumber }),
           completed: true,
           weight: set.weight,
           reps: set.reps,
           category: set.category,
-        });
-      }
+        })),
+      };
+      session.entries.push(entry);
+      sourceExerciseKeys.push(sourceExerciseKey);
     }
     const signature = (exerciseKeys: string[]) =>
       JSON.stringify([
