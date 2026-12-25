@@ -608,7 +608,9 @@ export default function SettingsScreen() {
       ? 'Allowed'
       : notifStatus === 'denied'
         ? 'Blocked'
-        : 'Not asked';
+        : notifStatus === 'undetermined'
+          ? 'Not asked'
+          : 'Unavailable';
 
   return (
     <ScreenShell>
