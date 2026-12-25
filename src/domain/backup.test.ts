@@ -146,6 +146,15 @@ test('Native Backup defaults missing fields and validates settings, sessions and
     bodyMeasurements: [],
   };
   assert.deepEqual(validateBackup(JSON.parse(JSON.stringify(data))), data);
+  const { sessions } = planCsvImport(
+    `Date,Exercise Name,Weight,Reps\n${date},Bench Press,80,8`,
+    empty
+  );
+  const withSource = (source: string) => ({
+    ...data, sessions, importKeys: [[source + ':id:1', sessions[0].id]],
+  });
+  assert.doesNotThrow(() => validateBackup(withSource('v1-json')));
+  assert.throws(() => validateBackup(withSource('unknown')), /Invalid import history/);
   const oldSettings = {
     preferredUnit: 'kg', defaultRestSeconds: 120, soundEnabled: true, hapticsEnabled: true,
   };

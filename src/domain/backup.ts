@@ -167,7 +167,7 @@ export function validateBackup(raw: unknown): Backup {
   );
   if (
     data.importKeys.some(
-      ([key, s]) => !completed.has(s) || !/^[a-z0-9-]+:/.test(key)
+      ([key, s]) => !completed.has(s) || !/^(csv|v1-json):/.test(key)
     )
   )
     throw Error('Invalid import history.');
