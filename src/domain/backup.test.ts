@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { csvExport, validateBackup } from './backup.ts';
+import { csvExport, measurementsCsvExport, validateBackup } from './backup.ts';
+import { MEASUREMENT_SITES } from './measurements.ts';
 import { csvRows, planCsvImport } from './csv-import.ts';
 import { DEFAULT_SETTINGS } from './types.ts';
 
@@ -97,6 +98,36 @@ test('CSV import rejects JSON files and out-of-range dates or durations', () => 
     const text = `Date,Duration Seconds,Exercise Name,Weight,Reps\n${row}`;
     assert.throws(() => planCsvImport(text, empty), /Invalid Session date or duration/);
   }
+});
+
+test('measurements CSV converts each unit independently and protects multiline notes', () => {
+  const entry = {
+    id: 'baseline', measuredAt: date, bodyweightKg: 100, bodyFatPercent: 18.5,
+    measurementsCm: { chest: 101.6, calfRight: 38.1 }, note: '=A1,"test"\nnext',
+  };
+  const header = [
+    'Date', 'Bodyweight (lbs)', 'Body Fat (%)',
+    ...MEASUREMENT_SITES.map(({ label }) => `${label} (in)`), 'Notes',
+  ];
+  assert.equal(measurementsCsvExport([], 'lbs', 'in'), header.join(','));
+  const csv = measurementsCsvExport([entry], 'lbs', 'in');
+  assert.ok(csv.startsWith(header.join(',') + '\r\n'));
+  assert.ok(csv.endsWith(`"'=A1,""test""\nnext"`));
+  const [columns, row] = csvRows(csv);
+  assert.deepEqual(columns, header);
+  assert.deepEqual(row.slice(0, 3), [date, '220.5', '18.5']);
+  assert.equal(row[columns.indexOf('Chest (in)')], '40');
+  assert.equal(row[columns.indexOf('Waist (in)')], '');
+  assert.equal(row[columns.indexOf('Right calf (in)')], '15');
+  assert.equal(row.at(-1), "'" + entry.note);
+
+  const [, metric, sparse] = csvRows(measurementsCsvExport([
+    entry, { ...entry, bodyweightKg: null, bodyFatPercent: null },
+  ], 'kg', 'cm'));
+  assert.equal(metric[1], '100');
+  assert.equal(metric[5], '101.6');
+  assert.deepEqual(sparse.slice(1, 3), ['', '']);
+  assert.equal(csvRows(measurementsCsvExport([entry], 'kg', 'in'))[1][5], '40');
 });
 
 test('Native Backup defaults missing fields and validates settings, sessions and body measurements', () => {

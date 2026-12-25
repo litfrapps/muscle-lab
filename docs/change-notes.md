@@ -71,6 +71,30 @@
 
 **Verified.** `impeccable detect --scope layout` (0 findings), `npm run type-check`, `npm run lint`, `npm test` (157/157), and a read-only Codex review (all 4 in-scope findings resolved) passed. Visual inspection on web and physical Android testing remain manual.
 
+## 2026-12-25 — Settings expansion (9 gym-floor, recovery, calculator, and backup features)
+
+**User request.** Implement High-Impact items 1–5 (keep screen awake, restore deleted/archived exercises, backup freshness & pre-restore safety, auto-start rest mode, manage per-exercise rest overrides) and Nice-to-Have items 1–4 (barbell plate calculator, Android rest notification check & test alert, saved tape measurement unit, Body Measurements CSV export), splitting domain/data work with Codex.
+
+**User preferences.**
+- Keep Settings compact by placing secondary management lists (custom exercise rest overrides, deleted exercises) in tap-to-open sheets and combining E1RM + Plates into one tabbed calculator card.
+- Persist `cm`/`in` tape unit independently from `kg`/`lbs` and sync between Settings and Body Measurements.
+
+**Implemented.**
+- **Domain & Persistence (Codex):**
+  - Extended `AppSettings` (`src/domain/types.ts`, `src/domain/sessions.ts`) with `keepScreenAwake`, `autoStartRestMode` (`'all' | 'working_only' | 'manual'`), `measurementUnit` (`'cm' | 'in'`), and `lastBackupAt`, backed by SQLite migration 11 (`src/data/migrations.ts`, backfilling `measurement_unit` from `preferred_unit`) and backward-compatible Native Backup v2 defaults (`src/domain/backup.ts`).
+  - Added `shouldAutoStartRest` (`src/domain/rest.ts`), exact integer-scaled `calculatePlates` (`src/domain/plates.ts`), and `measurementsCsvExport` (`src/domain/backup.ts`).
+  - Added `restoreCustomExercise`, `restoreBuiltinExercise`, `clearRestDuration`, and `clearAllRestDurations` across `src/data/types.ts`, `src/data/sqlite-repository.ts`, and `src/data/memory-repository.ts`, with unit and contract tests.
+- **Native Integrations & UI:**
+  - Installed `expo-keep-awake` via `npx expo install expo-keep-awake` and wired focus-aware wake lock (`useIsFocused` + `keepScreenAwake`) and `shouldAutoStartRest` into `src/components/ActiveSessionView.tsx`.
+  - Added `clearDuration` / `clearAllDurations` to `src/data/useRest.ts`, optional filename prefix to `src/utils/files.ts`, and `getRestNotificationStatus`, `openNotificationSettings`, and `sendTestRestAlert` to `src/utils/restAlert.ts`.
+  - Synced `src/app/measurements.tsx` to read and persist `settings.measurementUnit`.
+  - Upgraded `src/app/settings.tsx` with `Tape unit`, `Auto-start rest`, `Keep screen awake`, Android `Rest alerts` status + Test/Settings actions, tabbed `E1RM` | `Plates` calculator (tappable working-load `%` chips feed directly into `Plates`), `Last exported` freshness date, `Export Measurements CSV`, `Exercise Rest Times` reset sheet, `Deleted Exercises` restore sheet, and a Current vs. Backup comparison dialog with `Export current data first` before restoring.
+  - Updated `DESIGN.md`.
+
+**Implementation choices.** Stored bar weight per unit (`20 kg` / `45 lb` default, `0` option for plate-loaded machines) and cleared calculator inputs on `KG`/`LBS` switch to prevent silent unit mismatches; wrote the fresh export timestamp directly into the exported Native Backup JSON and used honest `"Last shared"` / `"Share sheet opened"` copy on Android where `shareAsync` resolves on dismissal; kept automatic rest starts from recreating cleared exercise rest overrides (`remember: false`); checked Android notification channel importance in addition to app permission; captured the tape unit on check-in editor open to prevent unit-toggle races; guarded async `expo-keep-awake` cleanup on unmount/blur; and gated `keepScreenAwake` on Workout tab focus so leaving the workout releases the wake lock automatically.
+
+**Verified.** `npm run type-check`, `npm run lint`, `npm test` (157/157), and Codex read-only review (all High/Medium/Low findings resolved) passed. Physical Android APK testing (`expo-keep-awake`, Android notification channel/settings deep link) and browser UI inspection remain manual.
+
 ## 2026-12-25 — Muscle-based auto-titles and optional renaming for Sessions
 
 **User request.** Replace the long exercise-name list shown on non-Routine Completed Sessions with a concise Primary Muscle auto-title and add optional Session renaming.

@@ -55,6 +55,7 @@ import { useRepository } from '@/data/RepositoryProvider';
 import type { UpdateManifest } from '@/domain/appUpdate';
 import {
   csvExport,
+  measurementsCsvExport,
   validateBackup,
   type Backup,
 } from '@/domain/backup';
@@ -970,6 +971,28 @@ export default function SettingsScreen() {
           disabled={busy}
           onPress={() =>
             void run(() => saveText(csvExport(completedSessions), 'csv'))
+          }
+        />
+
+        <ActionRow
+          icon={
+            <Ruler color={colors.inkSecondary} size={17} strokeWidth={1.9} />
+          }
+          title="Export Measurements CSV"
+          description={`${bodyMeasurements.length} ${bodyMeasurements.length === 1 ? 'check-in' : 'check-ins'} · ${settings.preferredUnit} & ${settings.measurementUnit}`}
+          disabled={busy}
+          onPress={() =>
+            void run(() =>
+              saveText(
+                measurementsCsvExport(
+                  bodyMeasurements,
+                  settings.preferredUnit,
+                  settings.measurementUnit
+                ),
+                'csv',
+                'muscle-lab-measurements'
+              )
+            )
           }
         />
 

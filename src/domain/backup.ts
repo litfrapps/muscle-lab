@@ -3,20 +3,26 @@ import {
   AUTO_START_REST_MODES,
   MUSCLE_GROUPS,
   SET_CATEGORIES,
+  type MeasurementUnit,
   type Session,
+  type WeightUnit,
 } from './types.ts';
 import { BUILTIN_EXERCISES, importedExercise } from './exercises.ts';
 import { uniqueIds } from './history.ts';
 import {
   MEASUREMENT_SITE_KEYS,
+  MEASUREMENT_SITES,
+  convertLength,
   defaultLengthUnit,
   validateBodyMeasurement,
+  type BodyMeasurementEntry,
 } from './measurements.ts';
 import {
   STANDARD_PLATES,
   defaultAvailablePlates,
   normalizeAvailablePlatesForUnit,
 } from './plates.ts';
+import { convertWeight } from './progression.ts';
 import { validateSetState } from './sessions.ts';
 
 const id = z.string().refine((v) => !!v.trim());
@@ -213,6 +219,42 @@ function csvText(value: string) {
   return /^[=+@\t\r-]/.test(value) ? "'" + value : value;
 }
 
+function csvRow(values: (string | number | null | undefined)[]) {
+  return values.map((value) => {
+    const field = String(value ?? '');
+    return /[",\r\n]/.test(field) ? '"' + field.replaceAll('"', '""') + '"' : field;
+  }).join(',');
+}
+
+export function measurementsCsvExport(
+  entries: readonly BodyMeasurementEntry[],
+  weightUnit: WeightUnit,
+  lengthUnit: MeasurementUnit
+): string {
+  const rows = [
+    csvRow([
+      'Date',
+      `Bodyweight (${weightUnit})`,
+      'Body Fat (%)',
+      ...MEASUREMENT_SITES.map(({ label }) => `${label} (${lengthUnit})`),
+      'Notes',
+    ]),
+  ];
+  for (const entry of entries) {
+    rows.push(csvRow([
+      entry.measuredAt,
+      entry.bodyweightKg === null ? null : convertWeight(entry.bodyweightKg, 'kg', weightUnit),
+      entry.bodyFatPercent,
+      ...MEASUREMENT_SITES.map(({ key }) => {
+        const cm = entry.measurementsCm[key];
+        return cm === undefined ? null : convertLength(cm, lengthUnit);
+      }),
+      csvText(entry.note),
+    ]));
+  }
+  return rows.join('\r\n');
+}
+
 export function csvExport(sessions: Session[]) {
   const rows = [
     'Date,Session ID,Duration (Seconds),Exercise ID,Exercise Name,Set Order,Weight,Unit,Reps,Category,Notes',
@@ -223,7 +265,7 @@ export function csvExport(sessions: Session[]) {
       for (const set of e.sets) {
         if (!set.completed) continue;
         rows.push(
-          [
+          csvRow([
             s.startedAt,
             csvText(s.id),
             s.durationSeconds,
@@ -235,14 +277,7 @@ export function csvExport(sessions: Session[]) {
             set.reps,
             set.category,
             csvText([s.note, e.note].filter(Boolean).join('\n')),
-          ]
-            .map((value) => {
-              const field = String(value ?? '');
-              return /[",\r\n]/.test(field)
-                ? '"' + field.replaceAll('"', '""') + '"'
-                : field;
-            })
-            .join(',')
+          ])
         );
       }
   }

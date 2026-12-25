@@ -19,10 +19,14 @@ export async function pickText() {
   }
   return new File(asset.uri).text();
 }
-export async function saveText(content: string, format: 'csv' | 'json') {
+export async function saveText(
+  content: string,
+  format: 'csv' | 'json',
+  prefix = 'muscle-lab'
+) {
   const mimeType = format === 'json' ? 'application/json' : 'text/csv';
   const name =
-    'muscle-lab-' + new Date().toISOString().slice(0, 10) + '.' + format;
+    prefix + '-' + new Date().toISOString().slice(0, 10) + '.' + format;
   if (Platform.OS === 'web') {
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([content], { type: mimeType }));
