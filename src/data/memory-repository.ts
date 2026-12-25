@@ -445,6 +445,12 @@ export function createMemoryRepository(
     async restDurations() {
       return Object.fromEntries(durations);
     },
+    async clearRestDuration(exerciseId) {
+      durations.delete(exerciseId);
+    },
+    async clearAllRestDurations() {
+      durations.clear();
+    },
     async setRestTimer(next, remember = false) {
       if (next) {
         validateRest(next);

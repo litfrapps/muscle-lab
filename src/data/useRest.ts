@@ -89,7 +89,29 @@ export function useRest(settings: AppSettings) {
       subscription.remove();
     };
   }, [timer, change]);
-  return { timer, durations, change, reload, message, setMessage };
+  const clearDuration = useCallback(
+    async (exerciseId: string) => {
+      await repository.clearRestDuration(exerciseId);
+      setDurations(await repository.restDurations());
+    },
+    [repository]
+  );
+
+  const clearAllDurations = useCallback(async () => {
+    await repository.clearAllRestDurations();
+    setDurations({});
+  }, [repository]);
+
+  return {
+    timer,
+    durations,
+    change,
+    reload,
+    clearDuration,
+    clearAllDurations,
+    message,
+    setMessage,
+  };
 }
 
 export function useRemaining(timer: RestTimer | null) {

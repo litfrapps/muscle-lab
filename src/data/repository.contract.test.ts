@@ -398,6 +398,26 @@ function repositoryContract(
       }
     });
 
+    test('clears one or all remembered durations without disturbing the active timer', async (context) => {
+      const repo = createRepository(context);
+      const session = await repo.startActiveSession();
+      const bench = await repo.addExerciseEntry(session.id, benchPress);
+      const legs = await repo.addExerciseEntry(session.id, squat);
+      const timer = { entryId: legs.id, seconds: 90, endTime: 192000, notificationId: 'alert' };
+      await repo.setRestTimer({ ...timer, entryId: bench.id, seconds: 60 }, true);
+      await repo.setRestTimer(timer, true);
+      assert.deepEqual(await repo.restDurations(), {
+        [benchPress.exerciseId]: 60, [squat.exerciseId]: 90,
+      });
+      await repo.clearRestDuration(benchPress.exerciseId);
+      await repo.clearRestDuration(benchPress.exerciseId);
+      assert.deepEqual(await repo.restDurations(), { [squat.exerciseId]: 90 });
+      await repo.clearAllRestDurations();
+      assert.deepEqual(await repo.restDurations(), {});
+      assert.deepEqual((await repo.exportBackup()).restDurations, {});
+      assert.deepEqual(await repo.getRestTimer(), timer);
+    });
+
     test('completed sessions sort by instant then descending ID across offsets', async (context) => {
       const repo = createRepository(context);
       const backup = await repo.exportBackup();

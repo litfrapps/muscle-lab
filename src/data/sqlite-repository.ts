@@ -884,6 +884,14 @@ export function createSqliteRepository(
       }>('SELECT * FROM rest_durations');
       return Object.fromEntries(rows.map((r) => [r.exercise_id, r.seconds]));
     },
+    async clearRestDuration(exerciseId) {
+      await ensureInit();
+      await executor.run('DELETE FROM rest_durations WHERE exercise_id = ?;', [exerciseId]);
+    },
+    async clearAllRestDurations() {
+      await ensureInit();
+      await executor.run('DELETE FROM rest_durations;');
+    },
     async setRestTimer(timer, remember = false) {
       await ensureInit();
       await executor.withTransaction(async (txn) => {

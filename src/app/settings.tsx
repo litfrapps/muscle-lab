@@ -339,6 +339,7 @@ export default function SettingsScreen() {
   const [preview, show] = useState<{ text: string; plan: ImportPlan } | null>(
     null
   );
+  const [restSheetOpen, setRestSheetOpen] = useState(false);
   const [deletedSheetOpen, setDeletedSheetOpen] = useState(false);
   const [customExercises, setCustomExercises] = useState<Exercise[]>([]);
   const [deletedBuiltinIds, setDeletedBuiltinIds] = useState<string[]>([]);
@@ -486,6 +487,25 @@ export default function SettingsScreen() {
     });
     updateLocalSettings(next);
   }
+
+  const exerciseNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const ex of BUILTIN_EXERCISES) map.set(ex.id, ex.name);
+    for (const ex of customExercises) map.set(ex.id, ex.name);
+    return map;
+  }, [customExercises]);
+
+  const restOverrides = useMemo(
+    () =>
+      Object.entries(rest.durations)
+        .map(([exerciseId, duration]) => ({
+          exerciseId,
+          name: exerciseNameById.get(exerciseId) ?? exerciseId,
+          seconds: duration,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [rest.durations, exerciseNameById]
+  );
 
   const deletedBuiltins = useMemo(
     () =>
@@ -675,6 +695,30 @@ export default function SettingsScreen() {
               );
             })}
           </View>
+
+          {restOverrides.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Manage ${restOverrides.length} custom exercise rest timers`}
+              disabled={busy}
+              hitSlop={{ top: 6, bottom: 6 }}
+              onPress={() => setRestSheetOpen(true)}
+              style={({ pressed }) => [
+                styles.inlineLinkRow,
+                pressed && !busy && styles.actionRowPressed,
+                busy && styles.disabled,
+              ]}
+            >
+              <Text style={styles.inlineLinkText}>
+                Custom exercise timers · {restOverrides.length}
+              </Text>
+              <ChevronRight
+                color={colors.inkMuted}
+                size={15}
+                strokeWidth={2}
+              />
+            </Pressable>
+          ) : null}
         </View>
 
         <View style={[styles.restRow, styles.hairlineTop]}>
@@ -1202,6 +1246,74 @@ export default function SettingsScreen() {
         </View>
       </Modal>
 
+      {restSheetOpen && (
+        <Sheet
+          title="Exercise Rest Times"
+          close={() => setRestSheetOpen(false)}
+        >
+          <Text style={ui.meta}>
+            Remembered timers override your global {formatElapsedDuration(seconds)}{' '}
+            default for these exercises.
+          </Text>
+          {restOverrides.length === 0 ? (
+            <Text style={styles.rowSub}>
+              All exercises currently use the global default.
+            </Text>
+          ) : (
+            <>
+              <View style={styles.sheetList}>
+                {restOverrides.map((item, i) => (
+                  <View
+                    key={item.exerciseId}
+                    style={[styles.sheetItemRow, i > 0 && styles.hairlineTop]}
+                  >
+                    <View style={styles.sheetItemInfo}>
+                      <Text style={styles.rowTitle} numberOfLines={1}>
+                        {item.name}
+                      </Text>
+                      <Text style={styles.rowSub}>
+                        {formatElapsedDuration(item.seconds)}
+                      </Text>
+                    </View>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Reset rest timer for ${item.name} to default`}
+                      disabled={busy}
+                      hitSlop={{ top: 6, bottom: 6 }}
+                      onPress={() => {
+                        triggerLightHaptic(settings.hapticsEnabled);
+                        void run(async () => {
+                          await rest.clearDuration(item.exerciseId);
+                        });
+                      }}
+                      style={({ pressed }) => [
+                        styles.smallButton,
+                        pressed && !busy && styles.smallButtonPressed,
+                        busy && styles.disabled,
+                      ]}
+                    >
+                      <Text style={styles.smallButtonLabel}>Reset</Text>
+                    </Pressable>
+                  </View>
+                ))}
+              </View>
+              <Action
+                label={`Reset all to ${formatElapsedDuration(seconds)}`}
+                disabled={busy}
+                onPress={() => {
+                  triggerLightHaptic(settings.hapticsEnabled);
+                  void run(async () => {
+                    await rest.clearAllDurations();
+                    setRestSheetOpen(false);
+                    report('Custom exercise rest timers reset to default.');
+                  });
+                }}
+              />
+            </>
+          )}
+        </Sheet>
+      )}
+
       {deletedSheetOpen && (
         <Sheet
           title="Deleted Exercises"
@@ -1537,6 +1649,20 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing.sm,
     minHeight: 34,
+  },
+  inlineLinkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 34,
+    paddingHorizontal: spacing.sm,
+    marginHorizontal: -spacing.sm,
+    borderRadius: radii.badge + 2,
+  },
+  inlineLinkText: {
+    ...typography.meta,
+    color: colors.inkSecondary,
+    fontVariant: ['tabular-nums'],
   },
   smallButton: {
     minHeight: 32,
