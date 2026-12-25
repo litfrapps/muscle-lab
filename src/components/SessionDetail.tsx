@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Keyboard,
   Pressable,
@@ -7,7 +7,8 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Pencil } from 'lucide-react-native';
+import { Check, Pencil } from 'lucide-react-native';
+import { AnimatedDialogCard, AnimatedScrim } from '@/components/Motion';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { useRepository } from '@/data/RepositoryProvider';
 import type {
@@ -15,14 +16,16 @@ import type {
   Session,
   ExerciseEntry,
   SessionSet,
+  SetCategory,
 } from '@/domain/types';
+import { isBodyweightExercise } from '@/domain/exercises';
 import {
   formatElapsedDuration,
   normalizeSessionName,
   sessionAutoTitle,
   sessionDisplayTitle,
 } from '@/domain/sessions';
-import { colors, spacing, touchTargets } from '@/theme/tokens';
+import { colors, radii, spacing, touchTargets, typography } from '@/theme/tokens';
 import {
   Action,
   AlertDialog,
@@ -33,7 +36,11 @@ import {
 } from './Controls';
 import { triggerLightHaptic, triggerWarningHaptic } from '@/utils/haptics';
 import { SaveRoutine } from './Routines';
-import { SetRow } from './SetRow';
+import {
+  SET_CATEGORY_OPTIONS,
+  SetRow,
+  type SetRowModalHost,
+} from './SetRow';
 import { ExercisePickerModal } from './ExercisePickerModal';
 
 function blank(entryId: string, n: number): SessionSet {
@@ -68,6 +75,26 @@ export function SessionDetail({
   const [renameError, setRenameError] = useState('');
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
   const [error, setError] = useState('');
+  const [committing, setCommitting] = useState(false);
+  const committingRef = useRef(false);
+  const [categoryOverlay, setCategoryOverlay] = useState<{
+    setOrder: number;
+    category: SetCategory;
+    onSelect: (next: SetCategory) => void;
+  } | null>(null);
+  const [typoOverlay, setTypoOverlay] = useState<{
+    reps: number;
+    onFix: () => void;
+    onKeep: () => void;
+  } | null>(null);
+
+  const setModalHost = useMemo<SetRowModalHost>(
+    () => ({
+      openCategory: (opts) => setCategoryOverlay(opts),
+      openTypoGuard: (opts) => setTypoOverlay(opts),
+    }),
+    []
+  );
 
   const autoTitle = sessionAutoTitle(draft, catalog);
   const displayTitle = sessionDisplayTitle(draft, catalog);
@@ -92,6 +119,9 @@ export function SessionDetail({
     });
   }
   async function commit() {
+    if (committingRef.current) return;
+    committingRef.current = true;
+    setCommitting(true);
     try {
       if (deleting) await repository.deleteCompletedSession(session.id);
       else await repository.editCompletedSession(draft);
@@ -101,6 +131,9 @@ export function SessionDetail({
       Keyboard.dismiss();
       triggerWarningHaptic(settings.hapticsEnabled);
       setError(e instanceof Error ? e.message : 'Unable to update Session.');
+    } finally {
+      committingRef.current = false;
+      setCommitting(false);
     }
   }
   async function handleQuickRename(nextName: string) {
@@ -164,10 +197,12 @@ export function SessionDetail({
         visible
         title="Delete this Completed Session?"
         message="This permanently removes its Exercise Entries and Sets."
-        confirmLabel="Delete Session"
+        confirmLabel={committing ? 'Deleting...' : 'Delete Session'}
         confirmAccessibilityLabel="Confirm deletion"
+        disabled={committing}
         error={error || undefined}
         onCancel={() => {
+          if (committing) return;
           setError('');
           confirm(false);
         }}
@@ -178,19 +213,110 @@ export function SessionDetail({
     <Sheet
       title={editing ? 'Edit Session' : 'Completed Session'}
       close={
-        error
-          ? () => setError('')
-          : renaming
-            ? () => {
-                if (!savingName) {
-                  setRenameError('');
-                  setRenaming(false);
-                }
-              }
-            : close
+        typoOverlay
+          ? () => {
+              typoOverlay.onFix();
+              setTypoOverlay(null);
+            }
+          : categoryOverlay
+            ? () => setCategoryOverlay(null)
+            : error
+              ? () => setError('')
+              : renaming
+                ? () => {
+                    if (!savingName) {
+                      setRenameError('');
+                      setRenaming(false);
+                    }
+                  }
+                : close
       }
       overlay={
         <>
+          {categoryOverlay ? (
+            <View style={[ui.dialogOverlayAnimated, StyleSheet.absoluteFill]}>
+              <AnimatedScrim
+                accessibilityLabel="Close set type menu"
+                onPress={() => setCategoryOverlay(null)}
+              />
+              <AnimatedDialogCard style={ui.dialog}>
+                <View style={styles.catHeader}>
+                  <Text style={ui.title}>SET TYPE</Text>
+                  <Text style={ui.meta}>Set #{categoryOverlay.setOrder}</Text>
+                </View>
+                {SET_CATEGORY_OPTIONS.map((option) => {
+                  const selected = option.id === categoryOverlay.category;
+                  const badgeText =
+                    option.badge ?? String(categoryOverlay.setOrder);
+                  return (
+                    <Pressable
+                      key={option.id}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: selected }}
+                      accessibilityLabel={`${option.label}: ${option.description}`}
+                      onPress={() => {
+                        categoryOverlay.onSelect(option.id);
+                        setCategoryOverlay(null);
+                      }}
+                      style={({ pressed }) => [
+                        styles.catItem,
+                        selected && styles.catItemSelected,
+                        pressed && styles.catItemPressed,
+                      ]}
+                    >
+                      <View style={styles.catBadge}>
+                        <Text
+                          style={[
+                            styles.catBadgeText,
+                            option.id === 'warmup' && {
+                              color: colors.warmupAmber,
+                            },
+                            option.id === 'failure' && {
+                              color: colors.failureOrange,
+                            },
+                            option.id === 'dropset' && {
+                              color: colors.dropsetViolet,
+                            },
+                          ]}
+                        >
+                          {badgeText}
+                        </Text>
+                      </View>
+                      <View style={styles.catCopy}>
+                        <View style={styles.catLabelRow}>
+                          <Text style={ui.label}>{option.label}</Text>
+                          {selected ? (
+                            <Check
+                              color={colors.crimsonPrimary}
+                              size={14}
+                              strokeWidth={2.8}
+                            />
+                          ) : null}
+                        </View>
+                        <Text style={ui.meta}>{option.description}</Text>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </AnimatedDialogCard>
+            </View>
+          ) : null}
+          <ConfirmDialog
+            withinModal
+            visible={typoOverlay !== null}
+            title="Rep-Typo Guard"
+            message={`${typoOverlay?.reps ?? 0} reps is unusually high for this Set. Keep this count?`}
+            cancelLabel="Fix reps"
+            confirmLabel="Keep reps"
+            onCancel={() => {
+              typoOverlay?.onFix();
+              setTypoOverlay(null);
+            }}
+            onConfirm={() => {
+              typoOverlay?.onKeep();
+              setTypoOverlay(null);
+            }}
+          />
           <RenameSessionDialog
             withinModal
             visible={renaming}
@@ -279,7 +405,13 @@ export function SessionDetail({
                 sets={entry.sets}
                 set={set}
                 unit={entry.unit}
-                isBodyweight={!!catalog.get(entry.exerciseId)?.isBodyweight}
+                isBodyweight={isBodyweightExercise(
+                  catalog.get(entry.exerciseId) ?? {
+                    id: entry.exerciseId,
+                    name: entry.exerciseName,
+                  }
+                )}
+                modalHost={setModalHost}
                 onUpdate={async (id, patch) =>
                   replace({
                     ...entry,
@@ -334,7 +466,12 @@ export function SessionDetail({
       {editing ? (
         <>
           <Action label="Add Exercise" onPress={() => pick(true)} />
-          <Action label="Save changes" primary onPress={() => void commit()} />
+          <Action
+            label={committing ? 'Saving...' : 'Save changes'}
+            primary
+            disabled={committing}
+            onPress={() => void commit()}
+          />
         </>
       ) : (
         <>
@@ -375,5 +512,48 @@ const styles = StyleSheet.create({
   },
   titleField: {
     gap: spacing.xs,
+  },
+  catHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  catItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.sm,
+    borderRadius: radii.input,
+    minHeight: touchTargets.minimum,
+  },
+  catItemSelected: {
+    backgroundColor: colors.surfaceCard,
+  },
+  catItemPressed: {
+    backgroundColor: colors.surfaceInteractive,
+  },
+  catBadge: {
+    width: 30,
+    height: 30,
+    borderRadius: radii.badge,
+    backgroundColor: colors.surfaceRecessed,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  catBadgeText: {
+    ...typography.numericInput,
+    color: colors.inkPrimary,
+  },
+  catCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  catLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
 });

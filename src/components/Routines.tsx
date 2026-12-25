@@ -6,12 +6,11 @@ import {
   touchTargets,
   typography,
 } from '@/theme/tokens';
-import { useState, useCallback, useMemo, useRef } from 'react';
+import { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import {
   Keyboard,
   KeyboardAvoidingView,
   Modal,
-  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -20,6 +19,20 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+  type SharedValue,
+} from 'react-native-reanimated';
+import {
+  GestureDetector,
+  GestureHandlerRootView,
+  ScrollView as GestureScrollView,
+  usePanGesture,
+} from 'react-native-gesture-handler';
+import { scheduleOnRN } from 'react-native-worklets';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import {
@@ -37,11 +50,15 @@ import { fromSession, type Routine } from '@/domain/routines';
 import type { CustomExerciseInput, Session, Exercise } from '@/domain/types';
 import { useRepository } from '@/data/RepositoryProvider';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
+import { MOTION_EASING } from '@/theme/motion';
 import { Action, AlertDialog, ConfirmDialog, ui } from './Controls';
 import { ExercisePickerModal } from './ExercisePickerModal';
-import { triggerWarningHaptic } from '@/utils/haptics';
-
-type DragState = { from: number; to: number; dy: number; height: number };
+import { PressScale } from './Motion';
+import {
+  triggerLightHaptic,
+  triggerSelectionHaptic,
+  triggerWarningHaptic,
+} from '@/utils/haptics';
 
 const ITEM_GAP = spacing.sm;
 
@@ -55,12 +72,13 @@ function routineCounts(items: Routine['items']) {
   };
 }
 
-function computeDropIndex(
+function computeDropIndexWorklet(
   from: number,
   dy: number,
   count: number,
-  heights: Record<number, number>
+  heights: number[]
 ): number {
+  'worklet';
   const step = (k: number) => (heights[k] ?? 104) + ITEM_GAP;
   let target = from;
   let remaining = dy;
@@ -80,84 +98,181 @@ function computeDropIndex(
 
 function RoutineExerciseRow({
   index,
+  itemCount,
   item,
   canDrag,
-  isDragging,
-  translateY,
+  activeIndexSV,
+  targetIndexSV,
+  dragYSV,
+  dragHeightSV,
+  heightsSV,
+  itemCountSV,
   onLayoutHeight,
   onChangeTarget,
+  onMoveStep,
   onRemove,
-  onDragStart,
-  onDragMove,
-  onDragEnd,
+  onDragGrab,
+  onDragStep,
+  onDragFinish,
 }: {
   index: number;
+  itemCount: number;
   item: Routine['items'][number];
   canDrag: boolean;
-  isDragging: boolean;
-  translateY: number;
+  activeIndexSV: SharedValue<number>;
+  targetIndexSV: SharedValue<number>;
+  dragYSV: SharedValue<number>;
+  dragHeightSV: SharedValue<number>;
+  heightsSV: SharedValue<number[]>;
+  itemCountSV: SharedValue<number>;
   onLayoutHeight: (index: number, height: number) => void;
   onChangeTarget: (index: number, target: number) => void;
+  onMoveStep: (index: number, delta: -1 | 1) => void;
   onRemove: (index: number) => void;
-  onDragStart: (index: number) => void;
-  onDragMove: (index: number, dy: number) => void;
-  onDragEnd: (commit: boolean) => void;
+  onDragGrab: () => void;
+  onDragStep: () => void;
+  onDragFinish: (commit: boolean, from: number, to: number) => void;
 }) {
-  const panResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => canDrag,
-        onMoveShouldSetPanResponder: () => canDrag,
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderGrant: () => {
-          onDragStart(index);
+  const reduced = useReducedMotion();
+
+  const pan = usePanGesture({
+    enabled: canDrag,
+    activeOffsetY: [-4, 4],
+    onActivate: () => {
+      if (activeIndexSV.get() >= 0) return;
+      activeIndexSV.set(index);
+      targetIndexSV.set(index);
+      dragYSV.set(0);
+      const h = heightsSV.get()[index] ?? 104;
+      dragHeightSV.set(h);
+      scheduleOnRN(onDragGrab);
+    },
+    onUpdate: (e) => {
+      if (activeIndexSV.get() !== index) return;
+      dragYSV.set(e.translationY);
+      const nextTarget = computeDropIndexWorklet(
+        index,
+        e.translationY,
+        itemCountSV.get(),
+        heightsSV.get()
+      );
+      if (nextTarget !== targetIndexSV.get()) {
+        targetIndexSV.set(nextTarget);
+        scheduleOnRN(onDragStep);
+      }
+    },
+    onDeactivate: (e) => {
+      const from = activeIndexSV.get();
+      const to = targetIndexSV.get();
+      if (from !== index) return;
+      const commit = !e.canceled && from >= 0 && to >= 0 && from !== to;
+      if (!commit) {
+        activeIndexSV.set(-1);
+        targetIndexSV.set(-1);
+        dragYSV.set(0);
+      }
+      scheduleOnRN(onDragFinish, commit, from, to);
+    },
+  });
+
+  const animatedRowStyle = useAnimatedStyle(() => {
+    const active = activeIndexSV.get();
+    if (active === index) {
+      return {
+        zIndex: 20,
+        borderColor: colors.crimsonPrimary,
+        backgroundColor: colors.surfaceElevated,
+        transform: [
+          { translateY: dragYSV.get() },
+          { scale: reduced ? 1 : 1.02 },
+        ],
+      };
+    }
+    if (active < 0) {
+      return {
+        zIndex: 0,
+        borderColor: colors.borderSubtle,
+        backgroundColor: colors.surfaceCard,
+        transform: [{ translateY: 0 }, { scale: 1 }],
+      };
+    }
+    const to = targetIndexSV.get();
+    const shift = dragHeightSV.get() + ITEM_GAP;
+    let offset = 0;
+    if (active < to && index > active && index <= to) {
+      offset = -shift;
+    } else if (active > to && index >= to && index < active) {
+      offset = shift;
+    }
+    return {
+      zIndex: 0,
+      borderColor: colors.borderSubtle,
+      backgroundColor: colors.surfaceCard,
+      transform: [
+        {
+          translateY: reduced
+            ? offset
+            : withTiming(offset, {
+                duration: 180,
+                easing: MOTION_EASING.easeOut,
+              }),
         },
-        onPanResponderMove: (_evt, gesture) => {
-          onDragMove(index, gesture.dy);
-        },
-        onPanResponderRelease: () => {
-          onDragEnd(true);
-        },
-        onPanResponderTerminate: () => {
-          onDragEnd(false);
-        },
-      }),
-    [canDrag, index, onDragStart, onDragMove, onDragEnd]
-  );
+        { scale: 1 },
+      ],
+    };
+  });
 
   return (
-    <View
+    <Animated.View
       onLayout={(e) => onLayoutHeight(index, e.nativeEvent.layout.height)}
-      style={[
-        styles.exerciseCard,
-        isDragging && styles.exerciseCardDragging,
-        translateY !== 0 && { transform: [{ translateY }] },
-      ]}
+      style={[styles.exerciseCard, animatedRowStyle]}
     >
       <Text style={styles.exerciseName}>{item.exerciseName}</Text>
       <View style={styles.itemControls}>
-        <View
-          accessible
-          accessibilityRole="button"
-          accessibilityLabel={'Reorder ' + item.exerciseName}
-          accessibilityHint="Drag up or down to reposition"
-          accessibilityState={{ disabled: !canDrag }}
-          {...panResponder.panHandlers}
-          style={[
-            styles.iconButton,
-            styles.dragHandle,
-            !canDrag && styles.disabled,
-          ]}
-        >
-          <GripVertical
-            color={isDragging ? colors.inkPrimary : colors.inkMuted}
-            size={18}
-            strokeWidth={2}
-          />
-        </View>
+        <GestureDetector gesture={pan}>
+          <View
+            accessible
+            accessibilityRole="button"
+            accessibilityLabel={'Reorder ' + item.exerciseName}
+            accessibilityHint="Drag up or down, or use actions to move"
+            accessibilityState={{ disabled: !canDrag }}
+            accessibilityActions={[
+              ...(index > 0
+                ? [{ name: 'moveUp', label: `Move ${item.exerciseName} up` }]
+                : []),
+              ...(index < itemCount - 1
+                ? [
+                    {
+                      name: 'moveDown',
+                      label: `Move ${item.exerciseName} down`,
+                    },
+                  ]
+                : []),
+            ]}
+            onAccessibilityAction={(e) => {
+              if (e.nativeEvent.actionName === 'moveUp') {
+                onMoveStep(index, -1);
+              } else if (e.nativeEvent.actionName === 'moveDown') {
+                onMoveStep(index, 1);
+              }
+            }}
+            style={[
+              styles.iconButton,
+              styles.dragHandle,
+              !canDrag && styles.disabled,
+            ]}
+          >
+            <GripVertical
+              color={colors.inkMuted}
+              size={18}
+              strokeWidth={2}
+            />
+          </View>
+        </GestureDetector>
 
         <View style={styles.stepper}>
-          <Pressable
+          <PressScale
+            scaleDown={0.92}
             accessibilityRole="button"
             accessibilityLabel={'Fewer Sets for ' + item.exerciseName}
             disabled={item.target === 1}
@@ -169,14 +284,15 @@ function RoutineExerciseRow({
             ]}
           >
             <Minus color={colors.inkPrimary} size={16} strokeWidth={2.2} />
-          </Pressable>
+          </PressScale>
           <View style={styles.setsReadout}>
             <Text style={styles.setsValue}>{item.target}</Text>
             <Text style={styles.setsUnit}>
               {item.target === 1 ? 'set' : 'sets'}
             </Text>
           </View>
-          <Pressable
+          <PressScale
+            scaleDown={0.92}
             accessibilityRole="button"
             accessibilityLabel={'More Sets for ' + item.exerciseName}
             onPress={() => onChangeTarget(index, item.target + 1)}
@@ -186,10 +302,11 @@ function RoutineExerciseRow({
             ]}
           >
             <Plus color={colors.inkPrimary} size={16} strokeWidth={2.2} />
-          </Pressable>
+          </PressScale>
         </View>
 
-        <Pressable
+        <PressScale
+          scaleDown={0.92}
           accessibilityRole="button"
           accessibilityLabel={'Remove ' + item.exerciseName}
           onPress={() => onRemove(index)}
@@ -205,9 +322,9 @@ function RoutineExerciseRow({
               strokeWidth={1.9}
             />
           )}
-        </Pressable>
+        </PressScale>
       </View>
-    </View>
+    </Animated.View>
   );
 }
 
@@ -220,19 +337,28 @@ export function SaveRoutine({
 }) {
   const { repository } = useRepository();
   const [message, setMessage] = useState('');
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   if (!session.entries.length) return null;
   return (
     <Action
-      label={message || 'Save as Routine'}
-      disabled={message === 'Routine saved'}
+      label={saving ? 'Saving Routine...' : message || 'Save as Routine'}
+      disabled={saving || message === 'Routine saved'}
       onPress={() => {
+        if (savingRef.current || message === 'Routine saved') return;
+        savingRef.current = true;
+        setSaving(true);
         void repository
           .saveRoutine(fromSession(session))
           .then(() => {
             setMessage('Routine saved');
             onSaved?.();
           })
-          .catch(() => setMessage('Retry saving Routine'));
+          .catch(() => setMessage('Retry saving Routine'))
+          .finally(() => {
+            savingRef.current = false;
+            setSaving(false);
+          });
       }}
     />
   );
@@ -252,79 +378,122 @@ export function Routines({
   const { repository } = useRepository();
   const { setActiveSession, dismissLastCompleted, lastCompletedSession, settings } =
     useActiveSession();
+  const reduced = useReducedMotion();
   const [list, setList] = useState<Routine[]>([]);
   const [selected, setSelected] = useState<Routine | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [draft, edit] = useState<Routine | null>(null);
   const [picker, showPicker] = useState(false);
   const [error, setError] = useState('');
-  const [drag, setDrag] = useState<DragState | null>(null);
-  const heightsRef = useRef<Record<number, number>>({});
-  const dragRef = useRef<DragState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const [isDraggingRow, setIsDraggingRow] = useState(false);
+  const heightsRef = useRef<number[]>([]);
+  const activeIndexSV = useSharedValue(-1);
+  const targetIndexSV = useSharedValue(-1);
+  const dragYSV = useSharedValue(0);
+  const dragHeightSV = useSharedValue(104);
+  const heightsSV = useSharedValue<number[]>([]);
+  const itemCountSV = useSharedValue(0);
+
+  useEffect(() => {
+    const count = draft?.items.length ?? 0;
+    itemCountSV.set(count);
+    if (heightsRef.current.length !== count) {
+      heightsRef.current = heightsRef.current.slice(0, count);
+      heightsSV.set([...heightsRef.current]);
+    }
+  }, [draft?.id, draft?.items.length, heightsSV, itemCountSV]);
+
+  useLayoutEffect(() => {
+    activeIndexSV.set(-1);
+    targetIndexSV.set(-1);
+    dragYSV.set(0);
+  }, [activeIndexSV, dragYSV, draft?.items, targetIndexSV]);
+
   const reload = useCallback(
     () => repository.listRoutines().then(setList),
     [repository]
   );
-  const handleLayoutHeight = useCallback((index: number, height: number) => {
-    heightsRef.current[index] = height;
-  }, []);
-  const handleChangeTarget = useCallback((index: number, target: number) => {
-    edit((prev) => {
-      if (!prev) return prev;
-      const items = [...prev.items];
-      items[index] = { ...items[index], target };
-      return { ...prev, items };
-    });
-  }, []);
-  const handleRemoveItem = useCallback((index: number) => {
-    edit((prev) => {
-      if (!prev) return prev;
-      const items = [...prev.items];
-      items.splice(index, 1);
-      return { ...prev, items };
-    });
-  }, []);
-  const handleDragStart = useCallback((index: number) => {
-    const next: DragState = {
-      from: index,
-      to: index,
-      dy: 0,
-      height: heightsRef.current[index] ?? 104,
-    };
-    dragRef.current = next;
-    setDrag(next);
-  }, []);
-  const handleDragMove = useCallback(
-    (index: number, dy: number) => {
-      const current = dragRef.current;
-      if (!current || current.from !== index) return;
-      const count = draft?.items.length ?? 0;
-      const to = computeDropIndex(index, dy, count, heightsRef.current);
-      const next: DragState = { ...current, to, dy };
-      dragRef.current = next;
-      setDrag(next);
+  const handleLayoutHeight = useCallback(
+    (index: number, height: number) => {
+      if (heightsRef.current[index] === height) return;
+      heightsRef.current[index] = height;
+      heightsSV.set([...heightsRef.current]);
     },
-    [draft?.items.length]
+    [heightsSV]
   );
-  const handleDragEnd = useCallback((commit: boolean) => {
-    const current = dragRef.current;
-    dragRef.current = null;
-    setDrag(null);
-    if (!commit || !current || current.from === current.to) return;
-    edit((prev) => {
-      if (!prev) return prev;
-      const items = [...prev.items];
-      const [moved] = items.splice(current.from, 1);
-      items.splice(current.to, 0, moved);
-      return { ...prev, items };
-    });
-  }, []);
+  const handleChangeTarget = useCallback(
+    (index: number, target: number) => {
+      triggerSelectionHaptic(settings.hapticsEnabled);
+      edit((prev) => {
+        if (!prev) return prev;
+        const items = [...prev.items];
+        items[index] = { ...items[index], target };
+        return { ...prev, items };
+      });
+    },
+    [settings.hapticsEnabled]
+  );
+  const handleRemoveItem = useCallback(
+    (index: number) => {
+      heightsRef.current.splice(index, 1);
+      heightsSV.set([...heightsRef.current]);
+      edit((prev) => {
+        if (!prev) return prev;
+        const items = [...prev.items];
+        items.splice(index, 1);
+        return { ...prev, items };
+      });
+    },
+    [heightsSV]
+  );
+  const handleDragGrab = useCallback(() => {
+    setIsDraggingRow(true);
+    triggerLightHaptic(settings.hapticsEnabled);
+  }, [settings.hapticsEnabled]);
+  const handleDragStep = useCallback(() => {
+    triggerSelectionHaptic(settings.hapticsEnabled);
+  }, [settings.hapticsEnabled]);
+  const handleMoveStep = useCallback(
+    (index: number, delta: -1 | 1) => {
+      edit((prev) => {
+        if (!prev) return prev;
+        const target = index + delta;
+        if (target < 0 || target >= prev.items.length) return prev;
+        const items = [...prev.items];
+        const [moved] = items.splice(index, 1);
+        items.splice(target, 0, moved);
+        return { ...prev, items };
+      });
+      triggerLightHaptic(settings.hapticsEnabled);
+    },
+    [settings.hapticsEnabled]
+  );
+  const handleDragFinish = useCallback(
+    (commit: boolean, from: number, to: number) => {
+      setIsDraggingRow(false);
+      if (!commit || from === to) return;
+      triggerLightHaptic(settings.hapticsEnabled);
+      edit((prev) => {
+        if (!prev) return prev;
+        const items = [...prev.items];
+        const [moved] = items.splice(from, 1);
+        items.splice(to, 0, moved);
+        return { ...prev, items };
+      });
+    },
+    [settings.hapticsEnabled]
+  );
   useFocusEffect(
     useCallback(() => {
       void reload().catch(() => setError('Unable to load Routines.'));
     }, [reload])
   );
   async function run(fn: () => Promise<unknown>) {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
     try {
       setError('');
       await fn();
@@ -336,6 +505,9 @@ export function Routines({
       Keyboard.dismiss();
       triggerWarningHaptic(settings.hapticsEnabled);
       setError(e instanceof Error ? e.message : 'Unable to save changes.');
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
   }
   const openDetails = (r: Routine) => {
@@ -351,8 +523,9 @@ export function Routines({
   function card(r: Routine) {
     const counts = routineCounts(r.items);
     return (
-      <Pressable
+      <PressScale
         key={r.id}
+        scaleDown={0.98}
         accessibilityRole="button"
         accessibilityLabel={`${r.name}, ${counts.label}`}
         accessibilityHint="Opens routine details"
@@ -375,14 +548,16 @@ export function Routines({
           size={18}
           strokeWidth={2}
         />
-      </Pressable>
+      </PressScale>
     );
   }
   const draftCounts = draft ? routineCounts(draft.items) : null;
   const selectedCounts = selected ? routineCounts(selected.items) : null;
   const closeEditor = () => {
-    dragRef.current = null;
-    setDrag(null);
+    activeIndexSV.set(-1);
+    targetIndexSV.set(-1);
+    dragYSV.set(0);
+    setIsDraggingRow(false);
     setError('');
     edit(null);
   };
@@ -419,7 +594,7 @@ export function Routines({
       {selected && !draft && (
         <Modal
           visible
-          animationType="slide"
+          animationType={reduced ? 'fade' : 'slide'}
           onRequestClose={
             confirmDelete
               ? () => {
@@ -551,9 +726,11 @@ export function Routines({
               </ScrollView>
 
               <View style={styles.footer}>
-                <Pressable
+                <PressScale
+                  scaleDown={0.98}
                   accessibilityRole="button"
                   accessibilityLabel={'Start ' + selected.name}
+                  disabled={busy}
                   onPress={() =>
                     void run(async () => {
                       const s = await repository.startActiveSession({
@@ -566,7 +743,8 @@ export function Routines({
                   style={({ pressed }) => [
                     styles.saveButton,
                     styles.startButton,
-                    pressed && { backgroundColor: colors.crimsonPressed },
+                    pressed && !busy && { backgroundColor: colors.crimsonPressed },
+                    busy && styles.disabled,
                   ]}
                 >
                   <Play
@@ -574,8 +752,10 @@ export function Routines({
                     size={18}
                     strokeWidth={2.4}
                   />
-                  <Text style={styles.saveButtonText}>START ROUTINE</Text>
-                </Pressable>
+                  <Text style={styles.saveButtonText}>
+                    {busy ? 'STARTING...' : 'START ROUTINE'}
+                  </Text>
+                </PressScale>
               </View>
             </View>
             <ConfirmDialog
@@ -584,10 +764,12 @@ export function Routines({
               title={`Delete ${selected.name}?`}
               message="This removes the saved routine. Past completed sessions stay intact."
               cancelAccessibilityLabel="Cancel deletion"
-              confirmLabel="Delete Routine"
+              confirmLabel={busy ? 'Deleting...' : 'Delete Routine'}
               confirmAccessibilityLabel={'Confirm delete ' + selected.name}
+              disabled={busy}
               error={error || undefined}
               onCancel={() => {
+                if (busy) return;
                 setError('');
                 setConfirmDelete(false);
               }}
@@ -608,140 +790,136 @@ export function Routines({
       {draft && !picker && (
         <Modal
           visible
-          animationType="slide"
+          animationType={reduced ? 'fade' : 'slide'}
           onRequestClose={error ? () => setError('') : closeEditor}
         >
-          <SafeAreaView style={styles.screen}>
-            <KeyboardAvoidingView
-              style={styles.flex}
-              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-            >
-              <View style={styles.sheetContainer}>
-                <View style={styles.header}>
-                  <Text style={styles.headerTitle}>
-                    {draft.id ? 'EDIT ROUTINE' : 'NEW ROUTINE'}
-                  </Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Close"
-                    onPress={closeEditor}
-                    style={({ pressed }) => [
-                      styles.iconButton,
-                      pressed && styles.pressedSurface,
-                    ]}
-                  >
-                    <X color={colors.inkPrimary} size={20} strokeWidth={2} />
-                  </Pressable>
-                </View>
-
-                <ScrollView
-                  style={styles.flex}
-                  scrollEnabled={drag === null}
-                  keyboardShouldPersistTaps="handled"
-                  contentContainerStyle={styles.scrollContent}
-                >
-                  <TextInput
-                    accessibilityLabel="Routine name"
-                    placeholder="Routine name"
-                    placeholderTextColor={colors.inkMuted}
-                    style={styles.nameInput}
-                    value={draft.name}
-                    onChangeText={(name) => edit({ ...draft, name })}
-                  />
-
-                  <View style={styles.sectionRow}>
-                    <Text style={styles.sectionTitle}>EXERCISES</Text>
-                    <Text style={styles.sectionMeta}>
-                      {draft.items.length > 0
-                        ? draftCounts?.label
-                        : '0 exercises'}
+          <GestureHandlerRootView style={styles.flex}>
+            <SafeAreaView style={styles.screen}>
+              <KeyboardAvoidingView
+                style={styles.flex}
+                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+              >
+                <View style={styles.sheetContainer}>
+                  <View style={styles.header}>
+                    <Text style={styles.headerTitle}>
+                      {draft.id ? 'EDIT ROUTINE' : 'NEW ROUTINE'}
                     </Text>
+                    <PressScale
+                      scaleDown={0.93}
+                      accessibilityRole="button"
+                      accessibilityLabel="Close"
+                      onPress={closeEditor}
+                      style={({ pressed }) => [
+                        styles.iconButton,
+                        pressed && styles.pressedSurface,
+                      ]}
+                    >
+                      <X color={colors.inkPrimary} size={20} strokeWidth={2} />
+                    </PressScale>
                   </View>
 
-                  {draft.items.length === 0 ? (
-                    <View style={styles.emptyState}>
-                      <Text style={styles.emptyTitle}>No exercises yet</Text>
-                      <Text style={styles.emptyCopy}>
-                        Add movements below to build your routine.
+                  <GestureScrollView
+                    style={styles.flex}
+                    scrollEnabled={!isDraggingRow}
+                    keyboardShouldPersistTaps="handled"
+                    contentContainerStyle={styles.scrollContent}
+                  >
+                    <TextInput
+                      accessibilityLabel="Routine name"
+                      placeholder="Routine name"
+                      placeholderTextColor={colors.inkMuted}
+                      style={styles.nameInput}
+                      value={draft.name}
+                      onChangeText={(name) => edit({ ...draft, name })}
+                    />
+
+                    <View style={styles.sectionRow}>
+                      <Text style={styles.sectionTitle}>EXERCISES</Text>
+                      <Text style={styles.sectionMeta}>
+                        {draft.items.length > 0
+                          ? draftCounts?.label
+                          : '0 exercises'}
                       </Text>
                     </View>
-                  ) : (
-                    <View style={styles.exerciseList}>
-                      {draft.items.map((item, i) => {
-                        let translateY = 0;
-                        if (drag) {
-                          if (drag.from === i) {
-                            translateY = drag.dy;
-                          } else {
-                            const shift = drag.height + ITEM_GAP;
-                            if (drag.from < drag.to && i > drag.from && i <= drag.to) {
-                              translateY = -shift;
-                            } else if (
-                              drag.from > drag.to &&
-                              i >= drag.to &&
-                              i < drag.from
-                            ) {
-                              translateY = shift;
-                            }
-                          }
-                        }
-                        return (
+
+                    {draft.items.length === 0 ? (
+                      <View style={styles.emptyState}>
+                        <Text style={styles.emptyTitle}>No exercises yet</Text>
+                        <Text style={styles.emptyCopy}>
+                          Add movements below to build your routine.
+                        </Text>
+                      </View>
+                    ) : (
+                      <View style={styles.exerciseList}>
+                        {draft.items.map((item, i) => (
                           <RoutineExerciseRow
                             key={i}
                             index={i}
+                            itemCount={draft.items.length}
                             item={item}
                             canDrag={draft.items.length > 1}
-                            isDragging={drag?.from === i}
-                            translateY={translateY}
+                            activeIndexSV={activeIndexSV}
+                            targetIndexSV={targetIndexSV}
+                            dragYSV={dragYSV}
+                            dragHeightSV={dragHeightSV}
+                            heightsSV={heightsSV}
+                            itemCountSV={itemCountSV}
                             onLayoutHeight={handleLayoutHeight}
                             onChangeTarget={handleChangeTarget}
+                            onMoveStep={handleMoveStep}
                             onRemove={handleRemoveItem}
-                            onDragStart={handleDragStart}
-                            onDragMove={handleDragMove}
-                            onDragEnd={handleDragEnd}
+                            onDragGrab={handleDragGrab}
+                            onDragStep={handleDragStep}
+                            onDragFinish={handleDragFinish}
                           />
-                        );
-                      })}
-                    </View>
-                  )}
+                        ))}
+                      </View>
+                    )}
 
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Add Exercise"
-                    onPress={() => showPicker(true)}
-                    style={({ pressed }) => [
-                      styles.addButton,
-                      pressed && styles.pressedSurface,
-                    ]}
-                  >
-                    <Plus color={colors.inkPrimary} size={18} strokeWidth={2.2} />
-                    <Text style={styles.addButtonText}>Add Exercise</Text>
-                  </Pressable>
-                </ScrollView>
+                    <PressScale
+                      scaleDown={0.98}
+                      accessibilityRole="button"
+                      accessibilityLabel="Add Exercise"
+                      onPress={() => showPicker(true)}
+                      style={({ pressed }) => [
+                        styles.addButton,
+                        pressed && styles.pressedSurface,
+                      ]}
+                    >
+                      <Plus color={colors.inkPrimary} size={18} strokeWidth={2.2} />
+                      <Text style={styles.addButtonText}>Add Exercise</Text>
+                    </PressScale>
+                  </GestureScrollView>
 
-                <View style={styles.footer}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Save Routine"
-                    onPress={() => void run(() => repository.saveRoutine(draft))}
-                    style={({ pressed }) => [
-                      styles.saveButton,
-                      pressed && { backgroundColor: colors.crimsonPressed },
-                    ]}
-                  >
-                    <Text style={styles.saveButtonText}>SAVE ROUTINE</Text>
-                  </Pressable>
+                  <View style={styles.footer}>
+                    <PressScale
+                      scaleDown={0.98}
+                      accessibilityRole="button"
+                      accessibilityLabel="Save Routine"
+                      disabled={busy}
+                      onPress={() => void run(() => repository.saveRoutine(draft))}
+                      style={({ pressed }) => [
+                        styles.saveButton,
+                        pressed && !busy && { backgroundColor: colors.crimsonPressed },
+                        busy && styles.disabled,
+                      ]}
+                    >
+                      <Text style={styles.saveButtonText}>
+                        {busy ? 'SAVING...' : 'SAVE ROUTINE'}
+                      </Text>
+                    </PressScale>
+                  </View>
                 </View>
-              </View>
-            </KeyboardAvoidingView>
-            <AlertDialog
-              withinModal
-              visible={Boolean(error)}
-              title="Can't Save Routine"
-              message={error}
-              onDismiss={() => setError('')}
-            />
-          </SafeAreaView>
+              </KeyboardAvoidingView>
+              <AlertDialog
+                withinModal
+                visible={Boolean(error)}
+                title="Can't Save Routine"
+                message={error}
+                onDismiss={() => setError('')}
+              />
+            </SafeAreaView>
+          </GestureHandlerRootView>
         </Modal>
       )}
       {draft && (
@@ -944,12 +1122,6 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.xs,
     paddingHorizontal: spacing.sm,
     gap: spacing.xs,
-  },
-  exerciseCardDragging: {
-    zIndex: 10,
-    elevation: 8,
-    backgroundColor: colors.surfaceElevated,
-    borderColor: colors.borderStrong,
   },
   exerciseName: {
     ...typography.bodyStrong,

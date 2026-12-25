@@ -10,8 +10,19 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import Animated from 'react-native-reanimated';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  AnimatedDialogCard,
+  AnimatedScrim,
+  DraggableSheetContainer,
+  HoldToConfirmButton,
+  PressScale,
+  useSlidingIndicator,
+} from '@/components/Motion';
+import { useActiveSession } from '@/data/ActiveSessionProvider';
+import { triggerSelectionHaptic } from '@/utils/haptics';
 import {
   colors,
   spacing,
@@ -47,9 +58,8 @@ export const ui = StyleSheet.create({
     borderRadius: radii.control,
     padding: spacing.md,
   },
-  dialogOverlay: {
+  dialogOverlayAnimated: {
     flex: 1,
-    backgroundColor: colors.scrim,
     justifyContent: 'center',
     padding: spacing.screen,
   },
@@ -143,17 +153,19 @@ export const ui = StyleSheet.create({
     color: colors.inkPrimary,
     fontVariant: ['tabular-nums'],
   },
-  modal: {
+  modalAnimated: {
     flex: 1,
-    backgroundColor: colors.obsidianGround,
     justifyContent: 'center',
     padding: spacing.screen,
   },
   panel: {
     backgroundColor: colors.surfaceCard,
     borderRadius: radii.card,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
     width: '100%',
     maxWidth: 620,
+    maxHeight: '92%',
     alignSelf: 'center',
     flexShrink: 1,
     padding: spacing.card,
@@ -175,7 +187,7 @@ export function Action({
   hint?: string;
 }) {
   return (
-    <Pressable
+    <PressScale
       accessibilityRole="button"
       accessibilityLabel={hint ?? label}
       disabled={disabled}
@@ -190,7 +202,7 @@ export function Action({
       <Text style={[ui.label, primary && { color: colors.obsidianGround }]}>
         {label}
       </Text>
-    </Pressable>
+    </PressScale>
   );
 }
 
@@ -205,23 +217,34 @@ export function Sheet({
   overlay?: ReactNode;
   children: ReactNode;
 }) {
+  const insets = useSafeAreaInsets();
   return (
-    <Modal visible transparent onRequestClose={close}>
+    <Modal visible transparent statusBarTranslucent animationType="none" onRequestClose={close}>
       <GestureHandlerRootView style={{ flex: 1 }}>
-        <SafeAreaView style={ui.modal}>
-          <View style={ui.panel}>
+        <DraggableSheetContainer
+          onClose={close}
+          containerStyle={[
+            ui.modalAnimated,
+            {
+              paddingTop: Math.max(spacing.screen, insets.top + spacing.sm),
+              paddingBottom: Math.max(spacing.screen, insets.bottom + spacing.sm),
+            },
+          ]}
+          panelStyle={ui.panel}
+          header={
             <View style={ui.line}>
               <Text style={[ui.title, { flex: 1 }]}>{title}</Text>
               <Action label="Close" onPress={close} />
             </View>
-            <ScrollView
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={ui.stack}
-            >
-              {children}
-            </ScrollView>
-          </View>
-        </SafeAreaView>
+          }
+        >
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={ui.stack}
+          >
+            {children}
+          </ScrollView>
+        </DraggableSheetContainer>
         {overlay}
       </GestureHandlerRootView>
     </Modal>
@@ -234,11 +257,14 @@ export function ConfirmDialog({
   message,
   cancelLabel = 'Cancel',
   confirmLabel,
+  holdingLabel,
+  holdToConfirm = false,
   cancelAccessibilityLabel,
   confirmAccessibilityLabel,
   error,
   disabled = false,
   withinModal = false,
+  onHoldStart,
   onCancel,
   onConfirm,
 }: {
@@ -247,11 +273,14 @@ export function ConfirmDialog({
   message: string;
   cancelLabel?: string;
   confirmLabel: string;
+  holdingLabel?: string;
+  holdToConfirm?: boolean;
   cancelAccessibilityLabel?: string;
   confirmAccessibilityLabel?: string;
   error?: string;
   disabled?: boolean;
   withinModal?: boolean;
+  onHoldStart?: () => void;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -260,18 +289,16 @@ export function ConfirmDialog({
   const content = (
     <View
       style={[
-        ui.dialogOverlay,
+        ui.dialogOverlayAnimated,
         withinModal && StyleSheet.absoluteFill,
       ]}
     >
-      <Pressable
-        accessibilityRole="button"
+      <AnimatedScrim
         accessibilityLabel="Dismiss confirmation"
         disabled={disabled}
         onPress={onCancel}
-        style={StyleSheet.absoluteFill}
       />
-      <View accessibilityViewIsModal style={ui.dialog}>
+      <AnimatedDialogCard style={ui.dialog}>
         <ScrollView
           style={ui.dialogBody}
           contentContainerStyle={ui.dialogBodyContent}
@@ -286,7 +313,7 @@ export function ConfirmDialog({
           ) : null}
         </ScrollView>
         <View style={ui.confirmationActions}>
-          <Pressable
+          <PressScale
             accessibilityRole="button"
             accessibilityLabel={cancelAccessibilityLabel ?? cancelLabel}
             disabled={disabled}
@@ -299,22 +326,40 @@ export function ConfirmDialog({
             ]}
           >
             <Text style={ui.label}>{cancelLabel}</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={confirmAccessibilityLabel ?? confirmLabel}
-            disabled={disabled}
-            onPress={onConfirm}
-            style={({ pressed }) => [
-              ui.confirmationButton,
-              pressed && !disabled && ui.dangerPressed,
-              disabled && ui.disabled,
-            ]}
-          >
-            <Text style={ui.dangerLabel}>{confirmLabel}</Text>
-          </Pressable>
+          </PressScale>
+          {holdToConfirm ? (
+            <HoldToConfirmButton
+              label={confirmLabel}
+              holdingLabel={holdingLabel ?? 'Hold to confirm…'}
+              accessibilityLabel={confirmAccessibilityLabel ?? confirmLabel}
+              disabled={disabled}
+              fillColor={colors.danger}
+              style={[
+                ui.confirmationButton,
+                { backgroundColor: colors.surfaceInteractive },
+                disabled && ui.disabled,
+              ]}
+              labelStyle={ui.dangerLabel}
+              onHoldStart={onHoldStart}
+              onConfirm={onConfirm}
+            />
+          ) : (
+            <PressScale
+              accessibilityRole="button"
+              accessibilityLabel={confirmAccessibilityLabel ?? confirmLabel}
+              disabled={disabled}
+              onPress={onConfirm}
+              style={({ pressed }) => [
+                ui.confirmationButton,
+                pressed && !disabled && ui.dangerPressed,
+                disabled && ui.disabled,
+              ]}
+            >
+              <Text style={ui.dangerLabel}>{confirmLabel}</Text>
+            </PressScale>
+          )}
         </View>
-      </View>
+      </AnimatedDialogCard>
     </View>
   );
 
@@ -325,7 +370,7 @@ export function ConfirmDialog({
       visible
       transparent
       statusBarTranslucent
-      animationType="fade"
+      animationType="none"
       onRequestClose={() => {
         if (!disabled) onCancel();
       }}
@@ -355,17 +400,12 @@ export function AlertDialog({
   const content = (
     <View
       style={[
-        ui.dialogOverlay,
+        ui.dialogOverlayAnimated,
         withinModal && StyleSheet.absoluteFill,
       ]}
     >
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Dismiss notice"
-        onPress={onDismiss}
-        style={StyleSheet.absoluteFill}
-      />
-      <View accessibilityViewIsModal style={ui.dialog}>
+      <AnimatedScrim accessibilityLabel="Dismiss notice" onPress={onDismiss} />
+      <AnimatedDialogCard style={ui.dialog}>
         <ScrollView
           style={ui.dialogBody}
           contentContainerStyle={ui.dialogBodyContent}
@@ -377,7 +417,7 @@ export function AlertDialog({
           </Text>
         </ScrollView>
         <View style={ui.confirmationActions}>
-          <Pressable
+          <PressScale
             accessibilityRole="button"
             accessibilityLabel={dismissLabel}
             onPress={onDismiss}
@@ -388,9 +428,9 @@ export function AlertDialog({
             ]}
           >
             <Text style={ui.label}>{dismissLabel}</Text>
-          </Pressable>
+          </PressScale>
         </View>
-      </View>
+      </AnimatedDialogCard>
     </View>
   );
 
@@ -401,7 +441,7 @@ export function AlertDialog({
       visible
       transparent
       statusBarTranslucent
-      animationType="fade"
+      animationType="none"
       onRequestClose={onDismiss}
     >
       {content}
@@ -445,16 +485,14 @@ function RenameSessionDialogContent({
   const content = (
     <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      style={[ui.dialogOverlay, withinModal && StyleSheet.absoluteFill]}
+      style={[ui.dialogOverlayAnimated, withinModal && StyleSheet.absoluteFill]}
     >
-      <Pressable
-        accessibilityRole="button"
+      <AnimatedScrim
         accessibilityLabel="Cancel rename"
         disabled={saving}
         onPress={onCancel}
-        style={StyleSheet.absoluteFill}
       />
-      <View accessibilityViewIsModal style={ui.dialog}>
+      <AnimatedDialogCard style={ui.dialog}>
         <Text style={ui.title}>Rename Session</Text>
         <TextInput
           accessibilityLabel="Session title"
@@ -480,7 +518,7 @@ function RenameSessionDialogContent({
           </Text>
         ) : null}
         <View style={ui.confirmationActions}>
-          <Pressable
+          <PressScale
             accessibilityRole="button"
             accessibilityLabel="Cancel rename"
             disabled={saving}
@@ -493,8 +531,8 @@ function RenameSessionDialogContent({
             ]}
           >
             <Text style={ui.label}>Cancel</Text>
-          </Pressable>
-          <Pressable
+          </PressScale>
+          <PressScale
             accessibilityRole="button"
             accessibilityLabel="Save session title"
             disabled={saving}
@@ -509,9 +547,9 @@ function RenameSessionDialogContent({
             <Text style={ui.primaryDialogLabel}>
               {saving ? 'Saving...' : 'Save'}
             </Text>
-          </Pressable>
+          </PressScale>
         </View>
-      </View>
+      </AnimatedDialogCard>
     </KeyboardAvoidingView>
   );
 
@@ -522,7 +560,7 @@ function RenameSessionDialogContent({
       visible
       transparent
       statusBarTranslucent
-      animationType="fade"
+      animationType="none"
       onRequestClose={() => {
         if (!saving) onCancel();
       }}
@@ -531,3 +569,145 @@ function RenameSessionDialogContent({
     </Modal>
   );
 }
+
+export function SegmentedBar<T extends string>({
+  options,
+  value,
+  onChange,
+  compact = false,
+  disabled = false,
+}: {
+  options: readonly { value: T; label: string }[];
+  value: T;
+  onChange: (next: T) => void;
+  compact?: boolean;
+  disabled?: boolean;
+}) {
+  const { settings } = useActiveSession();
+  const { onItemLayout, indicatorStyle, hasLayout } =
+    useSlidingIndicator(value);
+
+  return (
+    <View
+      style={[
+        segmentStyles.track,
+        compact && segmentStyles.trackCompact,
+        disabled && ui.disabled,
+      ]}
+      accessibilityRole="tablist"
+    >
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          segmentStyles.indicator,
+          compact && segmentStyles.indicatorCompact,
+          indicatorStyle,
+        ]}
+      />
+      {options.map((option) => {
+        const active = option.value === value;
+        return (
+          <Pressable
+            key={option.value}
+            accessibilityRole="tab"
+            accessibilityState={{
+              selected: active,
+              disabled: Boolean(disabled),
+            }}
+            disabled={disabled}
+            hitSlop={compact ? { top: 7, bottom: 7 } : undefined}
+            onLayout={onItemLayout(option.value)}
+            onPress={() => {
+              if (!active) {
+                triggerSelectionHaptic(settings.hapticsEnabled);
+                onChange(option.value);
+              }
+            }}
+            style={({ pressed }) => [
+              segmentStyles.item,
+              compact && segmentStyles.itemCompact,
+              active && !hasLayout && segmentStyles.itemActive,
+              pressed && !active && !disabled && segmentStyles.itemPressed,
+            ]}
+          >
+            <Text
+              numberOfLines={1}
+              style={[
+                compact ? segmentStyles.labelCompact : segmentStyles.label,
+                active && segmentStyles.labelActive,
+              ]}
+            >
+              {option.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+const segmentStyles = StyleSheet.create({
+  track: {
+    flexDirection: 'row',
+    position: 'relative',
+    backgroundColor: colors.surfaceRecessed,
+    borderRadius: radii.control,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    padding: 3,
+    gap: 3,
+  },
+  trackCompact: {
+    borderRadius: radii.input,
+    padding: 2,
+    gap: 2,
+  },
+  indicator: {
+    position: 'absolute',
+    top: 3,
+    bottom: 3,
+    left: 0,
+    borderRadius: radii.input - 1,
+    backgroundColor: colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+  },
+  indicatorCompact: {
+    top: 2,
+    bottom: 2,
+    borderRadius: radii.badge + 2,
+  },
+  item: {
+    flex: 1,
+    minHeight: 38,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radii.input - 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  itemCompact: {
+    minHeight: 30,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radii.badge + 2,
+  },
+  itemActive: {
+    backgroundColor: colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+  },
+  itemPressed: {
+    backgroundColor: colors.surfaceInteractive,
+  },
+  label: {
+    ...typography.bodyStrong,
+    fontSize: 13,
+    color: colors.inkSecondary,
+  },
+  labelCompact: {
+    ...typography.micro,
+    color: colors.inkSecondary,
+  },
+  labelActive: {
+    color: colors.inkPrimary,
+  },
+});

@@ -1,10 +1,17 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  FadeIn,
+  FadeInDown,
+  FadeOut,
+  useReducedMotion,
+} from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CheckCircle2, Play, X } from 'lucide-react-native';
 import { ActiveSessionView } from '@/components/ActiveSessionView';
 import { AlertDialog } from '@/components/Controls';
+import { AnimatedNumber, ChoreoBlock, PressScale } from '@/components/Motion';
 import { Routines } from '@/components/Routines';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { useRepository } from '@/data/RepositoryProvider';
@@ -14,6 +21,7 @@ import {
   summarizeCompletedSession,
 } from '@/domain/sessions';
 import type { CustomExerciseInput, Exercise } from '@/domain/types';
+import { MOTION_DURATION, MOTION_EASING } from '@/theme/motion';
 import {
   colors,
   radii,
@@ -22,7 +30,12 @@ import {
   typography,
 } from '@/theme/tokens';
 
+const SUMMARY_ENTER = FadeInDown.duration(250).easing(MOTION_EASING.easeOut);
+const SUMMARY_REDUCED_ENTER = FadeIn.duration(MOTION_DURATION.reducedFade);
+const SUMMARY_EXIT = FadeOut.duration(160);
+
 export default function WorkoutScreen() {
+  const reduced = useReducedMotion();
   const { repository, ready, isSimulated } = useRepository();
   const {
     activeSession,
@@ -126,7 +139,11 @@ export default function WorkoutScreen() {
         </View>
 
         {lastCompletedSession && completedSummary ? (
-          <View style={styles.summaryCard}>
+          <Animated.View
+            entering={reduced ? SUMMARY_REDUCED_ENTER : SUMMARY_ENTER}
+            exiting={SUMMARY_EXIT}
+            style={styles.summaryCard}
+          >
             <View style={styles.summaryHeader}>
               <View style={styles.summaryTitleRow}>
                 <CheckCircle2
@@ -136,7 +153,8 @@ export default function WorkoutScreen() {
                 />
                 <Text style={styles.summaryTitle}>SESSION COMPLETED</Text>
               </View>
-              <Pressable
+              <PressScale
+                scaleDown={0.92}
                 accessibilityRole="button"
                 accessibilityLabel="Dismiss Session Summary"
                 onPress={dismissLastCompleted}
@@ -146,33 +164,44 @@ export default function WorkoutScreen() {
                 ]}
               >
                 <X color={colors.inkSecondary} size={20} />
-              </Pressable>
+              </PressScale>
             </View>
 
             <View style={styles.summaryStats}>
-              <View style={styles.summaryStat}>
-                <Text style={styles.summaryValue}>
-                  {formatElapsedDuration(completedSummary.durationSeconds)}
-                </Text>
+              <ChoreoBlock delayMs={50} style={styles.summaryStat}>
+                <AnimatedNumber
+                  value={completedSummary.durationSeconds}
+                  fromZero
+                  duration={440}
+                  format={(n) => formatElapsedDuration(Math.round(n))}
+                  style={styles.summaryValue}
+                />
                 <Text style={styles.summaryLabel}>Duration</Text>
-              </View>
-              <View style={styles.summaryStat}>
-                <Text style={styles.summaryValue}>
-                  {completedSummary.exerciseCount}
-                </Text>
+              </ChoreoBlock>
+              <ChoreoBlock delayMs={95} style={styles.summaryStat}>
+                <AnimatedNumber
+                  value={completedSummary.exerciseCount}
+                  fromZero
+                  duration={380}
+                  style={styles.summaryValue}
+                />
                 <Text style={styles.summaryLabel}>Exercises</Text>
-              </View>
-              <View style={styles.summaryStat}>
-                <Text style={styles.summaryValue}>
-                  {completedSummary.qualifyingSets}
-                </Text>
+              </ChoreoBlock>
+              <ChoreoBlock delayMs={135} style={styles.summaryStat}>
+                <AnimatedNumber
+                  value={completedSummary.qualifyingSets}
+                  fromZero
+                  duration={420}
+                  style={styles.summaryValue}
+                />
                 <Text style={styles.summaryLabel}>Working Sets</Text>
-              </View>
+              </ChoreoBlock>
             </View>
-          </View>
+          </Animated.View>
         ) : null}
 
-        <Pressable
+        <PressScale
+          scaleDown={0.98}
           accessibilityRole="button"
           accessibilityLabel="Start Empty Session"
           onPress={() => void handleStartEmpty()}
@@ -183,7 +212,7 @@ export default function WorkoutScreen() {
         >
           <Play color={colors.obsidianGround} size={18} strokeWidth={2.4} />
           <Text style={styles.primaryCtaText}>START EMPTY SESSION</Text>
-        </Pressable>
+        </PressScale>
 
         <Routines
           customExercises={customExercises}

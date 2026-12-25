@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useIsFocused } from '@react-navigation/native';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
 import {
   activateKeepAwakeAsync,
   deactivateKeepAwake,
@@ -15,6 +15,10 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Animated, {
+  LinearTransition,
+  useReducedMotion,
+} from 'react-native-reanimated';
 import { Pencil, Plus, Trash2 } from 'lucide-react-native';
 import {
   AlertDialog,
@@ -23,6 +27,7 @@ import {
 } from '@/components/Controls';
 import { ExerciseEntryCard } from '@/components/ExerciseEntryCard';
 import { ExercisePickerModal } from '@/components/ExercisePickerModal';
+import { PressScale } from '@/components/Motion';
 import { SaveRoutine } from '@/components/Routines';
 import { SurfaceCard } from '@/components/ScreenShell';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
@@ -41,6 +46,7 @@ import type {
   Session,
   SetUpdatePatch,
 } from '@/domain/types';
+import { MOTION_DURATION, MOTION_EASING } from '@/theme/motion';
 import {
   colors,
   radii,
@@ -58,6 +64,27 @@ import { useChime } from '@/utils/useChime';
 
 const NOTE_SAVE_DEBOUNCE_MS = 300;
 const KEEP_AWAKE_TAG = 'muscle-lab-active-session';
+const ENTRY_LAYOUT = LinearTransition.duration(MOTION_DURATION.layout).easing(
+  MOTION_EASING.easeOut
+);
+
+function ElapsedTimer({ startedAt }: { startedAt: string }) {
+  const [elapsedSeconds, setElapsedSeconds] = useState(() =>
+    getElapsedSeconds(startedAt)
+  );
+
+  useEffect(() => {
+    const tick = () => setElapsedSeconds(getElapsedSeconds(startedAt));
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [startedAt]);
+
+  return (
+    <Text style={styles.liveTimer}>
+      {formatElapsedDuration(elapsedSeconds)}
+    </Text>
+  );
+}
 
 interface ActiveSessionViewProps {
   session: Session;
@@ -76,7 +103,14 @@ export function ActiveSessionView({
   exerciseById,
   onCreateExercise,
 }: ActiveSessionViewProps) {
-  const isFocused = useIsFocused();
+  const [isFocused, setIsFocused] = useState(true);
+  useFocusEffect(
+    useCallback(() => {
+      setIsFocused(true);
+      return () => setIsFocused(false);
+    }, [])
+  );
+  const reduced = useReducedMotion();
   const chime = useChime();
   const { repository, isSimulated } = useRepository();
   const {
@@ -97,14 +131,17 @@ export function ActiveSessionView({
     null
   );
   const [finalizing, setFinalizing] = useState(false);
-  const [elapsedSeconds, setElapsedSeconds] = useState(() =>
-    getElapsedSeconds(session.startedAt)
-  );
 
+  const sessionRef = useRef(session);
+  useLayoutEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
   const finalizingRef = useRef(false);
+  const reorderingRef = useRef(false);
   const pendingDeletesRef = useRef(new Set<Promise<void>>());
   const pendingUpdatesRef = useRef(new Set<Promise<void>>());
   const failedMutationsRef = useRef(new Set<string>());
+  const deletedSetIdsRef = useRef(new Set<string>());
   const noteTimersRef = useRef(
     new Map<string, ReturnType<typeof setTimeout>>()
   );
@@ -115,28 +152,22 @@ export function ActiveSessionView({
 
   useEffect(() => {
     if (!settings.keepScreenAwake || !isFocused) {
-      void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
+      void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => { });
       return;
     }
     let cancelled = false;
     void activateKeepAwakeAsync(KEEP_AWAKE_TAG)
       .then(() => {
         if (cancelled) {
-          void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
+          void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => { });
         }
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       cancelled = true;
-      void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
+      void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => { });
     };
   }, [isFocused, settings.keepScreenAwake]);
-
-  useEffect(() => {
-    const tick = () => setElapsedSeconds(getElapsedSeconds(sessionStartedAt));
-    const timer = setInterval(tick, 1000);
-    return () => clearInterval(timer);
-  }, [sessionStartedAt]);
 
   const flushEntryNote = useCallback(
     async (entryId: string) => {
@@ -159,15 +190,15 @@ export function ActiveSessionView({
           setActiveSession((prev) =>
             prev && prev.id === sessionId
               ? {
-                  ...prev,
-                  entries: prev.entries.map((entry) => {
-                    if (entry.id !== entryId) return entry;
-                    const { note: _prevNote, ...rest } = entry;
-                    return nextNote.length > 0
-                      ? { ...rest, note: nextNote }
-                      : rest;
-                  }),
-                }
+                ...prev,
+                entries: prev.entries.map((entry) => {
+                  if (entry.id !== entryId) return entry;
+                  const { note: _prevNote, ...rest } = entry;
+                  return nextNote.length > 0
+                    ? { ...rest, note: nextNote }
+                    : rest;
+                }),
+              }
               : prev
           );
         })();
@@ -211,7 +242,7 @@ export function ActiveSessionView({
         for (const [entryId, note] of snapshot) {
           void repository
             .updateExerciseEntryNote(entryId, note)
-            .catch(() => {});
+            .catch(() => { });
         }
       }
     };
@@ -286,21 +317,19 @@ export function ActiveSessionView({
 
   const handleReorder = useCallback(
     async (entryId: string, direction: -1 | 1) => {
-      if (finalizingRef.current) return;
-      const index = session.entries.findIndex((e) => e.id === entryId);
+      if (finalizingRef.current || reorderingRef.current) return;
+      const entries = sessionRef.current.entries;
+      const index = entries.findIndex((e) => e.id === entryId);
       const targetIndex = index + direction;
-      if (
-        index < 0 ||
-        targetIndex < 0 ||
-        targetIndex >= session.entries.length
-      ) {
+      if (index < 0 || targetIndex < 0 || targetIndex >= entries.length) {
         return;
       }
 
-      const orderedIds = session.entries.map((e) => e.id);
+      const orderedIds = entries.map((e) => e.id);
       const [movedId] = orderedIds.splice(index, 1);
       orderedIds.splice(targetIndex, 0, movedId);
 
+      reorderingRef.current = true;
       try {
         await repository.reorderExerciseEntries(sessionId, orderedIds);
         setActiveSession((prev) => {
@@ -328,9 +357,25 @@ export function ActiveSessionView({
               ? err.message
               : 'Unable to reorder Exercises.',
         });
+      } finally {
+        reorderingRef.current = false;
       }
     },
-    [repository, session.entries, sessionId, setActiveSession, settings.hapticsEnabled]
+    [repository, sessionId, setActiveSession, settings.hapticsEnabled]
+  );
+
+  const handleMoveUp = useCallback(
+    (entryId: string) => {
+      void handleReorder(entryId, -1);
+    },
+    [handleReorder]
+  );
+
+  const handleMoveDown = useCallback(
+    (entryId: string) => {
+      void handleReorder(entryId, 1);
+    },
+    [handleReorder]
   );
 
   const handleRemoveEntry = useCallback(
@@ -344,16 +389,33 @@ export function ActiveSessionView({
       pendingNotesRef.current.delete(entryId);
       const inFlight = inFlightNotesRef.current.get(entryId);
       if (inFlight) {
-        await inFlight.catch(() => {});
+        await inFlight.catch(() => { });
+      }
+      const targetEntry = sessionRef.current.entries.find(
+        (entry) => entry.id === entryId
+      );
+      const targetSetIds = targetEntry
+        ? targetEntry.sets.map((set) => set.id)
+        : [];
+      for (const id of targetSetIds) {
+        deletedSetIdsRef.current.add(id);
       }
       try {
         await repository.removeExerciseEntry(entryId);
         if (rest.timer?.entryId === entryId) void rest.change({ type: 'skip' });
+        for (const id of targetSetIds) {
+          for (const key of [...failedMutationsRef.current]) {
+            if (key.startsWith(`${id}:`)) {
+              failedMutationsRef.current.delete(key);
+            }
+          }
+        }
         setActiveSession((prev) => {
           if (!prev || prev.id !== sessionId) return prev;
           const removed = prev.entries.find((entry) => entry.id === entryId);
           if (removed) {
             for (const set of removed.sets) {
+              deletedSetIdsRef.current.add(set.id);
               for (const key of [...failedMutationsRef.current]) {
                 if (key.startsWith(`${set.id}:`)) {
                   failedMutationsRef.current.delete(key);
@@ -369,6 +431,9 @@ export function ActiveSessionView({
           };
         });
       } catch (err) {
+        for (const id of targetSetIds) {
+          deletedSetIdsRef.current.delete(id);
+        }
         Keyboard.dismiss();
         setAlert({
           title: "Couldn't Remove Exercise",
@@ -380,6 +445,13 @@ export function ActiveSessionView({
     [repository, rest, sessionId, setActiveSession]
   );
 
+  const handleRemoveEntryPress = useCallback(
+    (entryId: string) => {
+      void handleRemoveEntry(entryId);
+    },
+    [handleRemoveEntry]
+  );
+
   const handleAddSet = useCallback(
     async (entryId: string) => {
       if (finalizingRef.current) return;
@@ -388,13 +460,13 @@ export function ActiveSessionView({
         setActiveSession((prev) =>
           prev && prev.id === sessionId
             ? {
-                ...prev,
-                entries: prev.entries.map((item) =>
-                  item.id === entryId
-                    ? { ...item, sets: [...item.sets, added] }
-                    : item
-                ),
-              }
+              ...prev,
+              entries: prev.entries.map((item) =>
+                item.id === entryId
+                  ? { ...item, sets: [...item.sets, added] }
+                  : item
+              ),
+            }
             : prev
         );
         triggerLightHaptic(settings.hapticsEnabled);
@@ -409,9 +481,16 @@ export function ActiveSessionView({
     [repository, sessionId, setActiveSession, settings.hapticsEnabled]
   );
 
+  const handleAddSetPress = useCallback(
+    (entryId: string) => {
+      void handleAddSet(entryId);
+    },
+    [handleAddSet]
+  );
+
   const handleUpdateSet = useCallback(
     async (setId: string, patch: SetUpdatePatch, achievedPR: boolean) => {
-      if (finalizingRef.current) return;
+      if (finalizingRef.current || deletedSetIdsRef.current.has(setId)) return;
       const patchKeys = (Object.keys(patch) as (keyof SetUpdatePatch)[]).filter(
         (key) => patch[key] !== undefined
       );
@@ -424,25 +503,25 @@ export function ActiveSessionView({
           setActiveSession((prev) =>
             prev && prev.id === sessionId
               ? {
-                  ...prev,
-                  entries: prev.entries.map((entry) =>
-                    entry.id === updated.exerciseEntryId
-                      ? {
-                          ...entry,
-                          sets: entry.sets.map((set) =>
-                            set.id === updated.id ? updated : set
-                          ),
-                        }
-                      : entry
-                  ),
-                }
+                ...prev,
+                entries: prev.entries.map((entry) =>
+                  entry.id === updated.exerciseEntryId
+                    ? {
+                      ...entry,
+                      sets: entry.sets.map((set) =>
+                        set.id === updated.id ? updated : set
+                      ),
+                    }
+                    : entry
+                ),
+              }
               : prev
           );
           if (
             patch.completed &&
             shouldAutoStartRest(settings.autoStartRestMode, updated.category)
           ) {
-            const entry = session.entries.find(
+            const entry = sessionRef.current.entries.find(
               (e) => e.id === updated.exerciseEntryId
             );
             if (entry)
@@ -462,6 +541,7 @@ export function ActiveSessionView({
             triggerSetCompleteHaptic(settings.hapticsEnabled);
           }
         } catch (err) {
+          if (deletedSetIdsRef.current.has(setId)) return;
           for (const key of patchKeys) {
             failedMutationsRef.current.add(`${setId}:${key}`);
           }
@@ -480,7 +560,7 @@ export function ActiveSessionView({
         pendingUpdatesRef.current.delete(task);
       }
     },
-    [chime, repository, rest, session.entries, sessionId, setActiveSession, settings]
+    [chime, repository, rest, sessionId, setActiveSession, settings]
   );
 
   const handleDeleteSet = useCallback(
@@ -488,6 +568,7 @@ export function ActiveSessionView({
       if (finalizingRef.current) {
         throw new Error('Session is already finalizing.');
       }
+      deletedSetIdsRef.current.add(setId);
       const task = (async () => {
         try {
           await repository.deleteSet(setId);
@@ -512,6 +593,7 @@ export function ActiveSessionView({
             };
           });
         } catch (err) {
+          deletedSetIdsRef.current.delete(setId);
           Keyboard.dismiss();
           setAlert({
             title: "Couldn't Delete Set",
@@ -547,6 +629,20 @@ export function ActiveSessionView({
           )
         ),
       ]);
+      const liveSetIds = new Set(
+        sessionRef.current.entries.flatMap((entry) =>
+          entry.sets.map((set) => set.id)
+        )
+      );
+      for (const key of [...failedMutationsRef.current]) {
+        const failedSetId = key.slice(0, key.lastIndexOf(':'));
+        if (
+          deletedSetIdsRef.current.has(failedSetId) ||
+          !liveSetIds.has(failedSetId)
+        ) {
+          failedMutationsRef.current.delete(key);
+        }
+      }
       if (
         deleteResults.includes('failed') ||
         failedMutationsRef.current.size > 0
@@ -666,13 +762,12 @@ export function ActiveSessionView({
                 </Text>
                 <Pencil color={colors.inkMuted} size={13} strokeWidth={2} />
               </Pressable>
-              <Text style={styles.liveTimer}>
-                {formatElapsedDuration(elapsedSeconds)}
-              </Text>
+              <ElapsedTimer key={sessionStartedAt} startedAt={sessionStartedAt} />
             </View>
 
             <View style={styles.headerActions}>
-              <Pressable
+              <PressScale
+                scaleDown={0.93}
                 accessibilityRole="button"
                 accessibilityLabel="Discard Active Session"
                 disabled={finalizing}
@@ -684,9 +779,10 @@ export function ActiveSessionView({
                 ]}
               >
                 <Trash2 color={colors.danger} size={18} strokeWidth={2} />
-              </Pressable>
+              </PressScale>
 
-              <Pressable
+              <PressScale
+                scaleDown={0.96}
                 accessibilityRole="button"
                 accessibilityLabel="Finish Active Session"
                 disabled={finalizing}
@@ -700,7 +796,7 @@ export function ActiveSessionView({
                 <Text style={styles.finishButtonText}>
                   {finalizing ? 'SAVING...' : 'FINISH'}
                 </Text>
-              </Pressable>
+              </PressScale>
             </View>
           </View>
         </View>
@@ -729,27 +825,32 @@ export function ActiveSessionView({
               );
 
               return (
-                <ExerciseEntryCard
+                <Animated.View
                   key={entry.id}
-                  entry={entry}
-                  primaryMuscle={catalogMatch?.primaryMuscle}
-                  isBodyweight={isBw}
-                  canMoveUp={index > 0}
-                  canMoveDown={index < session.entries.length - 1}
-                  onMoveUp={(id) => void handleReorder(id, -1)}
-                  onMoveDown={(id) => void handleReorder(id, 1)}
-                  onRemoveEntry={(id) => void handleRemoveEntry(id)}
-                  onAddSet={(id) => void handleAddSet(id)}
-                  onUpdateSet={handleUpdateSet}
-                  onDeleteSet={handleDeleteSet}
-                  onNoteChange={handleEntryNoteChange}
-                  onNoteBlur={handleEntryNoteBlur}
-                />
+                  layout={reduced ? undefined : ENTRY_LAYOUT}
+                >
+                  <ExerciseEntryCard
+                    entry={entry}
+                    primaryMuscle={catalogMatch?.primaryMuscle}
+                    isBodyweight={isBw}
+                    canMoveUp={index > 0}
+                    canMoveDown={index < session.entries.length - 1}
+                    onMoveUp={handleMoveUp}
+                    onMoveDown={handleMoveDown}
+                    onRemoveEntry={handleRemoveEntryPress}
+                    onAddSet={handleAddSetPress}
+                    onUpdateSet={handleUpdateSet}
+                    onDeleteSet={handleDeleteSet}
+                    onNoteChange={handleEntryNoteChange}
+                    onNoteBlur={handleEntryNoteBlur}
+                  />
+                </Animated.View>
               );
             })
           )}
 
-          <Pressable
+          <PressScale
+            scaleDown={0.98}
             accessibilityRole="button"
             accessibilityLabel="Add Exercise to Session"
             disabled={finalizing}
@@ -762,7 +863,7 @@ export function ActiveSessionView({
           >
             <Plus color={colors.obsidianGround} size={18} strokeWidth={2.5} />
             <Text style={styles.primaryCtaText}>ADD EXERCISE</Text>
-          </Pressable>
+          </PressScale>
           <SaveRoutine key={session.id} session={session} />
         </ScrollView>
       </KeyboardAvoidingView>
@@ -782,9 +883,12 @@ export function ActiveSessionView({
         title="Discard Active Session?"
         message="All logged Sets in this Active Session will be permanently deleted and will not be saved to history."
         cancelLabel="Keep Logging"
-        confirmLabel={finalizing ? 'Discarding...' : 'Discard Session'}
-        confirmAccessibilityLabel="Confirm Discard Session"
+        confirmLabel={finalizing ? 'Discarding...' : 'Hold to Discard'}
+        holdingLabel="Keep holding…"
+        holdToConfirm
+        confirmAccessibilityLabel="Hold to Confirm Discard Session"
         disabled={finalizing}
+        onHoldStart={() => triggerLightHaptic(settings.hapticsEnabled)}
         onCancel={() => setConfirmingDiscard(false)}
         onConfirm={() => void handleConfirmDiscard()}
       />

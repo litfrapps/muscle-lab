@@ -133,8 +133,16 @@ export function useRemaining(timer: RestTimer | null) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!timer) return;
+    const sync = setTimeout(() => setNow(Date.now()), 0);
     const tick = setInterval(() => setNow(Date.now()), 500);
-    return () => clearInterval(tick);
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') setNow(Date.now());
+    });
+    return () => {
+      clearTimeout(sync);
+      clearInterval(tick);
+      sub.remove();
+    };
   }, [timer]);
   return remaining(
     timer,

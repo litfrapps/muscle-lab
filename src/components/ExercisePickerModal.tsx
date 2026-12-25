@@ -1,4 +1,10 @@
-import { type MutableRefObject, useMemo, useRef, useState } from 'react';
+import {
+  type MutableRefObject,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -11,9 +17,12 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ui } from './Controls';
 import { CustomExerciseForm } from './CustomExerciseModal';
+import { DraggableSheetContainer, PressScale } from './Motion';
 import { Plus, Search, Star, X } from 'lucide-react-native';
+import { useActiveSession } from '@/data/ActiveSessionProvider';
 import {
   MUSCLE_GROUPS,
   filterExercises,
@@ -21,6 +30,7 @@ import {
 } from '@/domain/exercises';
 import type { CustomExerciseInput, Exercise, MuscleGroup } from '@/domain/types';
 import { colors, radii, spacing, touchTargets, typography } from '@/theme/tokens';
+import { triggerLightHaptic, triggerSelectionHaptic } from '@/utils/haptics';
 
 interface ExercisePickerModalProps {
   visible: boolean;
@@ -41,45 +51,31 @@ export function ExercisePickerModal({
   onSelect,
   onCreateExercise,
 }: ExercisePickerModalProps) {
-  const [creating, setCreating] = useState(false);
-  const formBackRef = useRef<(() => boolean) | null>(null);
-
-  function handleClose() {
-    setCreating(false);
-    onClose();
-  }
-
-  function handleSelect(exercise: Exercise) {
-    setCreating(false);
-    onSelect(exercise);
-  }
+  const backHandlerRef = useRef<(() => boolean) | null>(null);
 
   return (
     <Modal
       visible={visible}
-      animationType="slide"
+      animationType="none"
+      statusBarTranslucent
       transparent
       onRequestClose={() => {
-        if (creating) {
-          if (formBackRef.current?.()) return;
-          setCreating(false);
-          return;
-        }
-        handleClose();
+        if (backHandlerRef.current?.()) return;
+        onClose();
       }}
     >
       {visible ? (
-        <ExercisePickerContent
-          customExercises={customExercises}
-          deletedBuiltinIds={deletedBuiltinIds}
-          favoriteIds={favoriteIds}
-          creating={creating}
-          formBackRef={formBackRef}
-          onCreatingChange={setCreating}
-          onClose={handleClose}
-          onSelect={handleSelect}
-          onCreateExercise={onCreateExercise}
-        />
+        <GestureHandlerRootView style={{ flex: 1 }}>
+          <ExercisePickerContent
+            customExercises={customExercises}
+            deletedBuiltinIds={deletedBuiltinIds}
+            favoriteIds={favoriteIds}
+            backHandlerRef={backHandlerRef}
+            onClose={onClose}
+            onSelect={onSelect}
+            onCreateExercise={onCreateExercise}
+          />
+        </GestureHandlerRootView>
       ) : null}
     </Modal>
   );
@@ -87,25 +83,36 @@ export function ExercisePickerModal({
 
 type PickerContentProps = Omit<ExercisePickerModalProps, 'visible'> & {
   deletedBuiltinIds: readonly string[];
-  creating: boolean;
-  formBackRef: MutableRefObject<(() => boolean) | null>;
-  onCreatingChange: (next: boolean) => void;
+  backHandlerRef: MutableRefObject<(() => boolean) | null>;
 };
 
 function ExercisePickerContent({
   customExercises,
   deletedBuiltinIds,
   favoriteIds,
-  creating,
-  formBackRef,
-  onCreatingChange,
+  backHandlerRef,
   onClose,
   onSelect,
   onCreateExercise,
 }: PickerContentProps) {
+  const { settings } = useActiveSession();
+  const [creating, setCreating] = useState(false);
+  const formBackRef = useRef<(() => boolean) | null>(null);
   const [query, setQuery] = useState('');
   const [selectedMuscle, setSelectedMuscle] = useState<MuscleGroup | null>(null);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
+
+  useEffect(() => {
+    backHandlerRef.current = () => {
+      if (!creating) return false;
+      if (formBackRef.current?.()) return true;
+      setCreating(false);
+      return true;
+    };
+    return () => {
+      backHandlerRef.current = null;
+    };
+  }, [backHandlerRef, creating]);
 
   const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
   const allActive = useMemo(
@@ -133,9 +140,10 @@ function ExercisePickerContent({
         initialPrimaryMuscle={selectedMuscle ?? undefined}
         submitLabel="CREATE & ADD"
         backHandlerRef={formBackRef}
-        onClose={() => onCreatingChange(false)}
+        onClose={() => setCreating(false)}
         onSave={async (input) => {
           const created = await onCreateExercise(input);
+          setCreating(false);
           onSelect(created);
         }}
       />
@@ -147,37 +155,50 @@ function ExercisePickerContent({
       style={styles.backdrop}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <View style={styles.sheet}>
-        <View style={styles.header}>
-          <Text style={styles.title}>ADD EXERCISE</Text>
-          <View style={styles.headerActions}>
-            {onCreateExercise ? (
-              <Pressable
+      <DraggableSheetContainer
+        onClose={onClose}
+        onSnapBack={() => triggerLightHaptic(settings.hapticsEnabled)}
+        containerStyle={styles.sheetContainer}
+        panelStyle={styles.sheet}
+        header={
+          <View style={styles.header}>
+            <Text style={styles.title}>ADD EXERCISE</Text>
+            <View style={styles.headerActions}>
+              {onCreateExercise ? (
+                <PressScale
+                  scaleDown={0.95}
+                  accessibilityRole="button"
+                  accessibilityLabel="Create Custom Exercise"
+                  onPress={() => setCreating(true)}
+                  style={({ pressed }) => [
+                    styles.newButton,
+                    pressed && styles.newButtonPressed,
+                  ]}
+                >
+                  <Plus
+                    color={colors.obsidianGround}
+                    size={16}
+                    strokeWidth={2.5}
+                  />
+                  <Text style={styles.newButtonText}>NEW</Text>
+                </PressScale>
+              ) : null}
+              <PressScale
+                scaleDown={0.93}
                 accessibilityRole="button"
-                accessibilityLabel="Create Custom Exercise"
-                onPress={() => onCreatingChange(true)}
+                accessibilityLabel="Close Exercise Picker"
+                onPress={onClose}
                 style={({ pressed }) => [
-                  styles.newButton,
-                  pressed && styles.newButtonPressed,
+                  styles.closeButton,
+                  pressed && styles.pressedSurface,
                 ]}
               >
-                <Plus color={colors.obsidianGround} size={16} strokeWidth={2.5} />
-                <Text style={styles.newButtonText}>NEW</Text>
-              </Pressable>
-            ) : null}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Close Exercise Picker"
-              onPress={onClose}
-              style={({ pressed }) => [
-                styles.closeButton,
-                pressed && styles.pressedSurface,
-              ]}
-            >
-              <X color={colors.inkPrimary} size={20} strokeWidth={2} />
-            </Pressable>
+                <X color={colors.inkPrimary} size={20} strokeWidth={2} />
+              </PressScale>
+            </View>
           </View>
-        </View>
+        }
+      >
 
         <View style={styles.controls}>
           <View style={styles.searchBox}>
@@ -213,7 +234,10 @@ function ExercisePickerContent({
             <Pressable
               accessibilityRole="button"
               accessibilityState={{ selected: favoritesOnly }}
-              onPress={() => setFavoritesOnly((prev) => !prev)}
+              onPress={() => {
+                triggerSelectionHaptic(settings.hapticsEnabled);
+                setFavoritesOnly((prev) => !prev);
+              }}
               style={[
                 styles.chip,
                 favoritesOnly && ui.selectedChip,
@@ -238,7 +262,10 @@ function ExercisePickerContent({
             <Pressable
               accessibilityRole="button"
               accessibilityState={{ selected: selectedMuscle === null }}
-              onPress={() => setSelectedMuscle(null)}
+              onPress={() => {
+                triggerSelectionHaptic(settings.hapticsEnabled);
+                setSelectedMuscle(null);
+              }}
               style={[
                 styles.chip,
                 selectedMuscle === null && ui.selectedChip,
@@ -261,9 +288,10 @@ function ExercisePickerContent({
                   key={muscle}
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
-                  onPress={() =>
-                    setSelectedMuscle((prev) => (prev === muscle ? null : muscle))
-                  }
+                  onPress={() => {
+                    triggerSelectionHaptic(settings.hapticsEnabled);
+                    setSelectedMuscle((prev) => (prev === muscle ? null : muscle));
+                  }}
                   style={[styles.chip, selected && ui.selectedChip]}
                 >
                   <Text
@@ -334,10 +362,11 @@ function ExercisePickerContent({
                   : 'No matching Exercises. Try clearing filters or creating a Custom Exercise on the Exercises tab.'}
               </Text>
               {onCreateExercise ? (
-                <Pressable
+                <PressScale
+                  scaleDown={0.97}
                   accessibilityRole="button"
                   accessibilityLabel="Create Custom Exercise"
-                  onPress={() => onCreatingChange(true)}
+                  onPress={() => setCreating(true)}
                   style={({ pressed }) => [
                     styles.emptyCreateButton,
                     pressed && styles.newButtonPressed,
@@ -345,12 +374,12 @@ function ExercisePickerContent({
                 >
                   <Plus color={colors.obsidianGround} size={18} strokeWidth={2.5} />
                   <Text style={styles.newButtonText}>CREATE CUSTOM EXERCISE</Text>
-                </Pressable>
+                </PressScale>
               ) : null}
             </View>
           }
         />
-      </View>
+      </DraggableSheetContainer>
     </KeyboardAvoidingView>
   );
 }
@@ -358,7 +387,8 @@ function ExercisePickerContent({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: colors.obsidianGround,
+  },
+  sheetContainer: {
     justifyContent: 'flex-end',
   },
   sheet: {
@@ -371,7 +401,7 @@ const styles = StyleSheet.create({
     borderTopRightRadius: radii.sheet,
     borderWidth: 1,
     borderColor: colors.borderStrong,
-    marginTop: spacing.section,
+    marginTop: spacing.section + spacing.md,
     overflow: 'hidden',
   },
   header: {

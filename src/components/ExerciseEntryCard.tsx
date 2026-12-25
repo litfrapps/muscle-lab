@@ -1,7 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import Animated, {
+  FadeIn,
+  LinearTransition,
+  useReducedMotion,
+} from 'react-native-reanimated';
 import { ArrowDown, ArrowUp, FileText, Plus, Trash2 } from 'lucide-react-native';
+import { PressScale } from '@/components/Motion';
 import type { ExerciseEntry, SetUpdatePatch } from '@/domain/types';
+import { MOTION_DURATION, MOTION_EASING } from '@/theme/motion';
 import {
   colors,
   fonts,
@@ -19,6 +26,11 @@ import {
 } from '@/domain/progression';
 import { RestControls, RestProgressBar } from './RestControls';
 import { SetRow } from './SetRow';
+
+const SET_ROW_LAYOUT = LinearTransition.duration(MOTION_DURATION.layout).easing(
+  MOTION_EASING.easeOut
+);
+const NOTE_ENTER = FadeIn.duration(160);
 
 interface ExerciseEntryCardProps {
   entry: ExerciseEntry;
@@ -40,7 +52,7 @@ interface ExerciseEntryCardProps {
   onNoteBlur: (entryId: string) => void;
 }
 
-export function ExerciseEntryCard({
+export const ExerciseEntryCard = memo(function ExerciseEntryCard({
   entry,
   primaryMuscle,
   isBodyweight,
@@ -56,6 +68,7 @@ export function ExerciseEntryCard({
   onNoteBlur,
 }: ExerciseEntryCardProps) {
   const { completedSessions, settings } = useActiveSession();
+  const reduced = useReducedMotion();
   const propNote = entry.note ?? '';
   const [noteExpanded, setNoteExpanded] = useState(false);
   const [noteText, setNoteText] = useState(propNote);
@@ -74,7 +87,26 @@ export function ExerciseEntryCard({
     [completedSessions, exerciseId]
   );
   const best = useMemo(() => previousBest(history, unit), [history, unit]);
-  const records = personalRecords(sets, best, isBodyweight);
+  const records = useMemo(
+    () => personalRecords(sets, best, isBodyweight),
+    [sets, best, isBodyweight]
+  );
+  const latestUpdateCtxRef = useRef({
+    sets,
+    best,
+    records,
+    isBodyweight,
+    onUpdateSet,
+  });
+  useLayoutEffect(() => {
+    latestUpdateCtxRef.current = {
+      sets,
+      best,
+      records,
+      isBodyweight,
+      onUpdateSet,
+    };
+  }, [best, isBodyweight, onUpdateSet, records, sets]);
 
   function handleToggleNote() {
     if (noteExpanded) {
@@ -88,13 +120,18 @@ export function ExerciseEntryCard({
     onNoteChange(entry.id, next);
   }
 
-  function update(id: string, patch: SetUpdatePatch) {
-    const changed = sets.map((set) =>
+  const update = useCallback((id: string, patch: SetUpdatePatch) => {
+    const ctx = latestUpdateCtxRef.current;
+    const changed = ctx.sets.map((set) =>
       set.id === id ? { ...set, ...patch } : set
     );
-    const record = personalRecords(changed, best, isBodyweight).get(id);
-    return onUpdateSet(id, patch, !!record && record !== records.get(id));
-  }
+    const record = personalRecords(changed, ctx.best, ctx.isBodyweight).get(id);
+    return ctx.onUpdateSet(
+      id,
+      patch,
+      !!record && record !== ctx.records.get(id)
+    );
+  }, []);
 
   return (
     <View style={styles.card}>
@@ -112,7 +149,8 @@ export function ExerciseEntryCard({
         </View>
 
         <View style={styles.headerControls}>
-          <Pressable
+          <PressScale
+            scaleDown={0.92}
             accessibilityRole="button"
             accessibilityLabel={
               hasNote
@@ -136,9 +174,10 @@ export function ExerciseEntryCard({
               size={15}
               strokeWidth={2}
             />
-          </Pressable>
+          </PressScale>
 
-          <Pressable
+          <PressScale
+            scaleDown={0.92}
             accessibilityRole="button"
             accessibilityLabel={`Move ${entry.exerciseName} up`}
             disabled={!canMoveUp}
@@ -151,9 +190,10 @@ export function ExerciseEntryCard({
             ]}
           >
             <ArrowUp color={colors.inkSecondary} size={15} strokeWidth={2} />
-          </Pressable>
+          </PressScale>
 
-          <Pressable
+          <PressScale
+            scaleDown={0.92}
             accessibilityRole="button"
             accessibilityLabel={`Move ${entry.exerciseName} down`}
             disabled={!canMoveDown}
@@ -166,9 +206,10 @@ export function ExerciseEntryCard({
             ]}
           >
             <ArrowDown color={colors.inkSecondary} size={15} strokeWidth={2} />
-          </Pressable>
+          </PressScale>
 
-          <Pressable
+          <PressScale
+            scaleDown={0.92}
             accessibilityRole="button"
             accessibilityLabel={`Remove ${entry.exerciseName}`}
             hitSlop={6}
@@ -179,24 +220,26 @@ export function ExerciseEntryCard({
             ]}
           >
             <Trash2 color={colors.danger} size={15} strokeWidth={2} />
-          </Pressable>
+          </PressScale>
         </View>
       </View>
 
       <RestProgressBar entryId={entry.id} />
 
       {noteExpanded ? (
-        <TextInput
-          value={noteText}
-          onChangeText={handleNoteTextChange}
-          onBlur={() => onNoteBlur(entry.id)}
-          placeholder="Add note (seat pin, grip, cues)..."
-          placeholderTextColor={colors.inkMuted}
-          multiline
-          autoFocus
-          accessibilityLabel={`${entry.exerciseName} note`}
-          style={styles.noteInput}
-        />
+        <Animated.View entering={NOTE_ENTER}>
+          <TextInput
+            value={noteText}
+            onChangeText={handleNoteTextChange}
+            onBlur={() => onNoteBlur(entry.id)}
+            placeholder="Add note (seat pin, grip, cues)..."
+            placeholderTextColor={colors.inkMuted}
+            multiline
+            autoFocus
+            accessibilityLabel={`${entry.exerciseName} note`}
+            style={styles.noteInput}
+          />
+        </Animated.View>
       ) : hasNote ? (
         <Pressable
           accessibilityRole="button"
@@ -225,24 +268,29 @@ export function ExerciseEntryCard({
 
       <View style={styles.setList}>
         {entry.sets.map((set, index) => (
-          <SetRow
+          <Animated.View
             key={set.id}
-            set={set}
-            unit={entry.unit}
-            isBodyweight={isBodyweight}
-            sets={sets}
-            ghost={
-              !set.completed ? ghostValue(history[0], index, unit) : undefined
-            }
-            record={records.get(set.id)}
-            onUpdate={update}
-            onDelete={onDeleteSet}
-          />
+            layout={reduced ? undefined : SET_ROW_LAYOUT}
+          >
+            <SetRow
+              set={set}
+              unit={entry.unit}
+              isBodyweight={isBodyweight}
+              sets={sets}
+              ghost={
+                !set.completed ? ghostValue(history[0], index, unit) : undefined
+              }
+              record={records.get(set.id)}
+              onUpdate={update}
+              onDelete={onDeleteSet}
+            />
+          </Animated.View>
         ))}
       </View>
 
       <View style={styles.footer}>
-        <Pressable
+        <PressScale
+          scaleDown={0.96}
           accessibilityRole="button"
           accessibilityLabel={`Add Set to ${entry.exerciseName}`}
           hitSlop={6}
@@ -254,13 +302,13 @@ export function ExerciseEntryCard({
         >
           <Plus color={colors.inkPrimary} size={14} strokeWidth={2.4} />
           <Text style={styles.addSetText}>ADD SET</Text>
-        </Pressable>
+        </PressScale>
 
         <RestControls entry={entry} />
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: {

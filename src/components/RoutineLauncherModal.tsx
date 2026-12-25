@@ -1,9 +1,6 @@
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -11,6 +8,11 @@ import {
 } from 'react-native';
 import { Play, X } from 'lucide-react-native';
 import { Action, ui } from '@/components/Controls';
+import {
+  AnimatedDialogCard,
+  AnimatedScrim,
+  PressScale,
+} from '@/components/Motion';
 import type { Routine } from '@/domain/routines';
 import type { Session } from '@/domain/types';
 import { colors, radii, spacing, touchTargets } from '@/theme/tokens';
@@ -39,36 +41,32 @@ export function RoutineLauncherModal({
   const disabled =
     activeSession !== null || startingId !== null || Boolean(loadingError);
 
+  if (!visible) return null;
+
   return (
     <Modal
-      visible={visible}
+      visible
       transparent
       statusBarTranslucent
-      animationType="fade"
+      animationType="none"
       onRequestClose={onClose}
     >
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={ui.dialogOverlay}
-      >
-        <Pressable
-          accessible={false}
-          onPress={onClose}
-          style={StyleSheet.absoluteFill}
-        />
-        <View accessibilityViewIsModal style={[ui.dialog, styles.dialog]}>
+      <View style={ui.dialogOverlayAnimated}>
+        <AnimatedScrim accessible={false} onPress={onClose} />
+        <AnimatedDialogCard style={[ui.dialog, styles.dialog]}>
           <View style={ui.line}>
             <Text accessibilityRole="header" style={[ui.title, styles.title]}>
               START A ROUTINE
             </Text>
-            <Pressable
+            <PressScale
+              scaleDown={0.94}
               accessibilityRole="button"
               accessibilityLabel="Close routine launcher"
               onPress={onClose}
               style={({ pressed }) => [styles.close, pressed && ui.cancelPressed]}
             >
               <X size={20} color={colors.inkSecondary} />
-            </Pressable>
+            </PressScale>
           </View>
           <ScrollView
             style={ui.dialogBody}
@@ -81,7 +79,7 @@ export function RoutineLauncherModal({
                   Active session in progress. Finish or discard it before
                   starting a routine.
                 </Text>
-                <Pressable
+                <PressScale
                   accessibilityRole="button"
                   onPress={onResumeActiveSession}
                   style={({ pressed }) => [
@@ -90,7 +88,7 @@ export function RoutineLauncherModal({
                   ]}
                 >
                   <Text style={ui.primaryDialogLabel}>Resume Active Session</Text>
-                </Pressable>
+                </PressScale>
               </View>
             ) : null}
 
@@ -119,8 +117,9 @@ export function RoutineLauncherModal({
                   const starting =
                     activeSession === null && startingId === routine.id;
                   return (
-                    <Pressable
+                    <PressScale
                       key={routine.id}
+                      scaleDown={0.98}
                       accessibilityRole="button"
                       accessibilityState={{ disabled, busy: starting }}
                       disabled={disabled}
@@ -151,14 +150,14 @@ export function RoutineLauncherModal({
                           }
                         />
                       )}
-                    </Pressable>
+                    </PressScale>
                   );
                 })}
               </View>
             ) : null}
           </ScrollView>
-        </View>
-      </KeyboardAvoidingView>
+        </AnimatedDialogCard>
+      </View>
     </Modal>
   );
 }

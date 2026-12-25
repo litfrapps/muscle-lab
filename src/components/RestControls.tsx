@@ -5,14 +5,21 @@ import Animated, {
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
+  withSequence,
   withTiming,
 } from 'react-native-reanimated';
 import { Minus, Play, Plus, Timer, X } from 'lucide-react-native';
+import {
+  AnimatedDialogCard,
+  AnimatedScrim,
+  PressScale,
+} from '@/components/Motion';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { useRemaining } from '@/data/useRest';
 import { formatElapsedDuration } from '@/domain/sessions';
 import type { ExerciseEntry } from '@/domain/types';
-import { triggerLightHaptic } from '@/utils/haptics';
+import { MOTION_EASING } from '@/theme/motion';
+import { triggerLightHaptic, triggerSelectionHaptic } from '@/utils/haptics';
 import {
   colors,
   radii,
@@ -72,8 +79,28 @@ export function RestControls({ entry }: { entry: ExerciseEntry }) {
   const seconds =
     rest.durations[entry.exerciseId] ?? settings.defaultRestSeconds;
   const left = useRemaining(timer);
+  const reduced = useReducedMotion();
+  const urgencyScale = useSharedValue(1);
+  const isFinalFive = timer !== null && left > 0 && left <= 5;
   const [pickerOpen, setPickerOpen] = useState(false);
   const [draftSeconds, setDraftSeconds] = useState(seconds);
+
+  useEffect(() => {
+    if (!isFinalFive || reduced) {
+      urgencyScale.set(1);
+      return;
+    }
+    urgencyScale.set(
+      withSequence(
+        withTiming(1.06, { duration: 110, easing: MOTION_EASING.easeOut }),
+        withTiming(1, { duration: 220, easing: MOTION_EASING.easeOut })
+      )
+    );
+  }, [isFinalFive, left, reduced, urgencyScale]);
+
+  const activePillStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: urgencyScale.get() }],
+  }));
 
   function openPicker() {
     setDraftSeconds(seconds);
@@ -96,7 +123,14 @@ export function RestControls({ entry }: { entry: ExerciseEntry }) {
   return (
     <>
       {timer ? (
-        <View style={[styles.accessory, styles.accessoryActive]}>
+        <Animated.View
+          style={[
+            styles.accessory,
+            styles.accessoryActive,
+            isFinalFive && styles.accessoryUrgent,
+            activePillStyle,
+          ]}
+        >
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Rest countdown ${formatElapsedDuration(left)}. Tap to adjust rest duration`}
@@ -108,7 +142,12 @@ export function RestControls({ entry }: { entry: ExerciseEntry }) {
             ]}
           >
             <Timer color={colors.crimsonPrimary} size={13} strokeWidth={2.2} />
-            <Text style={styles.activeTimeText}>
+            <Text
+              style={[
+                styles.activeTimeText,
+                isFinalFive && styles.urgentTimeText,
+              ]}
+            >
               {formatElapsedDuration(left)}
             </Text>
           </Pressable>
@@ -148,7 +187,7 @@ export function RestControls({ entry }: { entry: ExerciseEntry }) {
           >
             <X color={colors.inkSecondary} size={13} strokeWidth={2.2} />
           </Pressable>
-        </View>
+        </Animated.View>
       ) : (
         <View style={styles.accessory}>
           <Pressable
@@ -189,127 +228,130 @@ export function RestControls({ entry }: { entry: ExerciseEntry }) {
         </View>
       )}
 
-      <Modal
-        visible={pickerOpen}
-        transparent
-        statusBarTranslucent
-        animationType="fade"
-        onRequestClose={() => setPickerOpen(false)}
-      >
-        <View style={ui.dialogOverlay}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Close rest timer picker"
-            onPress={() => setPickerOpen(false)}
-            style={StyleSheet.absoluteFill}
-          />
-          <View accessibilityViewIsModal style={ui.dialog}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>REST TIMER</Text>
-              <Text style={styles.modalSubtitle} numberOfLines={1}>
-                {entry.exerciseName}
-              </Text>
-            </View>
+      {pickerOpen && (
+        <Modal
+          visible
+          transparent
+          statusBarTranslucent
+          animationType="none"
+          onRequestClose={() => setPickerOpen(false)}
+        >
+          <View style={ui.dialogOverlayAnimated}>
+            <AnimatedScrim
+              accessibilityLabel="Close rest timer picker"
+              onPress={() => setPickerOpen(false)}
+            />
+            <AnimatedDialogCard style={ui.dialog}>
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>REST TIMER</Text>
+                <Text style={styles.modalSubtitle} numberOfLines={1}>
+                  {entry.exerciseName}
+                </Text>
+              </View>
 
-            <View style={styles.stepperRow}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Decrease rest by 15 seconds"
-                disabled={draftSeconds <= MIN_REST_SECONDS}
-                onPress={() => stepDraft(-15)}
-                style={({ pressed }) => [
-                  styles.stepButton,
-                  draftSeconds <= MIN_REST_SECONDS && styles.disabled,
-                  pressed && draftSeconds > MIN_REST_SECONDS && styles.pressed,
-                ]}
-              >
-                <Minus color={colors.inkPrimary} size={16} strokeWidth={2.2} />
-                <Text style={styles.stepButtonText}>15s</Text>
-              </Pressable>
+              <View style={styles.stepperRow}>
+                <PressScale
+                  scaleDown={0.95}
+                  accessibilityRole="button"
+                  accessibilityLabel="Decrease rest by 15 seconds"
+                  disabled={draftSeconds <= MIN_REST_SECONDS}
+                  onPress={() => stepDraft(-15)}
+                  style={({ pressed }) => [
+                    styles.stepButton,
+                    draftSeconds <= MIN_REST_SECONDS && styles.disabled,
+                    pressed && draftSeconds > MIN_REST_SECONDS && styles.pressed,
+                  ]}
+                >
+                  <Minus color={colors.inkPrimary} size={16} strokeWidth={2.2} />
+                  <Text style={styles.stepButtonText}>15s</Text>
+                </PressScale>
 
-              <Text style={styles.readout}>
-                {formatElapsedDuration(draftSeconds)}
-              </Text>
+                <Text style={styles.readout}>
+                  {formatElapsedDuration(draftSeconds)}
+                </Text>
 
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Increase rest by 15 seconds"
-                disabled={draftSeconds >= MAX_REST_SECONDS}
-                onPress={() => stepDraft(15)}
-                style={({ pressed }) => [
-                  styles.stepButton,
-                  draftSeconds >= MAX_REST_SECONDS && styles.disabled,
-                  pressed && draftSeconds < MAX_REST_SECONDS && styles.pressed,
-                ]}
-              >
-                <Plus color={colors.inkPrimary} size={16} strokeWidth={2.2} />
-                <Text style={styles.stepButtonText}>15s</Text>
-              </Pressable>
-            </View>
+                <PressScale
+                  scaleDown={0.95}
+                  accessibilityRole="button"
+                  accessibilityLabel="Increase rest by 15 seconds"
+                  disabled={draftSeconds >= MAX_REST_SECONDS}
+                  onPress={() => stepDraft(15)}
+                  style={({ pressed }) => [
+                    styles.stepButton,
+                    draftSeconds >= MAX_REST_SECONDS && styles.disabled,
+                    pressed && draftSeconds < MAX_REST_SECONDS && styles.pressed,
+                  ]}
+                >
+                  <Plus color={colors.inkPrimary} size={16} strokeWidth={2.2} />
+                  <Text style={styles.stepButtonText}>15s</Text>
+                </PressScale>
+              </View>
 
-            <View style={styles.presetGrid}>
-              {REST_PRESETS.map((preset) => {
-                const selected = draftSeconds === preset;
-                return (
-                  <Pressable
-                    key={preset}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    onPress={() => {
-                      triggerLightHaptic(settings.hapticsEnabled);
-                      setDraftSeconds(preset);
-                    }}
-                    style={({ pressed }) => [
-                      styles.presetChip,
-                      selected && ui.selectedChip,
-                      pressed && !selected && styles.pressed,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.presetChipText,
-                        selected && ui.selectedChipText,
+              <View style={styles.presetGrid}>
+                {REST_PRESETS.map((preset) => {
+                  const selected = draftSeconds === preset;
+                  return (
+                    <PressScale
+                      key={preset}
+                      scaleDown={0.95}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      onPress={() => {
+                        triggerSelectionHaptic(settings.hapticsEnabled);
+                        setDraftSeconds(preset);
+                      }}
+                      style={({ pressed }) => [
+                        styles.presetChip,
+                        selected && ui.selectedChip,
+                        pressed && !selected && styles.pressed,
                       ]}
                     >
-                      {formatElapsedDuration(preset)}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+                      <Text
+                        style={[
+                          styles.presetChipText,
+                          selected && ui.selectedChipText,
+                        ]}
+                      >
+                        {formatElapsedDuration(preset)}
+                      </Text>
+                    </PressScale>
+                  );
+                })}
+              </View>
 
-            <View style={ui.confirmationActions}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setPickerOpen(false)}
-                style={({ pressed }) => [
-                  ui.confirmationButton,
-                  ui.cancel,
-                  pressed && ui.cancelPressed,
-                ]}
-              >
-                <Text style={ui.label}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => {
-                  setPickerOpen(false);
-                  startRest(draftSeconds);
-                }}
-                style={({ pressed }) => [
-                  ui.confirmationButton,
-                  styles.startRestButton,
-                  pressed && styles.startRestButtonPressed,
-                ]}
-              >
-                <Text style={styles.startRestButtonText}>
-                  {timer ? 'Reset Rest' : 'Start Rest'}
-                </Text>
-              </Pressable>
-            </View>
+              <View style={ui.confirmationActions}>
+                <PressScale
+                  accessibilityRole="button"
+                  onPress={() => setPickerOpen(false)}
+                  style={({ pressed }) => [
+                    ui.confirmationButton,
+                    ui.cancel,
+                    pressed && ui.cancelPressed,
+                  ]}
+                >
+                  <Text style={ui.label}>Cancel</Text>
+                </PressScale>
+                <PressScale
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setPickerOpen(false);
+                    startRest(draftSeconds);
+                  }}
+                  style={({ pressed }) => [
+                    ui.confirmationButton,
+                    styles.startRestButton,
+                    pressed && styles.startRestButtonPressed,
+                  ]}
+                >
+                  <Text style={styles.startRestButtonText}>
+                    {timer ? 'Reset Rest' : 'Start Rest'}
+                  </Text>
+                </PressScale>
+              </View>
+            </AnimatedDialogCard>
           </View>
-        </View>
-      </Modal>
+        </Modal>
+      )}
     </>
   );
 }
@@ -340,6 +382,9 @@ const styles = StyleSheet.create({
   },
   accessoryActive: {
     borderColor: colors.borderStrong,
+  },
+  accessoryUrgent: {
+    borderColor: colors.crimsonPrimary,
   },
   accessorySegment: {
     flexDirection: 'row',
@@ -374,6 +419,9 @@ const styles = StyleSheet.create({
     ...typography.micro,
     color: colors.inkPrimary,
     fontVariant: ['tabular-nums'],
+  },
+  urgentTimeText: {
+    color: colors.crimsonPrimary,
   },
   extendText: {
     ...typography.micro,

@@ -105,6 +105,7 @@ export function CustomExerciseForm({
   );
   const [errorText, setErrorText] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [confirmingArchive, setConfirmingArchive] = useState(false);
 
   useEffect(() => {
@@ -142,11 +143,13 @@ export function CustomExerciseForm({
   }
 
   async function handleSubmit() {
+    if (savingRef.current) return;
     if (!name.trim()) {
       Keyboard.dismiss();
       setErrorText('Enter an Exercise name before saving.');
       return;
     }
+    savingRef.current = true;
     setSaving(true);
     setErrorText(null);
     try {
@@ -165,12 +168,14 @@ export function CustomExerciseForm({
       Keyboard.dismiss();
       setErrorText(err instanceof Error ? err.message : 'Unable to save Exercise.');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
 
   async function handleConfirmArchive() {
-    if (!editingExercise || !onArchive) return;
+    if (savingRef.current || !editingExercise || !onArchive) return;
+    savingRef.current = true;
     setSaving(true);
     setErrorText(null);
     try {
@@ -179,6 +184,7 @@ export function CustomExerciseForm({
     } catch (err) {
       setErrorText(err instanceof Error ? err.message : 'Unable to delete Exercise.');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }

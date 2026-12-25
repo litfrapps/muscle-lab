@@ -1,4 +1,12 @@
-import { type ComponentRef, useCallback, useRef, useState } from 'react';
+import {
+  memo,
+  type ComponentRef,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   Keyboard,
   Modal,
@@ -11,20 +19,29 @@ import {
 } from 'react-native';
 import Animated, {
   cancelAnimation,
-  Easing,
   Extrapolation,
+  FadeIn,
+  FadeInDown,
   interpolate,
   ReduceMotion,
+  useAnimatedProps,
   useAnimatedReaction,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
+  withSequence,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
+import Svg, { Path } from 'react-native-svg';
 import { scheduleOnRN } from 'react-native-worklets';
 import { Check, Trash2 } from 'lucide-react-native';
+import {
+  AnimatedPopoverCard,
+  AnimatedScrim,
+  PressScale,
+} from '@/components/Motion';
 import { parseRepsInput, parseWeightInput } from '@/domain/sessions';
 import type {
   SessionSet,
@@ -32,6 +49,12 @@ import type {
   SetUpdatePatch,
   WeightUnit,
 } from '@/domain/types';
+import {
+  MOTION_DURATION,
+  MOTION_EASING,
+  MOTION_SPRING,
+  projectMomentum,
+} from '@/theme/motion';
 import {
   colors,
   radii,
@@ -51,6 +74,19 @@ import {
 } from '@/utils/haptics';
 import { Action, Sheet, ui } from './Controls';
 
+export interface SetRowModalHost {
+  openCategory: (opts: {
+    setOrder: number;
+    category: SetCategory;
+    onSelect: (next: SetCategory) => void;
+  }) => void;
+  openTypoGuard: (opts: {
+    reps: number;
+    onFix: () => void;
+    onKeep: () => void;
+  }) => void;
+}
+
 interface SetRowProps {
   set: SessionSet;
   sets: SessionSet[];
@@ -58,6 +94,7 @@ interface SetRowProps {
   record?: PersonalRecord;
   unit: WeightUnit;
   isBodyweight: boolean;
+  modalHost?: SetRowModalHost;
   onUpdate: (setId: string, patch: SetUpdatePatch) => Promise<void>;
   onDelete: (setId: string) => Promise<void>;
 }
@@ -69,7 +106,7 @@ interface SetCategoryOption {
   description: string;
 }
 
-const SET_CATEGORY_OPTIONS: readonly SetCategoryOption[] = [
+export const SET_CATEGORY_OPTIONS: readonly SetCategoryOption[] = [
   {
     id: 'working',
     badge: null,
@@ -103,16 +140,15 @@ const CATEGORY_META: Record<SetCategory, SetCategoryOption> = {
   dropset: SET_CATEGORY_OPTIONS[3],
 };
 
+const AnimatedPath = Animated.createAnimatedComponent(Path);
+const CHECK_PATH_LENGTH = 20;
+
 const DELETE_THRESHOLD = 76;
 const FLICK_MIN_DISTANCE = 36;
-const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 const MENU_ESTIMATED_HEIGHT = 256;
 const MENU_MAX_WIDTH = 276;
-
-function project(velocity: number, decelerationRate = 0.998) {
-  'worklet';
-  return ((velocity / 1000) * decelerationRate) / (1 - decelerationRate);
-}
+const PR_ENTER = FadeInDown.duration(220).easing(MOTION_EASING.easeOut);
+const PR_REDUCED_ENTER = FadeIn.duration(MOTION_DURATION.reducedFade);
 
 interface MenuAnchor {
   x: number;
@@ -121,13 +157,14 @@ interface MenuAnchor {
   height: number;
 }
 
-export function SetRow({
+export const SetRow = memo(function SetRow({
   set,
   sets,
   ghost,
   record,
   unit,
   isBodyweight,
+  modalHost,
   onUpdate,
   onDelete,
 }: SetRowProps) {
@@ -141,6 +178,16 @@ export function SetRow({
   const [missingHighlight, setMissingHighlight] = useState(false);
   const [menuAnchor, setMenuAnchor] = useState<MenuAnchor | null>(null);
   const categoryTriggerRef = useRef<ComponentRef<typeof View>>(null);
+  const mountedRef = useRef(true);
+  const kbCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      kbCleanupRef.current?.();
+    };
+  }, []);
 
   const { settings } = useActiveSession();
   const [pending, setPending] = useState<SetUpdatePatch | null>(null);
@@ -150,6 +197,82 @@ export function SetRow({
   const contextX = useSharedValue(0);
   const rowWidth = useSharedValue(320);
   const isDeleting = useSharedValue(false);
+  const checkScale = useSharedValue(1);
+  const checkDraw = useSharedValue(1);
+  const prRingProgress = useSharedValue(1);
+  const prSweepProgress = useSharedValue(1);
+  const prevCompletedRef = useRef(set.completed);
+  const prevRecordRef = useRef(record);
+
+  useEffect(() => {
+    const justCompleted = set.completed && !prevCompletedRef.current;
+    const justPR = Boolean(record) && record !== prevRecordRef.current;
+    prevCompletedRef.current = set.completed;
+    prevRecordRef.current = record;
+    if (reducedMotion || (!justCompleted && !justPR)) return;
+
+    if (justCompleted) {
+      checkDraw.set(0);
+      checkDraw.set(
+        withTiming(1, { duration: 220, easing: MOTION_EASING.easeOut })
+      );
+    }
+
+    const peak = justPR ? 1.2 : 1.1;
+    checkScale.set(
+      withSequence(
+        withTiming(peak, { duration: 90, easing: MOTION_EASING.easeOut }),
+        withSpring(1, MOTION_SPRING.check)
+      )
+    );
+
+    if (justPR) {
+      prRingProgress.set(0);
+      prRingProgress.set(
+        withTiming(1, { duration: 420, easing: MOTION_EASING.easeOut })
+      );
+      prSweepProgress.set(0);
+      prSweepProgress.set(
+        withTiming(1, { duration: 380, easing: MOTION_EASING.easeOut })
+      );
+    }
+  }, [
+    checkDraw,
+    checkScale,
+    prRingProgress,
+    prSweepProgress,
+    record,
+    reducedMotion,
+    set.completed,
+  ]);
+
+  const checkAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: checkScale.get() }],
+  }));
+
+  const checkPathProps = useAnimatedProps(() => ({
+    strokeDashoffset: (1 - checkDraw.get()) * CHECK_PATH_LENGTH,
+  }));
+
+  const prRingStyle = useAnimatedStyle(() => {
+    const p = prRingProgress.get();
+    return {
+      opacity: p < 0.99 ? interpolate(p, [0, 0.2, 1], [0.9, 0.75, 0]) : 0,
+      transform: [{ scale: interpolate(p, [0, 1], [0.9, 1.55]) }],
+    };
+  });
+
+  const prSweepStyle = useAnimatedStyle(() => {
+    const p = prSweepProgress.get();
+    const w = Math.max(rowWidth.get(), 320);
+    return {
+      opacity: p < 0.99 ? interpolate(p, [0, 0.25, 0.8, 1], [0, 0.26, 0.22, 0]) : 0,
+      transform: [
+        { translateX: interpolate(p, [0, 1], [-48, w + 48]) },
+        { skewX: '-16deg' },
+      ],
+    };
+  });
 
   const dismissKeyboard = useCallback(() => {
     Keyboard.dismiss();
@@ -184,53 +307,70 @@ export function SetRow({
     [fireThresholdHaptic]
   );
 
-  const panGesture = usePanGesture({
-    enabled: !settings.showSetDeleteButton,
-    activeOffsetX: [-12, 12],
-    failOffsetY: [-10, 10],
-    onActivate: () => {
-      if (isDeleting.get()) return;
-      cancelAnimation(translateX);
-      contextX.set(translateX.get());
-      scheduleOnRN(dismissKeyboard);
-    },
-    onUpdate: (e) => {
-      if (isDeleting.get()) return;
-      const next = contextX.get() + e.translationX;
-      translateX.set(next > 0 ? 0 : next);
-    },
-    onDeactivate: (e) => {
-      if (isDeleting.get()) return;
-      const current = translateX.get();
-      const projected = current + project(e.velocityX);
-      const shouldDelete =
-        !e.canceled &&
-        (current <= -DELETE_THRESHOLD ||
-          (current <= -FLICK_MIN_DISTANCE &&
-            projected <= -DELETE_THRESHOLD * 1.35));
+  const panConfig = useMemo(
+    () => ({
+      enabled: !settings.showSetDeleteButton,
+      activeOffsetX: [-12, 12] as [number, number],
+      failOffsetY: [-10, 10] as [number, number],
+      onActivate: () => {
+        'worklet';
+        if (isDeleting.get()) return;
+        cancelAnimation(translateX);
+        contextX.set(translateX.get());
+        scheduleOnRN(dismissKeyboard);
+      },
+      onUpdate: (e: { translationX: number }) => {
+        'worklet';
+        if (isDeleting.get()) return;
+        const next = contextX.get() + e.translationX;
+        translateX.set(next > 0 ? 0 : next);
+      },
+      onDeactivate: (e: { canceled: boolean; velocityX: number }) => {
+        'worklet';
+        if (isDeleting.get()) return;
+        const current = translateX.get();
+        const projected = current + projectMomentum(e.velocityX);
+        const shouldDelete =
+          !e.canceled &&
+          (current <= -DELETE_THRESHOLD ||
+            (current <= -FLICK_MIN_DISTANCE &&
+              projected <= -DELETE_THRESHOLD * 1.35));
 
-      if (shouldDelete) {
-        isDeleting.set(true);
-        scheduleOnRN(commitDelete);
-        const exitTarget = -Math.max(rowWidth.get(), 320);
-        translateX.set(
-          withTiming(exitTarget, {
-            duration: reducedMotion ? 0 : 180,
-            easing: EASE_OUT,
-          })
-        );
-      } else {
-        translateX.set(
-          withSpring(0, {
-            duration: 300,
-            dampingRatio: 1,
-            velocity: e.velocityX,
-            reduceMotion: ReduceMotion.System,
-          })
-        );
-      }
-    },
-  });
+        if (shouldDelete) {
+          isDeleting.set(true);
+          scheduleOnRN(commitDelete);
+          const exitTarget = -Math.max(rowWidth.get(), 320);
+          translateX.set(
+            withTiming(exitTarget, {
+              duration: reducedMotion ? 0 : 180,
+              easing: MOTION_EASING.easeOut,
+            })
+          );
+        } else {
+          translateX.set(
+            withSpring(0, {
+              duration: 300,
+              dampingRatio: 1,
+              velocity: e.velocityX,
+              reduceMotion: ReduceMotion.System,
+            })
+          );
+        }
+      },
+    }),
+    [
+      commitDelete,
+      contextX,
+      dismissKeyboard,
+      isDeleting,
+      reducedMotion,
+      rowWidth,
+      settings.showSetDeleteButton,
+      translateX,
+    ]
+  );
+
+  const panGesture = usePanGesture(panConfig);
 
   const rowAnimatedStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: translateX.get() }],
@@ -257,7 +397,15 @@ export function SetRow({
   function guardedUpdate(patch: SetUpdatePatch) {
     if (suspectReps({ ...set, ...patch }, sets)) {
       triggerWarningHaptic(settings.hapticsEnabled);
-      setPending(patch);
+      if (modalHost && patch.reps !== undefined && patch.reps !== null) {
+        modalHost.openTypoGuard({
+          reps: patch.reps,
+          onFix: fix,
+          onKeep: () => void onUpdate(set.id, patch),
+        });
+      } else {
+        setPending(patch);
+      }
     } else void onUpdate(set.id, patch);
   }
 
@@ -307,14 +455,49 @@ export function SetRow({
   }
 
   function openCategoryMenu() {
-    Keyboard.dismiss();
-    const node = categoryTriggerRef.current;
-    if (node && typeof node.measureInWindow === 'function') {
-      node.measureInWindow((x, y, width, height) => {
-        setMenuAnchor({ x, y, width, height });
+    if (modalHost) {
+      Keyboard.dismiss();
+      modalHost.openCategory({
+        setOrder: set.setOrder,
+        category: set.category,
+        onSelect: handleSelectCategory,
       });
+      return;
+    }
+    const measure = () => {
+      if (!mountedRef.current) return;
+      const node = categoryTriggerRef.current;
+      if (node && typeof node.measureInWindow === 'function') {
+        node.measureInWindow((x, y, width, height) => {
+          if (mountedRef.current) {
+            setMenuAnchor({ x, y, width, height });
+          }
+        });
+      } else {
+        setMenuAnchor({ x: 0, y: 0, width: 0, height: 0 });
+      }
+    };
+    kbCleanupRef.current?.();
+    if (Keyboard.isVisible()) {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        sub.remove();
+        clearTimeout(fallback);
+        kbCleanupRef.current = null;
+        measure();
+      };
+      const sub = Keyboard.addListener('keyboardDidHide', finish);
+      const fallback = setTimeout(finish, 250);
+      kbCleanupRef.current = () => {
+        done = true;
+        sub.remove();
+        clearTimeout(fallback);
+      };
+      Keyboard.dismiss();
     } else {
-      setMenuAnchor({ x: 0, y: 0, width: 0, height: 0 });
+      measure();
     }
   }
 
@@ -445,8 +628,18 @@ export function SetRow({
 
         <GestureDetector gesture={panGesture}>
           <Animated.View style={[styles.row, rowAnimatedStyle]}>
+            <View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, styles.prSweepClip]}
+            >
+              <Animated.View
+                pointerEvents="none"
+                style={[styles.prRowSweep, prSweepStyle]}
+              />
+            </View>
             <View ref={categoryTriggerRef} collapsable={false}>
-              <Pressable
+              <PressScale
+                scaleDown={0.93}
                 accessibilityRole="button"
                 accessibilityLabel={`Set ${set.setOrder} type: ${categoryInfo.label}. Tap to choose`}
                 accessibilityState={{ expanded: menuAnchor !== null }}
@@ -475,7 +668,7 @@ export function SetRow({
                 >
                   {categoryLabel}
                 </Text>
-              </Pressable>
+              </PressScale>
             </View>
 
             <TextInput
@@ -515,34 +708,73 @@ export function SetRow({
               ]}
             />
 
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={
-                set.completed
-                  ? `Uncomplete Set ${set.setOrder}`
-                  : `Complete Set ${set.setOrder}`
-              }
-              accessibilityState={{ selected: set.completed }}
-              hitSlop={4}
-              onPress={handleToggleComplete}
-              style={({ pressed }) => [
-                styles.checkButton,
-                set.completed && styles.checkButtonCompleted,
-                record && styles.checkButtonRecord,
-                pressed && { opacity: 0.75 },
-              ]}
-            >
-              <Check
-                color={
-                  set.completed ? colors.obsidianGround : colors.inkSecondary
-                }
-                size={18}
-                strokeWidth={2.6}
+            <View style={styles.checkWrap}>
+              <Animated.View
+                pointerEvents="none"
+                style={[styles.prShockRing, prRingStyle]}
               />
-            </Pressable>
+              <Animated.View style={checkAnimatedStyle}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    set.completed
+                      ? `Uncomplete Set ${set.setOrder}`
+                      : `Complete Set ${set.setOrder}`
+                  }
+                  accessibilityState={{ selected: set.completed }}
+                  hitSlop={4}
+                  pressRetentionOffset={16}
+                  onPressIn={() => {
+                    if (!reducedMotion) {
+                      checkScale.set(
+                        withTiming(0.9, {
+                          duration: 100,
+                          easing: MOTION_EASING.easeOut,
+                        })
+                      );
+                    }
+                  }}
+                  onPressOut={() => {
+                    if (!reducedMotion) {
+                      checkScale.set(
+                        withTiming(1, {
+                          duration: MOTION_DURATION.press,
+                          easing: MOTION_EASING.easeOut,
+                        })
+                      );
+                    }
+                  }}
+                  onPress={handleToggleComplete}
+                  style={({ pressed }) => [
+                    styles.checkButton,
+                    set.completed && styles.checkButtonCompleted,
+                    record && styles.checkButtonRecord,
+                    pressed && { opacity: 0.85 },
+                  ]}
+                >
+                  <Svg width={18} height={18} viewBox="0 0 18 18">
+                    <AnimatedPath
+                      d="M3.5 9.5 L7.2 13.2 L14.5 5.2"
+                      fill="none"
+                      stroke={
+                        set.completed
+                          ? colors.obsidianGround
+                          : colors.inkSecondary
+                      }
+                      strokeWidth={2.6}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeDasharray={CHECK_PATH_LENGTH}
+                      animatedProps={checkPathProps}
+                    />
+                  </Svg>
+                </Pressable>
+              </Animated.View>
+            </View>
 
             {settings.showSetDeleteButton && (
-              <Pressable
+              <PressScale
+                scaleDown={0.92}
                 accessibilityRole="button"
                 accessibilityLabel={`Delete Set ${set.setOrder}`}
                 hitSlop={4}
@@ -553,7 +785,7 @@ export function SetRow({
                 ]}
               >
                 <Trash2 color={colors.danger} size={16} strokeWidth={2} />
-              </Pressable>
+              </PressScale>
             )}
           </Animated.View>
         </GestureDetector>
@@ -570,36 +802,32 @@ export function SetRow({
         </Text>
       )}
       {!!record && (
-        <Text
+        <Animated.Text
+          entering={reducedMotion ? PR_REDUCED_ENTER : PR_ENTER}
           accessibilityLiveRegion="polite"
           style={[ui.meta, styles.feedbackLine, { color: colors.prGold }]}
         >
           {record}
-        </Text>
+        </Animated.Text>
       )}
 
-      <Modal
-        visible={menuAnchor !== null}
-        transparent
-        statusBarTranslucent
-        animationType="none"
-        onRequestClose={() => setMenuAnchor(null)}
-      >
-        <View style={styles.dropdownOverlay}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Close set type menu"
-            onPress={() => setMenuAnchor(null)}
-            style={StyleSheet.absoluteFill}
-          />
-          <View
-            accessibilityViewIsModal
-            style={[
-              styles.dropdownCard,
-              { width: menuWidth },
-              menuPosition,
-            ]}
-          >
+      {menuAnchor !== null && (
+        <Modal
+          visible
+          transparent
+          statusBarTranslucent
+          animationType="none"
+          onRequestClose={() => setMenuAnchor(null)}
+        >
+          <View style={styles.dropdownOverlay}>
+            <AnimatedScrim
+              accessibilityLabel="Close set type menu"
+              onPress={() => setMenuAnchor(null)}
+            />
+            <AnimatedPopoverCard
+              openAbove={openAbove}
+              style={[styles.dropdownCard, { width: menuWidth }, menuPosition]}
+            >
             <View style={styles.dropdownHeader}>
               <Text style={styles.dropdownTitle}>SET TYPE</Text>
               <Text style={styles.dropdownSetTag}>Set #{set.setOrder}</Text>
@@ -650,19 +878,19 @@ export function SetRow({
                 </Pressable>
               );
             })}
+            </AnimatedPopoverCard>
           </View>
-        </View>
-      </Modal>
+        </Modal>
+      )}
     </View>
   );
-}
+});
 
 const ROW_HEIGHT = 38;
 
 const styles = StyleSheet.create({
   swipeContainer: {
     position: 'relative',
-    overflow: 'hidden',
     borderRadius: radii.input,
   },
   deleteBackdrop: {
@@ -696,6 +924,33 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.xs,
     backgroundColor: colors.surfaceCard,
+    borderRadius: radii.input,
+  },
+  prSweepClip: {
+    overflow: 'hidden',
+    borderRadius: radii.input,
+  },
+  prRowSweep: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    width: 44,
+    backgroundColor: colors.prGold,
+    zIndex: 5,
+  },
+  checkWrap: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  prShockRing: {
+    position: 'absolute',
+    width: touchTargets.setCheck,
+    height: ROW_HEIGHT,
+    borderRadius: radii.input,
+    borderWidth: 2,
+    borderColor: colors.prGold,
   },
   categoryPill: {
     width: ROW_HEIGHT,
@@ -775,7 +1030,6 @@ const styles = StyleSheet.create({
   },
   dropdownOverlay: {
     flex: 1,
-    backgroundColor: colors.scrim,
   },
   dropdownCard: {
     position: 'absolute',
