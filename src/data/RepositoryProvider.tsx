@@ -89,6 +89,7 @@ export function RepositoryProvider({ children }: { children: ReactNode }) {
 
   return (
     <RepositoryContext.Provider
+      key={isSimulated ? 'simulated' : 'real'}
       value={{
         repository,
         ready,
