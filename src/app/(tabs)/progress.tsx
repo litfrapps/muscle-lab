@@ -1,6 +1,10 @@
 import { useCallback, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
+import {
+  useFocusEffect,
+  useLocalSearchParams,
+  useRouter,
+} from 'expo-router';
 import { Ruler } from 'lucide-react-native';
 import { AnalyticsExercises } from '@/components/analytics/AnalyticsExercises';
 import { AnalyticsHistory } from '@/components/analytics/AnalyticsHistory';
@@ -36,10 +40,30 @@ export default function AnalyticsScreen() {
   } = useActiveSession();
   const catalog = useCatalog();
   const router = useRouter();
-  const [segment, setSegment] = useState<AnalyticsSegment>('overview');
+  const params = useLocalSearchParams<{ segment?: string; t?: string }>();
+  const [lastParamKey, setLastParamKey] = useState(
+    `${params.segment ?? ''}:${params.t ?? ''}`
+  );
+  const [segment, setSegment] = useState<AnalyticsSegment>(() =>
+    params.segment === 'exercises' || params.segment === 'history'
+      ? params.segment
+      : 'overview'
+  );
   const [selectedExerciseId, setSelectedExerciseId] = useState('');
   const [detailSession, setDetailSession] = useState<Session | null>(null);
   const [now, setNow] = useState(() => new Date());
+
+  const paramKey = `${params.segment ?? ''}:${params.t ?? ''}`;
+  if (paramKey !== lastParamKey) {
+    setLastParamKey(paramKey);
+    if (
+      params.segment === 'overview' ||
+      params.segment === 'exercises' ||
+      params.segment === 'history'
+    ) {
+      setSegment(params.segment);
+    }
+  }
 
   useFocusEffect(
     useCallback(() => {

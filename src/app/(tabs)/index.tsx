@@ -1,6 +1,7 @@
 import { useMemo, useState, useCallback, type ReactNode } from 'react';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCatalog } from '@/data/useCatalog';
+import { SessionDetail } from '@/components/SessionDetail';
 import { Action, ui } from '@/components/Controls';
 import { MuscleCoverage } from '@/components/MuscleCoverage';
 import { MUSCLE_GROUPS, type Exercise, type Session } from '@/domain/types';
@@ -26,7 +27,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { ChevronRight, Play, Menu, Timer, X } from 'lucide-react-native';
+import { ArrowRight, ChevronRight, Play, Menu, Timer, X } from 'lucide-react-native';
 import { ScreenShell, SectionRail, SurfaceCard } from '@/components/ScreenShell';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import {
@@ -38,6 +39,7 @@ import {
   typography,
 } from '@/theme/tokens';
 
+const RECENT_SESSIONS_LIMIT = 3;
 const logoMark = require('../../../assets/muscle_lab_logo_transparent.png');
 
 
@@ -121,19 +123,28 @@ function WorkoutSummary({
   session,
   catalog,
   divided = true,
+  onPress,
 }: {
   session: Session;
   catalog: ReadonlyMap<string, Exercise>;
   divided?: boolean;
+  onPress?: () => void;
 }) {
   const { completedSets } = summarizeCompletedSession(session);
   const title = sessionDisplayTitle(session, catalog);
+  const dateLabel = new Date(session.startedAt).toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+  const setCountLabel = `${completedSets} ${completedSets === 1 ? 'set' : 'sets'}`;
   const duration =
     session.durationSeconds === null
       ? null
       : formatElapsedDuration(session.durationSeconds);
-  return (
-    <View style={[styles.summary, divided && styles.divider]}>
+  const content = (
+    <>
       <View style={[ui.line, styles.sessionHeading]}>
         <Text
           style={[ui.label, styles.sessionTitle]}
@@ -142,19 +153,10 @@ function WorkoutSummary({
         >
           {title}
         </Text>
-        <Text style={ui.label}>
-          {completedSets} {completedSets === 1 ? 'set' : 'sets'}
-        </Text>
+        <Text style={ui.label}>{setCountLabel}</Text>
       </View>
       <View style={ui.line}>
-        <Text style={ui.meta}>
-          {new Date(session.startedAt).toLocaleDateString(undefined, {
-            weekday: 'short',
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric',
-          })}
-        </Text>
+        <Text style={ui.meta}>{dateLabel}</Text>
         {duration && (
           <View
             style={styles.duration}
@@ -166,7 +168,28 @@ function WorkoutSummary({
           </View>
         )}
       </View>
-    </View>
+    </>
+  );
+
+  if (onPress) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Open ${title}, ${dateLabel}, ${setCountLabel}`}
+        onPress={onPress}
+        style={({ pressed }) => [
+          styles.summary,
+          divided && styles.divider,
+          pressed && styles.summaryPressed,
+        ]}
+      >
+        {content}
+      </Pressable>
+    );
+  }
+
+  return (
+    <View style={[styles.summary, divided && styles.divider]}>{content}</View>
   );
 }
 
@@ -176,6 +199,29 @@ export default function HomeScreen() {
     useActiveSession();
 
   const catalog = useCatalog();
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
+    null
+  );
+  const selectedSession = useMemo(
+    () =>
+      selectedSessionId
+        ? (completedSessions.find((s) => s.id === selectedSessionId) ?? null)
+        : null,
+    [completedSessions, selectedSessionId]
+  );
+
+  const recentSessions = useMemo(
+    () => completedSessions.slice(0, RECENT_SESSIONS_LIMIT),
+    [completedSessions]
+  );
+
+  function handleOpenHistory() {
+    router.push({
+      pathname: '/progress',
+      params: { segment: 'history', t: String(Date.now()) },
+    });
+  }
+
   const [now, setNow] = useState(() => new Date());
   useFocusEffect(
     useCallback(() => {
@@ -408,12 +454,46 @@ export default function HomeScreen() {
 
           <SectionRail title="Recent Completed Sessions" />
           <SurfaceCard>
-            {completedSessions.slice(0, 5).map((s, i) => (
-              <WorkoutSummary key={s.id} session={s} catalog={catalog} divided={i > 0} />
+            {recentSessions.map((s, i) => (
+              <WorkoutSummary
+                key={s.id}
+                session={s}
+                catalog={catalog}
+                divided={i > 0}
+                onPress={() => setSelectedSessionId(s.id)}
+              />
             ))}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="View all completed sessions in Analytics History"
+              onPress={handleOpenHistory}
+              style={({ pressed }) => [
+                styles.viewAllRow,
+                pressed && styles.viewAllPressed,
+              ]}
+            >
+              <Text style={styles.viewAllText}>
+                {completedSessions.length > RECENT_SESSIONS_LIMIT
+                  ? `View all ${completedSessions.length} sessions`
+                  : 'View training history'}
+              </Text>
+              <ArrowRight
+                color={colors.crimsonPrimary}
+                size={15}
+                strokeWidth={2.2}
+              />
+            </Pressable>
           </SurfaceCard>
         </>
       )}
+      {selectedSession && (
+        <SessionDetail
+          session={selectedSession}
+          catalog={catalog}
+          close={() => setSelectedSessionId(null)}
+        />
+      )}
+
     </ScreenShell>
   );
 }
@@ -561,6 +641,9 @@ const styles = StyleSheet.create({
   summary: {
     gap: spacing.xs,
   },
+  summaryPressed: {
+    opacity: 0.72,
+  },
   sessionHeading: {
     alignItems: 'flex-start',
   },
@@ -572,5 +655,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginLeft: 'auto',
     gap: spacing.xs,
+  },
+  viewAllRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: touchTargets.minimum,
+    paddingTop: spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderSubtle,
+  },
+  viewAllPressed: {
+    opacity: 0.72,
+  },
+  viewAllText: {
+    ...typography.bodyStrong,
+    fontSize: 13,
+    color: colors.inkSecondary,
+    fontVariant: ['tabular-nums'],
   },
 });
