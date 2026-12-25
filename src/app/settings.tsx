@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Keyboard,
   Modal,
   Platform,
@@ -20,6 +21,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import {
   ArchiveRestore,
+  Bell,
+  BellOff,
   CheckCircle2,
   ChevronRight,
   Download,
@@ -79,6 +82,12 @@ import {
 } from '@/utils/appUpdate';
 import { pickText, saveText } from '@/utils/files';
 import { triggerLightHaptic, triggerWarningHaptic } from '@/utils/haptics';
+import {
+  getRestNotificationStatus,
+  openNotificationSettings,
+  sendTestRestAlert,
+  type RestNotificationStatus,
+} from '@/utils/restAlert';
 
 const REST_PRESETS = [60, 90, 120, 180] as const;
 const MIN_REST_SECONDS = 15;
@@ -345,6 +354,9 @@ export default function SettingsScreen() {
   const [deletedBuiltinIds, setDeletedBuiltinIds] = useState<string[]>([]);
   const [routineCount, setRoutineCount] = useState<number | null>(null);
   const [metaError, setMetaError] = useState<string | null>(null);
+  const [notifStatus, setNotifStatus] =
+    useState<RestNotificationStatus>('unavailable');
+  const [testingAlert, setTestingAlert] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [upToDateVersion, setUpToDateVersion] = useState<string | null>(null);
   const [updateManifest, setUpdateManifest] = useState<UpdateManifest | null>(
@@ -375,8 +387,32 @@ export default function SettingsScreen() {
   useFocusEffect(
     useCallback(() => {
       void loadAuxiliaryMeta();
-    }, [loadAuxiliaryMeta])
+      if (!IS_ANDROID) return;
+      let active = true;
+      void getRestNotificationStatus(settings).then((status) => {
+        if (active) setNotifStatus(status);
+      });
+      return () => {
+        active = false;
+      };
+    }, [loadAuxiliaryMeta, settings])
   );
+
+  useEffect(() => {
+    if (!IS_ANDROID) return;
+    let active = true;
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        void getRestNotificationStatus(settings).then((status) => {
+          if (active) setNotifStatus(status);
+        });
+      }
+    });
+    return () => {
+      active = false;
+      sub.remove();
+    };
+  }, [settings]);
 
   async function handleCheckForUpdate() {
     if (checkingUpdate || downloadingUpdate) return;
@@ -488,6 +524,24 @@ export default function SettingsScreen() {
     updateLocalSettings(next);
   }
 
+  async function handleTestRestAlert() {
+    if (testingAlert || busy) return;
+    setTestingAlert(true);
+    triggerLightHaptic(settings.hapticsEnabled);
+    try {
+      const result = await sendTestRestAlert(settings);
+      setNotifStatus(result.status);
+      if (result.ok) {
+        report(result.message);
+      } else {
+        triggerWarningHaptic(settings.hapticsEnabled);
+        setErrorMessage(result.message);
+      }
+    } finally {
+      setTestingAlert(false);
+    }
+  }
+
   const exerciseNameById = useMemo(() => {
     const map = new Map<string, string>();
     for (const ex of BUILTIN_EXERCISES) map.set(ex.id, ex.name);
@@ -539,6 +593,13 @@ export default function SettingsScreen() {
         0
       )
     : 0;
+
+  const notifStatusLabel =
+    notifStatus === 'granted'
+      ? 'Allowed'
+      : notifStatus === 'denied'
+        ? 'Blocked'
+        : 'Not asked';
 
   return (
     <ScreenShell>
@@ -816,6 +877,65 @@ export default function SettingsScreen() {
             </View>
           }
         />
+
+        {IS_ANDROID ? (
+          <View style={[styles.prefRow, styles.hairlineTop]}>
+            <View style={styles.prefLabelGroup}>
+              {notifStatus === 'denied' ? (
+                <BellOff color={colors.danger} size={16} strokeWidth={1.9} />
+              ) : (
+                <Bell color={colors.inkSecondary} size={16} strokeWidth={1.9} />
+              )}
+              <View style={styles.notifLabelStack}>
+                <Text style={styles.rowTitle} numberOfLines={1}>
+                  Rest alerts
+                </Text>
+                <Text
+                  style={[
+                    styles.rowSub,
+                    notifStatus === 'denied' && styles.dangerText,
+                  ]}
+                  numberOfLines={1}
+                >
+                  {notifStatusLabel}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.inlineButtonGroup}>
+              {notifStatus === 'denied' ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Open Android notification settings"
+                  disabled={busy}
+                  hitSlop={{ top: 6, bottom: 6 }}
+                  onPress={() => void openNotificationSettings()}
+                  style={({ pressed }) => [
+                    styles.smallButton,
+                    pressed && styles.smallButtonPressed,
+                  ]}
+                >
+                  <Text style={styles.smallButtonLabel}>Settings</Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Send test Rest Timer notification"
+                disabled={busy || testingAlert}
+                hitSlop={{ top: 6, bottom: 6 }}
+                onPress={() => void handleTestRestAlert()}
+                style={({ pressed }) => [
+                  styles.smallButton,
+                  pressed && !testingAlert && styles.smallButtonPressed,
+                  (busy || testingAlert) && styles.disabled,
+                ]}
+              >
+                <Text style={styles.smallButtonLabel}>
+                  {testingAlert ? 'Sending…' : 'Test'}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
       </View>
 
       <View style={styles.sectionSpacer}>
@@ -1579,6 +1699,11 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
   },
+  notifLabelStack: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
   prefControl: {
     flexShrink: 0,
   },
@@ -1663,6 +1788,11 @@ const styles = StyleSheet.create({
     ...typography.meta,
     color: colors.inkSecondary,
     fontVariant: ['tabular-nums'],
+  },
+  inlineButtonGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   smallButton: {
     minHeight: 32,
