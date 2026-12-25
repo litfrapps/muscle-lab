@@ -3,53 +3,38 @@ import { HEVY_ALIASES } from './aliases.ts';
 import { RETIRED_EXERCISES } from './builtin-exercises.ts';
 import { BUILTIN_EXERCISES, importedExercise } from './exercises.ts';
 import { SET_CATEGORIES, type Session, type Exercise } from './types.ts';
-import type { Routine } from './routines.ts';
 import type { Backup } from './backup.ts';
 
 const name = z.string().trim().min(1);
 const backupDate = z.iso.datetime({ offset: true });
 const importDate = z.iso.datetime({ local: true, offset: true });
 const unit = z.enum(['kg', 'lbs']);
-const legacySet = z.object({
+const csvSet = z.object({
   weight: z.number().nonnegative(),
   reps: z.int().positive(),
   category: z.enum(SET_CATEGORIES).default('working'),
   unit: unit.optional(),
   setNumber: z.int().optional(),
 });
-const legacyEntry = z.object({
-  id: name.optional(),
-  sessionId: name.nullish(),
+const csvEntry = z.object({
   exerciseId: name.optional(),
   exerciseName: name,
   unit: unit.default('kg'),
-  sets: z.array(legacySet).min(1),
+  sets: z.array(csvSet).min(1),
   notes: z.string().nullish(),
 });
-const legacySession = z.object({
+const csvSession = z.object({
   id: name.optional(),
   date: name,
   durationSeconds: z.int().nonnegative().nullish(),
   routineName: z.string().nullish(),
   notes: z.string().nullish(),
-  logs: z.array(legacyEntry).min(1),
+  logs: z.array(csvEntry).min(1),
 });
-const legacySchema = z.object({
-  version: z.literal(1),
-  totalSessions: z.int().nonnegative().optional(),
-  totalRoutines: z.int().nonnegative().optional(),
-  sessions: z.array(legacySession),
-  routines: z
-    .array(
-      z.object({
-        name,
-        exerciseIds: z.array(name).min(1),
-        targetSets: z.array(z.int().positive().max(1000)).optional(),
-      })
-    )
-    .default([]),
+const csvSchema = z.object({
+  sessions: z.array(csvSession),
 });
-type SourceSession = z.infer<typeof legacySession>;
+type SourceSession = z.infer<typeof csvSession>;
 const normalize = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
 
 export function csvRows(text: string) {
@@ -91,11 +76,14 @@ function timestamp(value: string) {
   const named = text.match(/^(\d\d?) ([A-Za-z]+) (\d{4}),?(.*)$/);
   if (named) {
     const [, day, label, year, time] = named;
-    const month = 'jan feb mar apr may jun jul aug sep oct nov dec'
-      .split(' ').indexOf(label.slice(0, 3).toLowerCase()) + 1;
+    const month =
+      'jan feb mar apr may jun jul aug sep oct nov dec'
+        .split(' ')
+        .indexOf(label.slice(0, 3).toLowerCase()) + 1;
     text = `${year}-${month}-${day}${time}`;
   }
-  const parts = text.replace(/^(\d\d?)\/(\d\d?)\/(\d{4})/, '$3-$1-$2')
+  const parts = text
+    .replace(/^(\d\d?)\/(\d\d?)\/(\d{4})/, '$3-$1-$2')
     .match(/^(\d{4})[-/](\d\d?)[-/](\d\d?)(.*)$/);
   if (!parts) throw Error('Invalid Session date or duration.');
   const [, year, month, day, rawTime] = parts;
@@ -132,7 +120,7 @@ function fromCsv(
   const [head, ...rows] = csvRows(text);
   const header = head?.map((v) => normalize(v).replace(/_/g, ' '));
   if (!rows.length) throw Error('No CSV Sets found.');
-  const labCsv =
+  const muscleLabCsv =
     header.includes('exercise id') && header.includes('duration (seconds)');
   const sessions = new Map<string, SourceSession>();
   for (const line of rows) {
@@ -189,13 +177,13 @@ function fromCsv(
     if (!parsedUnit.success) throw Error('Invalid CSV weight unit.');
     const loggedUnit = parsedUnit.data;
     let log = s.logs.at(-1);
-    // shortcut: CSV has no log IDs, use JSON to distinguish consecutive one-set logs.
+    // shortcut: CSV has no entry IDs; consecutive one-set logs of the same exercise merge unless set order resets.
     if (
       !log ||
       log.exerciseName !== exerciseName ||
       log.exerciseId !== exerciseId ||
       log.unit !== loggedUnit ||
-      (labCsv && order === '1' && (log.sets.at(-1)?.setNumber ?? 0) > 1)
+      (muscleLabCsv && order === '1' && (log.sets.at(-1)?.setNumber ?? 0) > 1)
     ) {
       log = {
         exerciseId,
@@ -216,8 +204,8 @@ function fromCsv(
       setNumber: /^\d+$/.test(order) ? Number(order) : log.sets.length + 1,
     });
   }
-  // Lab CSV has just one Notes column. Keep differing notes with their exercises.
-  if (labCsv) {
+  // Muscle Lab CSV has just one Notes column. Keep differing notes with their exercises.
+  if (muscleLabCsv) {
     for (const s of sessions.values()) {
       const notes = s.logs[0].notes;
       if (notes && s.logs.every((l) => l.notes === notes)) {
@@ -226,25 +214,30 @@ function fromCsv(
       }
     }
   }
-  return { version: 1, sessions: [...sessions.values()] };
+  return { sessions: [...sessions.values()] };
 }
 
-export type ImportContext = Pick<Backup, 'importKeys' | 'routines'> & {
+export type ImportContext = Pick<Backup, 'importKeys'> & {
   customExercises: Exercise[];
 };
 export interface ImportPlan {
   sessions: Session[];
-  routines: Routine[];
   customExercises: Exercise[];
   importKeys: [string, string][];
   duplicates: number;
 }
-export function planLegacy(text: string, current: ImportContext): ImportPlan {
+export function planCsvImport(
+  text: string,
+  current: ImportContext
+): ImportPlan {
   const raw = text.trim();
-  const source = raw.startsWith('{') ? 'v1-json' : 'csv';
+  if (raw.startsWith('{') || raw.startsWith('['))
+    throw Error(
+      'Select a CSV workout file. Use Restore Native Backup for Muscle Lab JSON files.'
+    );
+  const source = 'csv';
   const plan: ImportPlan = {
     sessions: [],
-    routines: [],
     customExercises: [],
     importKeys: [],
     duplicates: 0,
@@ -296,25 +289,24 @@ export function planLegacy(text: string, current: ImportContext): ImportPlan {
     if (oldId) catalog.set(oldId, ex);
     return ex;
   }
-  const parsed = legacySchema.safeParse(
-    source === 'csv' ? fromCsv(raw, isBodyweight) : JSON.parse(raw)
-  );
+  const parsed = csvSchema.safeParse(fromCsv(raw, isBodyweight));
   if (!parsed.success)
     throw Error(
-      'Invalid Legacy Import field — ' + parsed.error.issues[0].path.join('.')
+      'Invalid CSV import field — ' + parsed.error.issues[0].path.join('.')
     );
-  const { sessions, routines, totalSessions, totalRoutines } = parsed.data;
-  if (
-    (totalSessions != null && totalSessions !== sessions.length) ||
-    (totalRoutines != null && totalRoutines !== routines.length)
-  )
-    throw Error('Backup totals do not match its Sessions or Routines.');
-  for (const item of sessions) {
+  for (const item of parsed.data.sessions) {
     const start = timestamp(item.date);
     const startedAt = start.toISOString();
-    const completedAt = new Date(+start + (item.durationSeconds ?? 0) * 1000).toJSON();
-    if (!backupDate.safeParse(startedAt).success || !backupDate.safeParse(completedAt).success)
-      throw Error('Invalid Session date or duration. Years must be between 0000 and 9999.');
+    const completedAt = new Date(
+      +start + (item.durationSeconds ?? 0) * 1000
+    ).toJSON();
+    if (
+      !backupDate.safeParse(startedAt).success ||
+      !backupDate.safeParse(completedAt).success
+    )
+      throw Error(
+        'Invalid Session date or duration. Years must be between 0000 and 9999.'
+      );
     const id = 'session-' + base + '-' + plan.sessions.length;
     const session: Session = {
       id,
@@ -328,8 +320,6 @@ export function planLegacy(text: string, current: ImportContext): ImportPlan {
     };
     const sourceExerciseKeys: string[] = [];
     for (const log of item.logs) {
-      if (item.id && log.sessionId && log.sessionId !== item.id)
-        throw Error('Exercise log belongs to another Session.');
       const ex = match(log.exerciseName, log.exerciseId);
       const sourceExerciseKey = log.exerciseId
         ? 'id:' + log.exerciseId
@@ -345,7 +335,6 @@ export function planLegacy(text: string, current: ImportContext): ImportPlan {
             entryOrder: i,
             exerciseId: ex.id,
             exerciseName: log.exerciseName,
-            ...(log.id && { sourceLogId: log.id }),
             ...(log.notes && { note: log.notes }),
             unit: u,
             sets: [],
@@ -391,34 +380,9 @@ export function planLegacy(text: string, current: ImportContext): ImportPlan {
     }
     plan.sessions.push(session);
   }
-  const routineKey = (r: Routine) =>
-    JSON.stringify([
-      normalize(r.name),
-      r.items.map((i) => [i.exerciseId, i.target]),
-    ]);
-  const known = new Set(current.routines.map(routineKey));
-  for (const r of routines) {
-    const routine = {
-      id: 'routine-' + base + '-' + plan.routines.length,
-      name: r.name,
-      items: r.exerciseIds.map((old, i) => {
-        const ex = match(old, old);
-        return {
-          exerciseId: ex.id,
-          exerciseName: ex.name,
-          target: r.targetSets?.[i] ?? 3,
-        };
-      }),
-    };
-    const key = routineKey(routine);
-    if (known.has(key)) continue;
-    known.add(key);
-    plan.routines.push(routine);
-  }
-  const used = new Set([
-    ...plan.sessions.flatMap((s) => s.entries.map((e) => e.exerciseId)),
-    ...plan.routines.flatMap((r) => r.items.map((i) => i.exerciseId)),
-  ]);
+  const used = new Set(
+    plan.sessions.flatMap((s) => s.entries.map((e) => e.exerciseId))
+  );
   plan.customExercises = plan.customExercises.filter((e) => used.has(e.id));
   return plan;
 }

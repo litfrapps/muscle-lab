@@ -1,18 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { csvExport, validateBackup } from './backup.ts';
-import { csvRows, planLegacy } from './legacy.ts';
+import { csvRows, planCsvImport } from './csv-import.ts';
 import { DEFAULT_SETTINGS } from './types.ts';
 
-const empty = { customExercises: [], importKeys: [], routines: [] };
+const empty = { customExercises: [], importKeys: [] };
 const date = '2025-03-01T10:00:00.000Z';
-test('Hypertrophy Lab CSV retains duration, original exercise ID and distinct repeated logs', () => {
+test('Muscle Lab CSV retains duration, original exercise ID and distinct repeated logs', () => {
   const header =
     'Date,Workout ID,Duration (Seconds),Exercise ID,Exercise Name,Set Order,Weight,Unit,Reps,Category,Notes';
   const rows = [1, 2, 1, 2].map(
     (n) => `${date},A,180,dragon-flag,Dragon Flag,${n},0,lbs,8,working,Evening`
   );
-  const plan = planLegacy([header, ...rows].join('\r\n'), empty);
+  const plan = planCsvImport([header, ...rows].join('\r\n'), empty);
   const [session] = plan.sessions;
   assert.equal(session.durationSeconds, 180);
   assert.equal(session.note, 'Evening');
@@ -30,53 +30,48 @@ test('Hypertrophy Lab CSV retains duration, original exercise ID and distinct re
     rows[2].replace('Evening', 'Tempo'),
   ].join('\n');
   assert.deepEqual(
-    planLegacy(separate, empty).sessions[0].entries.map((e) => e.note),
+    planCsvImport(separate, empty).sessions[0].entries.map((e) => e.note),
     ['Evening', 'Tempo']
   );
 });
 
-test('legacy dates reject calendar overflow and keep date-only workouts at local midnight', () => {
+test('CSV dates reject calendar overflow and keep date-only workouts at local midnight', () => {
   const csv = (day: string) => `Date,Exercise Name,Weight,Reps\n${day},Bench Press,80,8`;
   for (const day of ['2026-02-30', '2026-02-29T09:00:00+08:00', '31 Feb 2026 07:00',
     '31 Feb 2026', '2026-2-30', '02/30/2026', '2026-02-28 24:00:00']) {
-    assert.throws(() => planLegacy(csv(day), empty), /Invalid Session date/);
+    assert.throws(() => planCsvImport(csv(day), empty), /Invalid Session date/);
   }
-  assert.equal(planLegacy(csv('2024-02-29'), empty).sessions[0].startedAt, new Date(2024, 1, 29).toISOString());
-  assert.equal(planLegacy(csv('2/29/2024'), empty).sessions[0].startedAt, new Date(2024, 1, 29).toISOString());
-  assert.equal(planLegacy(csv('29 Feb 2024 07:00'), empty).sessions[0].startedAt, new Date(2024, 1, 29, 7).toISOString());
+  assert.equal(planCsvImport(csv('2024-02-29'), empty).sessions[0].startedAt, new Date(2024, 1, 29).toISOString());
+  assert.equal(planCsvImport(csv('2/29/2024'), empty).sessions[0].startedAt, new Date(2024, 1, 29).toISOString());
+  assert.equal(planCsvImport(csv('29 Feb 2024 07:00'), empty).sessions[0].startedAt, new Date(2024, 1, 29, 7).toISOString());
 });
 
 test('only bodyweight exercises allow blank CSV weights', () => {
   const csv = (exercise: string, weight: string) =>
     `Date,Exercise Name,Weight,Reps\n${date},${exercise},${weight},8`;
   for (const weight of ['', '   ']) {
-    assert.equal(planLegacy(csv('Pull Up', weight), empty).sessions[0].entries[0].sets[0].weight, 0);
+    assert.equal(planCsvImport(csv('Pull Up', weight), empty).sessions[0].entries[0].sets[0].weight, 0);
     for (const name of ['Bench Press', 'Unusual Press']) {
-      assert.throws(() => planLegacy(csv(name, weight), empty), { message: 'Missing Set weight in CSV.' });
+      assert.throws(() => planCsvImport(csv(name, weight), empty), { message: 'Missing Set weight in CSV.' });
     }
   }
-  assert.equal(planLegacy(csv('Bench Press', ' 0 '), empty).sessions[0].entries[0].sets[0].weight, 0);
+  assert.equal(planCsvImport(csv('Bench Press', ' 0 '), empty).sessions[0].entries[0].sets[0].weight, 0);
 });
 
-test('CSV and v1 deduplicate normalized source names after renames and recognize old ID keys', () => {
-  const logs = [{ exerciseName: 'Unusual Press', sets: [{ weight: 80, reps: 8 }] }];
-  for (const text of [
-    `Date,Exercise Name,Weight,Reps\n${date},Unusual Press,80,8`,
-    JSON.stringify({ version: 1, sessions: [{ date, logs }] }),
-  ]) {
-    const first = planLegacy(text, empty);
-    const legacyKeys = first.importKeys.filter(([key]) => key.includes(':content:'));
-    assert.equal(planLegacy(text, { ...first, importKeys: legacyKeys }).duplicates, 1);
-    first.customExercises[0].name = 'New Name';
-    const again = planLegacy(text.replace('Unusual Press', 'UNUSUAL   press'), first);
-    assert.equal(again.duplicates, 1);
-    assert.deepEqual(again.sessions, []);
-    assert.deepEqual(again.customExercises, []);
-  }
+test('CSV deduplicates normalized source names after renames and recognizes old ID keys', () => {
+  const text = `Date,Exercise Name,Weight,Reps\n${date},Unusual Press,80,8`;
+  const first = planCsvImport(text, empty);
+  const contentKeys = first.importKeys.filter(([key]) => key.includes(':content:'));
+  assert.equal(planCsvImport(text, { ...first, importKeys: contentKeys }).duplicates, 1);
+  first.customExercises[0].name = 'New Name';
+  const again = planCsvImport(text.replace('Unusual Press', 'UNUSUAL   press'), first);
+  assert.equal(again.duplicates, 1);
+  assert.deepEqual(again.sessions, []);
+  assert.deepEqual(again.customExercises, []);
 });
 
 test('CSV guards formula prefixes in all four text columns without changing backup data', () => {
-  const { sessions } = planLegacy(`Date,Exercise Name,Weight,Reps\n${date},Bench Press,80,8`, empty);
+  const { sessions } = planCsvImport(`Date,Exercise Name,Weight,Reps\n${date},Bench Press,80,8`, empty);
   const [session] = sessions;
   const [entry] = session.entries;
   for (const prefix of ['=', '+', '-', '@', '\t', '\r', 'plain']) {
@@ -90,46 +85,24 @@ test('CSV guards formula prefixes in all four text columns without changing back
   }
 });
 
-test('v1 rejects incomplete totals and logs linked to another session', () => {
-  const session = {
-    id: 'A',
-    date,
-    logs: [
-      {
-        sessionId: 'B',
-        exerciseName: 'Squat',
-        sets: [{ weight: 60, reps: 8 }],
-      },
-    ],
-  };
-  for (const invalid of [
-    { totalSessions: 1 },
-    { totalRoutines: 1 },
-    { sessions: [session] },
-  ])
-    assert.throws(() =>
-      planLegacy(
-        JSON.stringify({ version: 1, sessions: [], ...invalid }),
-        empty
-      )
-    );
-});
-test('v1 rejects dates and durations outside the backup timestamp range', () => {
-  const logs = [{ exerciseName: 'Squat', sets: [{ weight: 60, reps: 8 }] }];
-  for (const session of [
-    { date, durationSeconds: 300000000000 },
-    { date, durationSeconds: Number.MAX_SAFE_INTEGER },
-    { date: '9999-12-31T23:59:59Z', durationSeconds: 1 },
-    { date: '+010000-01-01T00:00:00Z' },
+test('CSV import rejects JSON files and out-of-range dates or durations', () => {
+  for (const json of ['{"version":1,"sessions":[]}', '[]']) {
+    assert.throws(() => planCsvImport(json, empty), /Select a CSV workout file/);
+  }
+  for (const row of [
+    `${date},300000000000,Squat,60,8`,
+    `9999-12-31T23:59:59Z,1,Squat,60,8`,
+    `+010000-01-01T00:00:00Z,60,Squat,60,8`,
   ]) {
-    const text = JSON.stringify({ version: 1, sessions: [{ ...session, logs }] });
-    assert.throws(() => planLegacy(text, empty), /Invalid Session date or duration/);
+    const text = `Date,Duration Seconds,Exercise Name,Weight,Reps\n${row}`;
+    assert.throws(() => planCsvImport(text, empty), /Invalid Session date or duration/);
   }
 });
 
-test('V2 defaults missing fields and validates settings, sessions and body measurements', () => {
+test('Native Backup defaults missing fields and validates settings, sessions and body measurements', () => {
   const data = {
     ...empty,
+    routines: [],
     app: 'Muscle Lab',
     version: 2,
     exportedAt: date,
@@ -205,7 +178,7 @@ test('Hevy and Strong headers, alias matching, RFC 4180 quoting and scoped dupli
     'title,start_time,exercise_title,set_type,weight_kg,reps,description\r\nPush,' +
     date +
     ',Bench Press (Barbell),normal,60,10,"note, ""A""\nB"';
-  const a = planLegacy(hevy, empty);
+  const a = planCsvImport(hevy, empty);
   const entry = a.sessions[0].entries[0];
   assert.equal(entry.exerciseId, 'flat-barbell-bench-press');
   assert.equal(csvRows(csvExport(a.sessions))[1][10], 'note, "A"\nB');
@@ -213,26 +186,8 @@ test('Hevy and Strong headers, alias matching, RFC 4180 quoting and scoped dupli
     'Date,Workout Name,Exercise Name,Set Order,Weight,Reps,Duration\n' +
     date +
     ',Push,Bench Press,1,60,10,1h 5m';
-  assert.equal(planLegacy(strong, a).duplicates, 1);
-  assert.equal(planLegacy(strong, empty).sessions[0].durationSeconds, 3900);
-  const json = JSON.stringify({
-    version: 1,
-    sessions: [
-      {
-        id: 'A',
-        date,
-        logs: [
-          { exerciseName: 'Bench Press', sets: [{ weight: 60, reps: 10 }] },
-        ],
-      },
-    ],
-    routines: [{ name: 'Push', exerciseIds: [entry.exerciseId] }],
-  });
-  const b = planLegacy(json, a);
-  assert.equal(b.sessions.length, 1);
-  assert.equal(b.routines[0].items[0].target, 3);
-  assert.equal(planLegacy(json.replace('"A"', '"B"'), b).duplicates, 1);
-  assert.equal(planLegacy(json.replace('60', '90'), b).duplicates, 1);
+  assert.equal(planCsvImport(strong, a).duplicates, 1);
+  assert.equal(planCsvImport(strong, empty).sessions[0].durationSeconds, 3900);
   assert.throws(() => csvRows('"bad'));
 });
 test('CSV normalizes uppercase units, rejects unknown units cleanly, and rounds/clamps end-time durations', () => {
@@ -243,11 +198,11 @@ test('CSV normalizes uppercase units, rejects unknown units cleanly, and rounds/
     `${date},U,Bench Press,2,175,LBS,8`,
     `${date},U,Bench Press,3,180,LB,6`,
   ].join('\n');
-  const units = planLegacy(csv, empty).sessions[0].entries.map((e) => e.unit);
+  const units = planCsvImport(csv, empty).sessions[0].entries.map((e) => e.unit);
   assert.deepEqual(units, ['kg', 'lbs']);
   assert.throws(
     () =>
-      planLegacy(
+      planCsvImport(
         [header, `${date},U,Bench Press,1,10,stone,5`].join('\n'),
         empty
       ),
@@ -258,7 +213,7 @@ test('CSV normalizes uppercase units, rejects unknown units cleanly, and rounds/
   );
   const hevyHeader =
     'title,start_time,end_time,exercise_title,set_type,weight_kg,reps';
-  const rounded = planLegacy(
+  const rounded = planCsvImport(
     [
       hevyHeader,
       'Push,2026-12-01T10:00:00.500Z,2026-12-01T10:30:00.000Z,Bench Press (Barbell),normal,80,8',
@@ -266,7 +221,7 @@ test('CSV normalizes uppercase units, rejects unknown units cleanly, and rounds/
     empty
   );
   assert.equal(rounded.sessions[0].durationSeconds, 1800);
-  const clamped = planLegacy(
+  const clamped = planCsvImport(
     [
       hevyHeader,
       'Push,2026-12-01T10:30:00.000Z,2026-12-01T10:29:00.000Z,Bench Press (Barbell),normal,80,8',
@@ -279,8 +234,8 @@ test('CSV normalizes uppercase units, rejects unknown units cleanly, and rounds/
 test('Unmapped names reuse normalized Custom Exercises', () => {
   const csv =
     'Date,Exercise Name,Weight,Reps\n' + date + ',Unusual Press,80,10';
-  const a = planLegacy(csv, empty);
-  const b = planLegacy(
+  const a = planCsvImport(csv, empty);
+  const b = planCsvImport(
     csv.replace('Unusual Press', 'UNUSUAL   press').replace('80', '85'),
     a
   );

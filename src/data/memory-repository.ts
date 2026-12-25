@@ -4,7 +4,7 @@ import {
   validateBodyMeasurement,
   type BodyMeasurementEntry,
 } from '../domain/measurements.ts';
-import { planLegacy } from '../domain/legacy.ts';
+import { planCsvImport } from '../domain/csv-import.ts';
 import { compareSessionsChronologically, editHistory, uniqueIds } from '../domain/history.ts';
 import {
   routineEntries,
@@ -224,10 +224,9 @@ export function createMemoryRepository(
       for (const r of data.routines) routines.set(r.id, r);
       importKeys = data.importKeys;
     },
-    async legacyImport(text, commit = false) {
-      const plan = planLegacy(text, {
+    async importCsv(text, commit = false) {
+      const plan = planCsvImport(text, {
         customExercises: customOrder.map((id) => customExercises.get(id)!),
-        routines: [...routines.values()],
         importKeys,
       });
       if (commit) {
@@ -235,7 +234,6 @@ export function createMemoryRepository(
         for (const e of plan.customExercises) {
           customExercises.set(e.id, cloneExercise(e));
         }
-        for (const r of plan.routines) routines.set(r.id, copyRoutine(r));
         for (const s of plan.sessions) sessions.set(s.id, cloneSession(s));
         importKeys = importKeys.concat(
           plan.importKeys.map(([key, id]) => [key, id])

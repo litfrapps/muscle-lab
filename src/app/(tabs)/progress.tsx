@@ -101,7 +101,7 @@ export default function AnalyticsScreen() {
               onPress={() => router.push('/workout')}
             />
             <Action
-              label="Legacy Import"
+              label="Import CSV"
               onPress={() => router.push('/settings')}
             />
           </View>

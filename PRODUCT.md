@@ -8,15 +8,15 @@ android
 
 ## Users
 
-General hypertrophy lifters on Android (public indie release distributed via GitHub Releases / Play Store) who log workouts one-handed between sets on the gym floor and track progressive overload over time. Includes returning lifters migrating historical logs from `hypertrophy-lab` v1, Hevy, or Strong.
+General hypertrophy lifters on Android (public indie release distributed via GitHub Releases / Play Store) who log workouts one-handed between sets on the gym floor and track progressive overload over time. Includes lifters importing historical logs from Hevy or Strong CSV exports.
 
 ## Product Purpose
 
-Muscle Lab is a fast, offline-first hypertrophy workout logger and progressive overload tracker (the v2 successor to `hypertrophy-lab`). It exists to let lifters record sets between rest periods without latency, logins, or paywalls, and turn that history into clear weekly volume, muscle coverage, and strength-progression insight.
+Muscle Lab is a fast, offline-first hypertrophy workout logger and progressive overload tracker. It exists to let lifters record sets between rest periods without latency, logins, or paywalls, and turn that history into clear weekly volume, muscle coverage, and strength-progression insight.
 
 ## Positioning
 
-Strictly local-only by design: zero accounts, zero cloud sync, and zero subscriptions. All workout data lives on-device in SQLite with full user-owned portability via versioned Native Backup JSON and CSV/legacy import-export.
+Strictly local-only by design: zero accounts, zero cloud sync, and zero subscriptions. All workout data lives on-device in SQLite with full user-owned portability via versioned Native Backup JSON and CSV import/export.
 
 ## Operating Context
 
@@ -29,9 +29,9 @@ Used primarily one-handed on Android phones during active gym sessions—often u
   - **Workout:** Start an empty Active Session, manage and launch personal Routines, and log sets live with a persistent mini Active Session bar across tabs.
   - **Exercises:** 120 curated Built-in Exercises plus Custom Exercises, favorites, instant search, and muscle-group/equipment filters.
   - **Progress:** Per-exercise E1RM, load/rep progression charts, all-time PRs, and session history/calendar with completed-session editing.
-  - **Settings:** Preferred weight unit (`kg`/`lbs`), default rest duration, sound and haptics toggles, Native Backup v2 export/restore, Legacy Import (`hypertrophy-lab` v1 JSON, Hevy/Strong CSV), and CSV export.
+  - **Settings:** Preferred weight unit (`kg`/`lbs`), default rest duration, sound and haptics toggles, Native Backup JSON export/restore, CSV Import (Hevy, Strong, and Muscle Lab CSV), and CSV export.
 - **Core logging mechanics:** At most one persistent Active Session (survives OS restarts), Ghost Values from the latest matching Completed Session, per-exercise Rest Timers with audio/haptics/notifications, Set categories (`Working`, `Warmup`, `Failure`, `Dropset`), Rep-Typo Guard, and PR detection excluding warmups and first-time lifts.
-- **Canonical language:** Follow `GLOSSARY.md` (`Session`, `Active Session`, `Completed Session`, `Routine`, `Exercise Entry`, `Set`, `Effective Volume`, `Direct set share`, `Estimated 1RM`, `Personal Record`, `Native Backup`, `Legacy Import`).
+- **Canonical language:** Follow `GLOSSARY.md` (`Session`, `Active Session`, `Completed Session`, `Routine`, `Exercise Entry`, `Set`, `Effective Volume`, `Direct set share`, `Estimated 1RM`, `Personal Record`, `Native Backup`, `CSV Import`).
 - **Hard constraints:**
   - Strictly offline/local-only—never introduce accounts, cloud sync, telemetry backends, or subscription gates.
   - Built-in Exercise IDs remain frozen for backup and import compatibility; deleting/archiving exercises or routines never breaks historical sessions.

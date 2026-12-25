@@ -15,7 +15,7 @@ An **Exercise** shipped with the app's curated catalog whose ID is frozen for ba
 _Avoid_: Default exercise, stock exercise
 
 **Custom Exercise**:
-An **Exercise** created by the lifter or auto-created from an unmapped **Legacy Import**. Deleting one archives it so past **Exercise Entries** stay intact.
+An **Exercise** created by the lifter or auto-created from an unmapped **CSV Import**. Deleting one archives it so past **Exercise Entries** stay intact.
 _Avoid_: User exercise, external exercise
 
 **Muscle Group**:
@@ -107,9 +107,9 @@ A dated anthropometric check-in storing optional bodyweight (canonical `kg`), bo
 ### Data Portability
 
 **Native Backup**:
-A versioned Muscle Lab v2 JSON archive containing all **Sessions**, **Body Measurements**, **Routines**, **Custom Exercises**, favorites, per-**Exercise** rest durations, persistent per-**Exercise** notes, and settings; restoring performs a confirmed replace-all.
+A versioned Muscle Lab JSON archive containing all **Sessions**, **Body Measurements**, **Routines**, **Custom Exercises**, favorites, per-**Exercise** rest durations, persistent per-**Exercise** notes, and settings; restoring performs a confirmed replace-all.
 _Avoid_: Full export, dump
 
-**Legacy Import**:
-An additive, duplicate-checked import from a `hypertrophy-lab` v1 JSON export or a Hevy/Strong CSV file; unmapped exercise names become **Custom Exercises** and legacy **Routines** without set counts default to 3 target **Sets**.
-_Avoid_: Migration, CSV upload
+**CSV Import**:
+An additive, duplicate-checked import from a Hevy, Strong, or Muscle Lab CSV file; unmapped exercise names become **Custom Exercises**.
+_Avoid_: Migration, CSV upload, Legacy Import

@@ -103,7 +103,7 @@ export function validateBackup(raw: unknown): Backup {
   const parsed = schema.safeParse(raw);
   if (!parsed.success)
     throw Error(
-      'Invalid Native Backup v2 field — ' +
+      'Invalid Native Backup field — ' +
         parsed.error.issues[0].path.join('.')
     );
   const data = parsed.data;
@@ -124,7 +124,7 @@ export function validateBackup(raw: unknown): Backup {
   );
   if (
     data.importKeys.some(
-      ([key, s]) => !completed.has(s) || !/^(csv|v1-json):/.test(key)
+      ([key, s]) => !completed.has(s) || !/^[a-z0-9-]+:/.test(key)
     )
   )
     throw Error('Invalid import history.');

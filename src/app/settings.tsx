@@ -48,7 +48,7 @@ import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { useRepository } from '@/data/RepositoryProvider';
 import type { UpdateManifest } from '@/domain/appUpdate';
 import { csvExport, validateBackup, type Backup } from '@/domain/backup';
-import type { ImportPlan } from '@/domain/legacy';
+import type { ImportPlan } from '@/domain/csv-import';
 import { calculateE1RM } from '@/domain/progression';
 import {
   formatElapsedDuration,
@@ -753,14 +753,14 @@ export default function SettingsScreen() {
           icon={
             <FileUp color={colors.inkSecondary} size={17} strokeWidth={1.9} />
           }
-          title="Import Workout History"
-          description="Hypertrophy Lab v1 JSON, Hevy, or Strong CSV"
+          title="Import Workouts CSV"
+          description="Hevy, Strong, or Muscle Lab CSV"
           disabled={busy}
           onPress={() =>
             void run(async () => {
               const text = await pickText();
               if (text === undefined) return;
-              show({ text, plan: await repository.legacyImport(text) });
+              show({ text, plan: await repository.importCsv(text) });
             })
           }
         />
@@ -981,7 +981,7 @@ export default function SettingsScreen() {
       />
 
       {preview && plan && (
-        <Sheet title="Review Legacy Import" close={() => show(null)}>
+        <Sheet title="Review CSV Import" close={() => show(null)}>
           <View style={styles.importGrid}>
             <View style={styles.importStatTile}>
               <Text style={styles.importStatValue}>{plan.sessions.length}</Text>
@@ -992,14 +992,14 @@ export default function SettingsScreen() {
               <Text style={styles.importStatLabel}>Total sets</Text>
             </View>
             <View style={styles.importStatTile}>
-              <Text style={styles.importStatValue}>{plan.routines.length}</Text>
-              <Text style={styles.importStatLabel}>New routines</Text>
-            </View>
-            <View style={styles.importStatTile}>
               <Text style={styles.importStatValue}>
                 {plan.customExercises.length}
               </Text>
               <Text style={styles.importStatLabel}>Custom exercises</Text>
+            </View>
+            <View style={styles.importStatTile}>
+              <Text style={styles.importStatValue}>{plan.duplicates}</Text>
+              <Text style={styles.importStatLabel}>Duplicates skipped</Text>
             </View>
           </View>
 
@@ -1032,10 +1032,7 @@ export default function SettingsScreen() {
             primary
             onPress={() =>
               void run(async () => {
-                const result = await repository.legacyImport(
-                  preview.text,
-                  true
-                );
+                const result = await repository.importCsv(preview.text, true);
                 await refreshActiveSession();
                 show(null);
                 report(

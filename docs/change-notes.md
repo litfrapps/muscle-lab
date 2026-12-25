@@ -9,6 +9,25 @@
 
 **Verified.** `npm run type-check`, `npm run lint`, and `npm test` passed. Manual browser reload on `npm run web` remains for the user.
 
+## 2026-12-25 — Remove Hypertrophy Lab v1 migration and rename to CSV Import
+
+**User request.** Remove everything related to migrating from `hypertrophy-lab` v1 before making Muscle Lab public, since the author was the only user of v1.
+
+**User preferences.**
+- Keep Hevy, Strong, and Muscle Lab CSV import, removing only `hypertrophy-lab` v1 JSON import and renaming "Legacy Import" to "CSV Import" / "Import Workouts CSV".
+- Scrub `hypertrophy-lab` v1 references from app code, UI, and public docs (`CHANGELOG.md`, `PRODUCT.md`, `DESIGN.md`, `GLOSSARY.md`, `GEMINI.md`, `docs/adr/0001-local-only-expo-android.md`) while preserving `docs/change-notes.md` history intact with a new entry.
+
+**Implemented.**
+- Replaced `src/domain/legacy.ts` (`planLegacy`) with CSV-only `src/domain/csv-import.ts` (`planCsvImport`), dropping the v1 JSON schema, routine-import path, and `v1-json` source keys, and rejecting JSON files with a clear message pointing to Restore Native Backup.
+- Renamed `repository.legacyImport` to `repository.importCsv` across `src/data/types.ts`, `src/data/memory-repository.ts`, and `src/data/sqlite-repository.ts`, and updated `src/domain/backup.ts` so `importKeys` validation stays backward compatible with existing backups without referencing `v1-json`.
+- Updated UI copy across `src/app/settings.tsx` (`Import Workouts CSV`, `Hevy, Strong, or Muscle Lab CSV`, `Review CSV Import` with 2×2 `New sessions` / `Total sets` / `Custom exercises` / `Duplicates skipped` stats), `src/app/(tabs)/index.tsx`, and `src/app/(tabs)/progress.tsx`.
+- Scrubbed `hypertrophy-lab` v1 and Legacy Import mentions from `src/domain/builtin-exercises.ts`, `CHANGELOG.md`, `PRODUCT.md`, `DESIGN.md`, `GLOSSARY.md`, `GEMINI.md`, and `docs/adr/0001-local-only-expo-android.md`.
+- Updated `src/domain/backup.test.ts` and `src/data/repository.contract.test.ts` to cover CSV-only imports, JSON rejection, and 500-ID batching via CSV.
+
+**Implementation choices.** Kept SQLite migrations (`migrations.ts` version 5/6) and Native Backup schema `version: 2` untouched so existing on-device databases and personal backups remain fully compatible.
+
+**Verified.** `npm run type-check`, `npm run lint`, and `npm test` passed. Visual inspection on web and physical Android testing remain manual.
+
 ## 2026-12-25 — Hamburger menu button and Impeccable Settings redesign
 
 **User request.** Change Home's Settings button into a hamburger icon and use `/impeccable` to upgrade the bare Settings screen UI/UX.

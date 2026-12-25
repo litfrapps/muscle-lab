@@ -4,7 +4,7 @@ import {
   validateBodyMeasurement,
   type BodyMeasurementEntry,
 } from '../domain/measurements.ts';
-import { planLegacy } from '../domain/legacy.ts';
+import { planCsvImport } from '../domain/csv-import.ts';
 import { editHistory } from '../domain/history.ts';
 import {
   routineEntries,
@@ -366,20 +366,21 @@ async function importContext(query: SqlQueryExecutor) {
   return {
     customExercises: custom.map(mapCustomExerciseRow),
     importKeys: keys.map((k): [string, string] => [k.source_key, k.session_id]),
-    routines: await readRoutines(query),
   };
 }
 
 async function insertData(
   txn: SqlQueryExecutor,
-  data: Omit<import('../domain/legacy.ts').ImportPlan, 'duplicates'>
+  data: Omit<import('../domain/csv-import.ts').ImportPlan, 'duplicates'> & {
+    routines?: Routine[];
+  }
 ) {
   const now = Date.now();
   for (const [i, e] of data.customExercises.entries()) {
     const created = new Date(now - i).toISOString();
     await insertCustomExercise(txn, e, created);
   }
-  for (const r of data.routines) await writeRoutine(txn, r);
+  for (const r of data.routines ?? []) await writeRoutine(txn, r);
   for (const s of data.sessions) {
     await txn.run('INSERT INTO sessions VALUES(?,?,?,?,?,?,?)', [
       s.id,
@@ -549,6 +550,7 @@ export function createSqliteRepository(
           exerciseNotes: await readExerciseNotes(txn),
           sessions: await hydrateSessions(txn, rows),
           bodyMeasurements: await readBodyMeasurements(txn),
+          routines: await readRoutines(txn),
           ...(await importContext(txn)),
         });
       });
@@ -587,10 +589,10 @@ export function createSqliteRepository(
           ]);
       });
     },
-    async legacyImport(text, commit = false) {
+    async importCsv(text, commit = false) {
       await ensureInit();
       return executor.withTransaction(async (txn) => {
-        const plan = planLegacy(text, await importContext(txn));
+        const plan = planCsvImport(text, await importContext(txn));
         if (commit) await insertData(txn, plan);
         return plan;
       });

@@ -380,11 +380,11 @@ export default function HomeScreen() {
           <SectionRail title="Your first workout" />
           <SurfaceCard>
             <Text style={ui.body}>
-              {workoutLabel} above or bring your history over through Legacy
+              {workoutLabel} above or bring your history over through CSV
               Import.
             </Text>
             <Action
-              label="Open Settings for Legacy Import"
+              label="Open Settings for CSV Import"
               onPress={() => router.push('/settings')}
             />
           </SurfaceCard>

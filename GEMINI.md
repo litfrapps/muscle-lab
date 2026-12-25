@@ -4,7 +4,7 @@
 
 ## 1. Project Summary
 - **Name:** Muscle Lab (`com.litfrapps.musclelab`)
-- **Purpose:** Fast, local-only hypertrophy workout logger and progressive overload tracker rebuilt from the ground up as the v2 successor to `hypertrophy-lab`, with zero cloud auth or backend dependencies.
+- **Purpose:** Fast, local-only hypertrophy workout logger and progressive overload tracker with zero cloud auth or backend dependencies.
 - **Target Platform:** Android APK first (distributed via GitHub Releases), with `npm run web` for fast desktop/mobile-viewport UI verification.
 
 ## 2. Tech Stack & Key Folders

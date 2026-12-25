@@ -123,7 +123,7 @@ function repositoryContract(
       assert.deepEqual(await repo.listBodyMeasurements(), [saved]);
     });
 
-    test('Native Backup v2 replaces body measurements and rejects invalid restores atomically', async (context) => {
+    test('Native Backup replaces body measurements and rejects invalid restores atomically', async (context) => {
       const repo = createRepository(context);
       const saved = await repo.saveBodyMeasurement(measurement);
       const second = await repo.saveBodyMeasurement({
@@ -150,80 +150,44 @@ function repositoryContract(
         second,
         saved,
       ]);
-      const { bodyMeasurements: _, ...legacy } = backup;
-      await repo.restoreBackup(legacy);
+      const { bodyMeasurements: _, ...withoutMeasurements } = backup;
+      await repo.restoreBackup(withoutMeasurements);
       assert.deepEqual(await repo.listBodyMeasurements(), []);
     });
 
-    test('v1 retains log details, repeated numbers and retired exercise history through v2', async (context) => {
+    test('CSV import retains duration, notes, repeated logs and retired exercise history through Native Backup', async (context) => {
       const repo = createRepository(context);
       const exerciseId = 'dragon-flag';
-      const log = {
-        id: 'log-a',
-        sessionId: 'workout',
-        exerciseId,
-        exerciseName: 'Dragon Flag',
-        unit: 'kg',
-        notes: 'Slow negative',
-        sets: [
-          { setNumber: 1, weight: 0, reps: 9, category: 'working' },
-          { setNumber: 1, weight: 0, reps: 6, category: 'failure' },
-        ],
-      };
-      const text = JSON.stringify({
-        version: 1,
-        totalSessions: 1,
-        totalRoutines: 1,
-        sessions: [
-          {
-            id: 'workout',
-            date: startedAt,
-            durationSeconds: 127,
-            routineName: 'Core',
-            notes: 'Evening',
-            logs: [log, { ...log, id: 'log-b' }],
-          },
-        ],
-        routines: [{ name: 'Core', exerciseIds: [exerciseId, 'svend-press'] }],
-      });
-      const result = await repo.legacyImport(text, true);
+      const header =
+        'Date,Session ID,Duration (Seconds),Exercise ID,Exercise Name,Set Order,Weight,Unit,Reps,Category,Notes';
+      const text = [
+        header,
+        `${startedAt},workout,127,${exerciseId},Dragon Flag,1,0,kg,9,working,Slow negative`,
+        `${startedAt},workout,127,${exerciseId},Dragon Flag,2,0,kg,6,failure,Slow negative`,
+        `${startedAt},workout,127,${exerciseId},Dragon Flag,1,0,kg,8,working,Tempo`,
+        `${startedAt},workout,127,${exerciseId},Dragon Flag,2,0,kg,5,failure,Tempo`,
+      ].join('\n');
+      const result = await repo.importCsv(text, true);
       assert.deepEqual(
         result.customExercises.map((e) => e.id),
-        [exerciseId, 'svend-press']
+        [exerciseId]
       );
       assert.equal(result.customExercises[0].isBodyweight, true);
-      assert.equal(
-        result.routines[0].items[1].exerciseName,
-        'Plate Svend Press'
-      );
       const backup = await repo.exportBackup();
       await repo.restoreBackup(JSON.parse(JSON.stringify(backup)));
       const [s] = await repo.listCompletedSessions();
-      assert.equal(s.routineName, 'Core');
-      assert.equal(s.note, 'Evening');
       assert.equal(s.durationSeconds, 127);
       assert.deepEqual(
-        s.entries.map((e) => e.sourceLogId),
-        ['log-a', 'log-b']
+        s.entries.map((e) => e.note),
+        ['Slow negative', 'Tempo']
       );
       for (const entry of s.entries) {
-        assert.equal(entry.exerciseName, log.exerciseName);
-        assert.equal(entry.note, log.notes);
+        assert.equal(entry.exerciseName, 'Dragon Flag');
         assert.equal(entry.exerciseId, exerciseId);
-        assert.deepEqual(
-          entry.sets.map(({ sourceSetNumber, weight, reps, category }) => ({
-            setNumber: sourceSetNumber,
-            weight,
-            reps,
-            category,
-          })),
-          log.sets
-        );
       }
-      const again = await repo.legacyImport(text, true);
+      const again = await repo.importCsv(text, true);
       assert.equal(again.duplicates, 1);
       assert.equal(again.customExercises.length, 0);
-      assert.equal(again.routines.length, 0);
     });
 
     test('old native backups recover missing exercise definitions by ID exactly once', async (context) => {
@@ -253,7 +217,7 @@ function repositoryContract(
       );
     });
 
-    test('Native Backup round trip, rejected multi-Active restore and additive Legacy Import', async (context) => {
+    test('Native Backup round trip, rejected multi-Active restore and additive CSV Import', async (context) => {
       const repo = createRepository(context);
       const ex = await repo.createCustomExercise(customInput);
       await repo.archiveCustomExercise(ex.id);
@@ -267,27 +231,14 @@ function repositoryContract(
         { entryId: entry.id, seconds: 75, endTime: 123, notificationId: 'old' },
         true
       );
-      const text = JSON.stringify({
-        version: 1,
-        sessions: [
-          {
-            id: 'one',
-            date: startedAt,
-            logs: [
-              {
-                exerciseName: 'My special row',
-                exerciseId: 'custom',
-                sets: [{ weight: 40, reps: 8 }],
-              },
-            ],
-          },
-        ],
-        routines: [{ name: 'My Routine', exerciseIds: ['custom'] }],
-      });
-      const preview = await repo.legacyImport(text);
+      const text = [
+        'Date,Workout ID,Exercise ID,Exercise Name,Set Order,Weight,Unit,Reps',
+        `${startedAt},one,custom,My special row,1,40,kg,8`,
+      ].join('\n');
+      const preview = await repo.importCsv(text);
       assert.equal(preview.customExercises.length, 1);
       assert.deepEqual(await repo.listCompletedSessions(), []);
-      await repo.legacyImport(text, true);
+      await repo.importCsv(text, true);
       const backup = await repo.exportBackup();
       await assert.rejects(
         repo.restoreBackup({
@@ -301,15 +252,15 @@ function repositoryContract(
       await repo.updateSettings({ preferredUnit: 'kg' });
       await repo.restoreBackup(JSON.parse(JSON.stringify(backup)));
       assert.equal(await repo.getRestTimer(), null);
-      const again = await repo.legacyImport(text, true);
+      const again = await repo.importCsv(text, true);
       assert.equal(again.duplicates, 1);
-      assert.equal(again.routines.length + again.customExercises.length, 0);
+      assert.equal(again.customExercises.length, 0);
       const roundtrip = await repo.exportBackup();
       assert.deepEqual({ ...roundtrip, exportedAt: backup.exportedAt }, backup);
       assert.deepEqual(roundtrip.exerciseNotes, {
         [benchPress.exerciseId]: 'Seat pin 4',
       });
-      await assert.rejects(repo.legacyImport('not CSV', true));
+      await assert.rejects(repo.importCsv('not CSV', true));
       assert.equal((await repo.listCompletedSessions()).length, 1);
       assert.deepEqual((await repo.getActiveSession())?.entries, [
         { ...entry, note: 'Seat pin 4' },
@@ -434,7 +385,7 @@ function repositoryContract(
     test('completed sessions sort by instant then descending ID across offsets', async (context) => {
       const repo = createRepository(context);
       const backup = await repo.exportBackup();
-      const { sessions } = await repo.legacyImport(
+      const { sessions } = await repo.importCsv(
         'Date,Exercise Name,Weight,Reps\n2026-11-27,Bench Press,80,5\n2026-11-28,Bench Press,90,5\n2026-11-29,Bench Press,100,5',
         false
       );
@@ -1078,15 +1029,22 @@ test('web preview includes three dated body measurements for comparison', async 
 describe('SQLite database constraints and migrations', () => {
   test('history and backup preserve entry and set order across 500-ID batches', async (context) => {
     const { executor, repository } = sqliteFixture(context);
-    const log = {
-      ...benchPress,
-      sets: [{ weight: 60, reps: 8 }, { weight: 70, reps: 5 }],
-    };
-    const sessions = Array.from({ length: 501 }, (_, i) => ({
-      date: new Date(Date.parse(startedAt) - i * 1000).toISOString(),
-      logs: i === 0 ? Array(600).fill(log) : [log],
-    }));
-    const plan = await repository.legacyImport(JSON.stringify({ version: 1, sessions }), true);
+    const rows = [
+      'Date,Session ID,Duration (Seconds),Exercise ID,Exercise Name,Set Order,Weight,Unit,Reps,Category,Notes',
+    ];
+    for (let i = 0; i < 501; i++) {
+      const when = new Date(Date.parse(startedAt) - i * 1000).toISOString();
+      const count = i === 0 ? 600 : 1;
+      for (let j = 0; j < count; j++) {
+        rows.push(
+          `${when},s-${i},60,${benchPress.exerciseId},${benchPress.exerciseName},1,60,kg,8,working,`,
+          `${when},s-${i},60,${benchPress.exerciseId},${benchPress.exerciseName},2,70,kg,5,working,`
+        );
+      }
+    }
+    const plan = await repository.importCsv(rows.join('\n'), true);
+    assert.equal(plan.sessions.length, 501);
+    assert.equal(plan.sessions[0].entries.length, 600);
     const reads = context.mock.method(executor, 'getAll');
     assert.deepEqual(await repository.listCompletedSessions(), plan.sessions);
     for (const { arguments: [, ids] } of reads.mock.calls) {

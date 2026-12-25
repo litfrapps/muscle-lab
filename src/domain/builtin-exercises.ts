@@ -1,6 +1,6 @@
 import type { Exercise } from './types.ts';
 
-// Frozen IDs and muscle data keep existing workouts and v1 imports linked.
+// Frozen IDs and muscle data keep existing workouts and CSV imports linked.
 const originalCatalog: readonly Exercise[] = [
   {
     "id": "flat-barbell-bench-press",
