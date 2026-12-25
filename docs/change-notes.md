@@ -1,5 +1,13 @@
 # Muscle Lab change notes
 
+## 2026-12-25 — Fix web responder warnings on interactive SVG shapes
+
+**User report.** React DOM ignored `onResponderTerminate` on the Analytics Overview muscle map. The user asked to commit and push the fix to GitHub.
+
+**Implementation.** Both muscle maps and the body measurement guide now share `svgPressProps`. On web it uses `onClickCapture` because `react-native-svg` adds native responder props for `onPress` and overwrites `onClick`. Native taps still use `onPress`.
+
+**Verified.** Type-checking, lint and all 164 tests passed. A Node check reproduced the old responder on web paths and lines, verified one click handler and no responder props after the fix, and checked inactive shapes and native prop selection. Browser and device interactions remain unverified.
+
 ## 2026-12-25 — Review and split the bundled feature push
 
 **User request.** Review the features pushed together in `07f2d76`, separate them into individual commits and replace the published main branch. The user approved a push with an explicit lease and a local backup.

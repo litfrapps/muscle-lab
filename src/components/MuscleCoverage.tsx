@@ -15,6 +15,7 @@ import {
 import { colors, fonts, radii, spacing, touchTargets, typography } from '@/theme/tokens';
 import { anatomy } from './anatomy';
 import { ui } from './Controls';
+import { svgPressProps } from './svgPressProps';
 
 const focusColors = {
   'No direct sets': colors.noDirectSets,
@@ -106,7 +107,7 @@ export function MuscleCoverage({
                         fill={row ? focusColors[row.level] : colors.anatomyBase}
                         stroke={group === selected ? colors.inkPrimary : colors.surfaceCard}
                         strokeWidth={group === selected ? 8 : 3}
-                        onPress={group ? () => select(group) : undefined} />
+                        {...svgPressProps(group ? () => select(group) : undefined)} />
                     );
                   })}
                 </Svg>

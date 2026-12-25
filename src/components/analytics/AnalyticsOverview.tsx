@@ -17,6 +17,7 @@ import {
 import { anatomy } from '@/components/anatomy';
 import { MuscleCoverage } from '@/components/MuscleCoverage';
 import { SurfaceCard } from '@/components/ScreenShell';
+import { svgPressProps } from '@/components/svgPressProps';
 import {
   ConsistencyHeatmapView,
   RepRangeSplitView,
@@ -287,7 +288,7 @@ export function AnalyticsOverview({
                         : colors.surfaceCard
                     }
                     strokeWidth={group === selectedMuscle ? 8 : 3}
-                    onPress={group ? () => setSelectedMuscle(group) : undefined}
+                    {...svgPressProps(group ? () => setSelectedMuscle(group) : undefined)}
                   />
                 );
               })}

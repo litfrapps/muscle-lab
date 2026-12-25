@@ -1,6 +1,7 @@
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, G, Line, Path } from 'react-native-svg';
 import { anatomy } from '@/components/anatomy';
+import { svgPressProps } from '@/components/svgPressProps';
 import {
   MEASUREMENT_SITES,
   type MeasurementSiteKey,
@@ -59,7 +60,7 @@ function SiteSvgDiagram({
                 strokeWidth={4}
                 strokeDasharray="10 10"
                 opacity={0.45}
-                onPress={onSelectSite ? () => onSelectSite(site.key) : undefined}
+                {...svgPressProps(onSelectSite ? () => onSelectSite(site.key) : undefined)}
               />
             </G>
           );
