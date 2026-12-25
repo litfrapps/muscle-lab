@@ -1,5 +1,15 @@
 # Muscle Lab change notes
 
+## 2026-12-25 — Review and split the bundled feature push
+
+**User request.** Review the features pushed together in `07f2d76`, separate them into individual commits and replace the published main branch. The user approved a push with an explicit lease and a local backup.
+
+**Implementation.** Rebuilt the changes from `fd49c28` in dependency order. The first 20 commits end at `cac82cb`, which has the same Git tree as the original bundle. Migration 11 stays together to preserve the schema already installed on devices. The original tip remains on the local branch `backup/pre-split-07f2d76`.
+
+**Review fixes.** Reset screen and session state when switching repositories, preserve hidden plates when removing a pair, keep simulated sessions within the current week at Monday midnight, reject unknown backup import sources while retaining historical keys, and distinguish unavailable notification status from a pending permission request.
+
+**Verified.** Type-checking, lint and all 164 tests passed. A separate check with mocked React hooks reproduced the plate issue and exercised repository switching and the active-session guard. Browser UI and physical Android behavior remain unverified.
+
 ## 2026-12-25 — Load Simulated Data sandbox mode
 
 **User request.** Add a "Load simulated data" option in Settings so anyone can explore all Muscle Lab features, then cleanly exit back to their real logs (if any).
