@@ -69,6 +69,20 @@ export default function RootLayout() {
                     },
                   }}
                 />
+                <Stack.Screen
+                  name="measurements"
+                  options={{
+                    headerShown: true,
+                    title: 'Body Measurements',
+                    headerStyle: { backgroundColor: colors.surfaceRecessed },
+                    headerTintColor: colors.inkPrimary,
+                    headerShadowVisible: false,
+                    headerTitleStyle: {
+                      fontFamily: typography.screenTitle.fontFamily,
+                      fontSize: typography.screenTitle.fontSize,
+                    },
+                  }}
+                />
               </Stack>
             </ThemeProvider>
           </ActiveSessionProvider>
