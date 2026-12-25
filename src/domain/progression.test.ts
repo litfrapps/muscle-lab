@@ -124,6 +124,17 @@ test('PRs need qualifying history, and strict, independent weight and E1RM impro
   );
   assert.deepEqual(check(set(105, 1), set(105, 10)), [['105-10', 'Rep PR']]);
   assert.deepEqual(check(set(105, 2), set(110, 9)), [['110-9', 'Rep PR']]);
+  // Heavy 1-2 rep set with higher E1RM prevents a weaker follow-up set from claiming Rep PR.
+  assert.deepEqual(
+    Array.from(
+      personalRecords(
+        [set(125, 2), set(100, 8)],
+        previousBest([entry(set(120, 1))], 'kg'),
+        false
+      )
+    ),
+    [['125-2', '1RM PR']]
+  );
   const bw = previousBest([entry(set(0, 12))], 'kg');
   assert.deepEqual(
     [...personalRecords([set(10, 12), set(0, 13)], bw, true)],

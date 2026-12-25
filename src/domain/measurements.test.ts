@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   bilateralSymmetry, compareBodyMeasurements, convertLength, defaultLengthUnit,
-  MEASUREMENT_SITE_KEYS, MEASUREMENT_SITES, measurementSeries, toCm, toKg, validateBodyMeasurement,
+  MEASUREMENT_SITE_KEYS, MEASUREMENT_SITES, measurementSeries, parseDateInput,
+  parseOptionalNumber, toCm, toKg, toLocalDateInput, validateBodyMeasurement,
   type BodyMeasurementEntry, type MeasurementSiteKey,
 } from './measurements.ts';
 import { convertWeight } from './progression.ts';
@@ -159,4 +160,16 @@ test('all 13 front guides align with the anatomy and bilateral links are recipro
     assert.equal(other.bilateralPair?.pairLabel, bilateralPair.pairLabel);
     assert.notEqual(other.bilateralPair?.side, bilateralPair.side);
   }
+});
+
+test('measurement form parsers validate calendar dates, preserve timestamps, and parse optional numbers', () => {
+  const existing = '2026-05-10T06:30:00.000Z';
+  const localDay = toLocalDateInput(existing);
+  assert.equal(parseDateInput(localDay, existing), existing);
+  assert.throws(() => parseDateInput('2026/05/10'), /YYYY-MM-DD/);
+  assert.throws(() => parseDateInput('2026-02-31'), /valid calendar date/);
+  assert.equal(parseOptionalNumber('   ', 'Waist'), null);
+  assert.equal(parseOptionalNumber('82,5', 'Waist'), 82.5);
+  assert.throws(() => parseOptionalNumber('0', 'Waist'), /positive number/);
+  assert.throws(() => parseOptionalNumber('abc', 'Waist'), /positive number/);
 });

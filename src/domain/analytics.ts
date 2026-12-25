@@ -1,4 +1,4 @@
-import { compareSessionsChronologically, series } from './history.ts';
+import { compareSessionsChronologically } from './history.ts';
 import { calculateE1RM, convertWeight, convertWeightExact, personalRecords, previousBest, qualifies } from './progression.ts';
 import type { Exercise, ExerciseEntry, MuscleGroup, Session, WeightUnit } from './types.ts';
 import { coverageSessions, muscleCoverage, roundVolume, type CoveragePeriod } from './volume.ts';
@@ -9,7 +9,7 @@ export type AnalyticsPeriod = CoveragePeriod | '4W' | '12W';
 const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const round = (n: number) => Math.round(n * 10) / 10;
 
-function dateKey(date: Date) {
+export function dateKey(date: Date) {
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${date.getFullYear()}-${month}-${day}`;
@@ -40,7 +40,7 @@ function intensity(sets: number): 0 | 1 | 2 | 3 | 4 {
 
 type TrainingDay = { sets: number; sessions: Session[]; intensity: ReturnType<typeof intensity> };
 
-function sessionVolume(entries: ExerciseEntry[], unit: WeightUnit) {
+export function sessionVolume(entries: ExerciseEntry[], unit: WeightUnit) {
   let count = 0, tonnage = 0;
   for (const entry of entries) {
     const sets = entry.sets.filter(qualifies);
@@ -127,12 +127,12 @@ export function weeklyVolumeSeries(sessions: Session[], unit: WeightUnit, range:
   return visibleCount ? withAvg.slice(-visibleCount) : withAvg;
 }
 
-export function antagonistRatios(
-  sessions: Session[], catalog: Map<string, Exercise>, period: AnalyticsPeriod, now: Date
+export function antagonistRatiosFromCoverage(
+  rows: readonly { group: MuscleGroup; total: number }[]
 ) {
-  const { rows } = muscleCoverage(periodSessions(sessions, period, now), catalog, 'kg');
   const totals = new Map(rows.map(row => [row.group, row.total]));
-  const sets = (...groups: MuscleGroup[]) => groups.reduce((sum, group) => sum + totals.get(group)!, 0);
+  const sets = (...groups: MuscleGroup[]) =>
+    groups.reduce((sum, group) => sum + (totals.get(group) ?? 0), 0);
   function pair(
     id: 'push-pull' | 'quads-hamstrings' | 'biceps-triceps',
     leftLabel: string, rightLabel: string, leftSets: number, rightSets: number
@@ -149,6 +149,13 @@ export function antagonistRatios(
     pair('quads-hamstrings', 'Quads', 'Hamstrings', sets('Quads'), sets('Hamstrings')),
     pair('biceps-triceps', 'Biceps', 'Triceps', sets('Biceps'), sets('Triceps')),
   ];
+}
+
+export function antagonistRatios(
+  sessions: Session[], catalog: Map<string, Exercise>, period: AnalyticsPeriod, now: Date
+) {
+  const { rows } = muscleCoverage(periodSessions(sessions, period, now), catalog, 'kg');
+  return antagonistRatiosFromCoverage(rows);
 }
 
 export function consistencyHeatmap(sessions: Session[], weeks: number, now: Date) {
@@ -229,10 +236,51 @@ type OverloadItem = {
   unitLabel: string;
 };
 
+type SeriesPoint = {
+  session: Session;
+  weight: number;
+  reps: number;
+  e1rm: number;
+};
+
+function buildExerciseSeriesMap(sessions: Session[], unit: WeightUnit) {
+  const ordered = sessions
+    .filter((s) => s.status === 'completed')
+    .map((session) => ({
+      session,
+      time: Date.parse(session.completedAt ?? session.startedAt),
+    }))
+    .sort((a, b) => a.time - b.time || (a.session.id < b.session.id ? -1 : a.session.id > b.session.id ? 1 : 0));
+
+  const map = new Map<string, { display: SeriesPoint[]; canonical: SeriesPoint[] }>();
+  for (const { session } of ordered) {
+    const byExercise = new Map<string, ExerciseEntry[]>();
+    for (const entry of session.entries) {
+      if (!entry.sets.some(qualifies)) continue;
+      const list = byExercise.get(entry.exerciseId);
+      if (list) list.push(entry);
+      else byExercise.set(entry.exerciseId, [entry]);
+    }
+    for (const [exerciseId, entries] of byExercise) {
+      let bucket = map.get(exerciseId);
+      if (!bucket) {
+        bucket = { display: [], canonical: [] };
+        map.set(exerciseId, bucket);
+      }
+      const displayPoint: SeriesPoint = { session, ...previousBest(entries, unit) };
+      bucket.display.push(displayPoint);
+      bucket.canonical.push(
+        unit === 'kg' ? displayPoint : { session, ...previousBest(entries, 'kg') }
+      );
+    }
+  }
+  return map;
+}
+
 function exerciseTrend(
   exercise: Exercise,
-  displayPoints: ReturnType<typeof series>,
-  canonicalPoints: ReturnType<typeof series>,
+  displayPoints: SeriesPoint[],
+  canonicalPoints: SeriesPoint[],
   unit: WeightUnit
 ): OverloadItem | null {
   if (!exercise.isBodyweight) {
@@ -260,11 +308,12 @@ function exerciseTrend(
 }
 
 export function overloadRadar(sessions: Session[], catalog: Map<string, Exercise>, unit: WeightUnit) {
+  const seriesMap = buildExerciseSeriesMap(sessions, unit);
   const all: OverloadItem[] = [];
   for (const exercise of catalog.values()) {
-    const displayPoints = series(sessions, exercise.id, unit);
-    const canonicalPoints = unit === 'kg' ? displayPoints : series(sessions, exercise.id, 'kg');
-    const trend = exerciseTrend(exercise, displayPoints, canonicalPoints, unit);
+    const entry = seriesMap.get(exercise.id);
+    if (!entry) continue;
+    const trend = exerciseTrend(exercise, entry.display, entry.canonical, unit);
     if (trend) all.push(trend);
   }
   return {
@@ -347,6 +396,7 @@ export function exerciseRepBrackets(
         const index = reps <= 3 ? 0 : reps <= 6 ? 1 : reps <= 10 ? 2 : reps <= 15 ? 3 : 4;
         const kg = convertWeightExact(set.weight, entry.unit, 'kg');
         const score = isBodyweight ? reps : reps === 1 ? kg : kg * (1 + reps / 30);
+        if (!isBodyweight && score <= 0) continue;
         const prior = bests[index];
         if (prior && (score < prior.score ||
           (score === prior.score && compareSessionsChronologically(session, prior.session) <= 0))) continue;
@@ -362,9 +412,11 @@ export function exerciseRepBrackets(
 }
 
 export function exercisePickerSummaries(exercises: Exercise[], sessions: Session[], unit: WeightUnit) {
+  const seriesMap = buildExerciseSeriesMap(sessions, unit);
   return exercises.map(exercise => {
-    const points = series(sessions, exercise.id, unit);
-    const canonicalPoints = unit === 'kg' ? points : series(sessions, exercise.id, 'kg');
+    const entry = seriesMap.get(exercise.id);
+    const points = entry?.display ?? [];
+    const canonicalPoints = entry?.canonical ?? [];
     const trend = exerciseTrend(exercise, points, canonicalPoints, unit);
     return {
       exercise, sessionCount: points.length,

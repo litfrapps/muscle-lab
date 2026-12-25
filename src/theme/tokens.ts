@@ -139,12 +139,3 @@ export const touchTargets = {
   setCheck: 44,
   primaryCta: 52,
 } as const;
-
-export const tokens = {
-  colors,
-  fonts,
-  typography,
-  spacing,
-  radii,
-  touchTargets,
-} as const;

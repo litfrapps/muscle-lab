@@ -2,9 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   BAR_WEIGHT_PRESETS,
-  MAX_INTERACTIVE_PLATES_PER_SIDE,
   STANDARD_PLATES,
-  addPlateToStack,
   calculatePlates,
   countPlatesPerSide,
   defaultAvailablePlates,
@@ -13,7 +11,6 @@ import {
   normalizeAvailablePlatesForUnit,
   parseAvailablePlates,
   perSideWeightFromStack,
-  removePlateFromStack,
   summarizePlateStack,
   totalWeightFromStack,
 } from './plates.ts';
@@ -165,27 +162,6 @@ test('interactive plate stack helpers maintain heaviest-inside order and exact w
     { plate: 5, count: 1 },
     { plate: 1.25, count: 1 },
   ]);
-
-  let stack: number[] = [];
-  stack = addPlateToStack(stack, 10);
-  stack = addPlateToStack(stack, 25);
-  stack = addPlateToStack(stack, 15);
-  assert.deepEqual(stack, [25, 15, 10]);
-  assert.equal(totalWeightFromStack(stack, 20), 120);
-
-  // Removing by index drops only that plate and preserves sorted order
-  stack = removePlateFromStack(stack, 1);
-  assert.deepEqual(stack, [25, 10]);
-  assert.deepEqual(removePlateFromStack(stack, 99), [25, 10]);
-  assert.deepEqual(removePlateFromStack(stack, -1), [25, 10]);
-
-  // Enforces interactive plate cap per side
-  let full: number[] = [];
-  for (let i = 0; i < MAX_INTERACTIVE_PLATES_PER_SIDE + 3; i += 1) {
-    full = addPlateToStack(full, 25);
-  }
-  assert.equal(full.length, MAX_INTERACTIVE_PLATES_PER_SIDE);
-  assert.equal(totalWeightFromStack(full, 20), 20 + MAX_INTERACTIVE_PLATES_PER_SIDE * 50);
 
   // Bounded expansion safely caps huge plate counts without unbounded allocation
   const hugeBreakdown = [{ plate: 25, count: 200_000_000 }];

@@ -111,27 +111,6 @@ export function expandPlateBreakdown(
   return stack;
 }
 
-export function addPlateToStack(
-  stack: readonly number[],
-  plate: number,
-  maxPerSide = MAX_INTERACTIVE_PLATES_PER_SIDE
-): number[] {
-  if (!Number.isFinite(plate) || plate <= 0 || stack.length >= maxPerSide) {
-    return [...stack];
-  }
-  return [...stack, plate].sort((a, b) => b - a);
-}
-
-export function removePlateFromStack(
-  stack: readonly number[],
-  index: number
-): number[] {
-  if (!Number.isInteger(index) || index < 0 || index >= stack.length) {
-    return [...stack];
-  }
-  return stack.filter((_, i) => i !== index);
-}
-
 export function perSideWeightFromStack(stack: readonly number[]): number {
   let hundredths = 0;
   for (const plate of stack) {

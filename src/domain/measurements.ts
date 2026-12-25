@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { convertWeight } from './progression.ts';
-import type { WeightUnit } from './types.ts';
+import type { MeasurementUnit, WeightUnit } from './types.ts';
 
-export type LengthUnit = 'cm' | 'in';
+export type LengthUnit = MeasurementUnit;
 export const MEASUREMENT_SITE_KEYS = [
   'neck', 'shoulders', 'chest', 'waist', 'hips',
   'bicepLeft', 'bicepRight', 'forearmLeft', 'forearmRight',
@@ -219,4 +219,55 @@ export function bilateralSymmetry(entry: BodyMeasurementEntry, lengthUnit: Lengt
       diff, diffPercent, dominant,
     }];
   });
+}
+
+export function toLocalDateInput(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return toLocalDateInput(new Date().toISOString());
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function parseDateInput(dateText: string, preserveIso?: string): string {
+  const trimmed = dateText.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) {
+    throw new Error('Use YYYY-MM-DD for the check-in date.');
+  }
+  if (preserveIso && toLocalDateInput(preserveIso) === trimmed) {
+    return preserveIso;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const now = new Date();
+  const d = new Date(
+    year,
+    month,
+    day,
+    now.getHours(),
+    now.getMinutes(),
+    now.getSeconds(),
+    now.getMilliseconds()
+  );
+  if (
+    d.getFullYear() !== year ||
+    d.getMonth() !== month ||
+    d.getDate() !== day
+  ) {
+    throw new Error('Enter a valid calendar date (YYYY-MM-DD).');
+  }
+  return d.toISOString();
+}
+
+export function parseOptionalNumber(raw: string, label: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const val = Number(trimmed.replace(',', '.'));
+  if (!Number.isFinite(val) || val <= 0) {
+    throw new Error(`Enter a valid positive number for ${label}.`);
+  }
+  return val;
 }

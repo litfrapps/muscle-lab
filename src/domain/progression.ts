@@ -98,6 +98,11 @@ export function personalRecords(
         (set.weight === heavy.weight && set.reps > heavy.reps)
       )
         heavy = set;
+      const heavyE1rm = calculateE1RM(set.weight, set.reps);
+      if (heavyE1rm >= highest) {
+        highest = heavyE1rm;
+        rep = undefined;
+      }
     } else {
       const score = bodyweight ? set.reps : calculateE1RM(set.weight, set.reps);
       if (

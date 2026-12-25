@@ -310,6 +310,12 @@ test('brackets retain the best estimated max in each range with source session a
     weight: 90.7, reps: 3, e1rm: 99.8, date: older.startedAt, sessionId: older.id,
   });
   assert.ok(exerciseRepBrackets([], bench.id, 'kg', false).every(b => b.best === null));
+  const zeroWeighted = workout(0, entry(bench, [[0, 8]]));
+  assert.ok(
+    exerciseRepBrackets([zeroWeighted], bench.id, 'kg', false).every(
+      (b) => b.best === null
+    )
+  );
 });
 
 test('bracket winners use exact kg scores and break ties by completion and ID', () => {

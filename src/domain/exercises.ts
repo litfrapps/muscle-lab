@@ -154,21 +154,26 @@ function normalizeSearchText(value: string): string {
 function damerauLevenshtein(a: string, b: string): number {
   const m = a.length;
   const n = b.length;
-  const dp = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
-  for (let i = 0; i <= m; i++) dp[i][0] = i;
-  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  let prev2 = new Array<number>(n + 1).fill(0);
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  let curr = new Array<number>(n + 1).fill(0);
 
   for (let i = 1; i <= m; i++) {
+    curr[0] = i;
     for (let j = 1; j <= n; j++) {
       const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      let val = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+      let val = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
       if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
-        val = Math.min(val, dp[i - 2][j - 2] + 1);
+        val = Math.min(val, prev2[j - 2] + 1);
       }
-      dp[i][j] = val;
+      curr[j] = val;
     }
+    const tmp = prev2;
+    prev2 = prev;
+    prev = curr;
+    curr = tmp;
   }
-  return dp[m][n];
+  return prev[n];
 }
 
 interface SearchableExercise {
@@ -179,6 +184,36 @@ interface SearchableExercise {
   aliases?: readonly string[];
 }
 
+interface PrecomputedSearch {
+  fieldsLower: string[];
+  spaced: string;
+  collapsed: string;
+  words: string[];
+}
+
+const searchCache = new WeakMap<SearchableExercise, PrecomputedSearch>();
+
+function getPrecomputedSearch(exercise: SearchableExercise): PrecomputedSearch {
+  const cached = searchCache.get(exercise);
+  if (cached) return cached;
+  const fields = [
+    exercise.name ?? '',
+    exercise.primaryMuscle ?? '',
+    ...(exercise.secondaryMuscles ?? []),
+    exercise.equipment ?? '',
+    ...(exercise.aliases ?? []),
+  ];
+  const fieldsLower = fields.map((f) => f.toLowerCase());
+  const spaced = fields.map(normalizeSearchText).filter(Boolean).join(' ');
+  const collapsed = fieldsLower
+    .map((f) => f.replace(/[^\p{L}\p{N}]/gu, ''))
+    .join(' ');
+  const words = spaced.split(' ').filter(Boolean);
+  const entry = { fieldsLower, spaced, collapsed, words };
+  searchCache.set(exercise, entry);
+  return entry;
+}
+
 export function matchesExerciseSearch(
   exercise: SearchableExercise | null | undefined,
   query: string
@@ -187,22 +222,13 @@ export function matchesExerciseSearch(
   if (!rawQuery) return true;
   if (!exercise) return false;
 
-  const fields = [
-    exercise.name ?? '',
-    exercise.primaryMuscle ?? '',
-    ...(exercise.secondaryMuscles ?? []),
-    exercise.equipment ?? '',
-    ...(exercise.aliases ?? []),
-  ];
-  const spaced = fields.map(normalizeSearchText).filter(Boolean).join(' ');
-  const collapsed = fields.map((f) => f.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')).join(' ');
+  const { fieldsLower, spaced, collapsed, words } =
+    getPrecomputedSearch(exercise);
 
   const tokens = normalizeSearchText(rawQuery).split(' ').filter(Boolean);
   if (tokens.length === 0) {
-    return fields.some((f) => f.toLowerCase().includes(rawQuery));
+    return fieldsLower.some((f) => f.includes(rawQuery));
   }
-
-  const words = spaced.split(' ').filter(Boolean);
 
   return tokens.every((token) => {
     if (spaced.includes(token) || collapsed.includes(token)) return true;
