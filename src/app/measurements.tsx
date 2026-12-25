@@ -32,7 +32,6 @@ import {
   bilateralSymmetry,
   compareBodyMeasurements,
   convertLength,
-  defaultLengthUnit,
   measurementSeries,
   toCm,
   toKg,
@@ -110,12 +109,28 @@ function parseOptionalNumber(raw: string, label: string): number | null {
 
 export default function BodyMeasurementsScreen() {
   const { repository } = useRepository();
-  const { bodyMeasurements, settings, refreshBodyMeasurements } =
-    useActiveSession();
+  const {
+    bodyMeasurements,
+    settings,
+    updateLocalSettings,
+    refreshBodyMeasurements,
+  } = useActiveSession();
   const weightUnit = settings.preferredUnit;
-  const [lengthUnit, setLengthUnit] = useState<LengthUnit>(() =>
-    defaultLengthUnit(weightUnit)
-  );
+  const lengthUnit = settings.measurementUnit;
+
+  function handleLengthUnitChange(next: LengthUnit) {
+    if (next === lengthUnit) return;
+    void repository
+      .updateSettings({ measurementUnit: next })
+      .then((saved) => updateLocalSettings(saved))
+      .catch((err) => {
+        setScreenError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to save measurement unit.'
+        );
+      });
+  }
   const [tab, setTab] = useState<MeasurementsTab>('trends');
   const [selectedMetric, setSelectedMetric] =
     useState<MeasurementMetricKey>('bodyweight');
@@ -137,6 +152,8 @@ export default function BodyMeasurementsScreen() {
 
   // Modal state for Log / Edit Check-in
   const [editorOpen, setEditorOpen] = useState(false);
+  const [editorLengthUnit, setEditorLengthUnit] =
+    useState<LengthUnit>(lengthUnit);
   const [editingEntry, setEditingEntry] = useState<BodyMeasurementEntry | null>(
     null
   );
@@ -162,6 +179,7 @@ export default function BodyMeasurementsScreen() {
   const [screenError, setScreenError] = useState<string | null>(null);
 
   function openNewEntry() {
+    setEditorLengthUnit(lengthUnit);
     setEditingEntry(null);
     setInitialDrafts(null);
     setDateDraft(toLocalDateInput(new Date().toISOString()));
@@ -175,6 +193,7 @@ export default function BodyMeasurementsScreen() {
   }
 
   function openEditEntry(entry: BodyMeasurementEntry) {
+    setEditorLengthUnit(lengthUnit);
     const initialDate = toLocalDateInput(entry.measuredAt);
     const initialBw =
       entry.bodyweightKg !== null
@@ -243,7 +262,7 @@ export default function BodyMeasurementsScreen() {
         const val = parseOptionalNumber(rawText, site.label);
         if (val !== null) {
           measurementsCm[site.key] =
-            Math.round(toCm(val, lengthUnit) * 100) / 100;
+            Math.round(toCm(val, editorLengthUnit) * 100) / 100;
         }
       }
       const saved = await repository.saveBodyMeasurement({
@@ -412,7 +431,7 @@ export default function BodyMeasurementsScreen() {
           <SegmentedBar
             compact
             value={lengthUnit}
-            onChange={setLengthUnit}
+            onChange={handleLengthUnitChange}
             options={[
               { value: 'cm', label: 'cm' },
               { value: 'in', label: 'in' },
@@ -869,7 +888,7 @@ export default function BodyMeasurementsScreen() {
                 return (
                   <View key={region} style={styles.formSection}>
                     <Text style={styles.subCaption}>
-                      {region.toUpperCase()} ({lengthUnit})
+                      {region.toUpperCase()} ({editorLengthUnit})
                     </Text>
                     {sites.map((site) => {
                       const guideOpen = inlineGuideKey === site.key;
@@ -906,7 +925,7 @@ export default function BodyMeasurementsScreen() {
                                 }))
                               }
                               keyboardType="decimal-pad"
-                              placeholder={lengthUnit}
+                              placeholder={editorLengthUnit}
                               placeholderTextColor={colors.inkMuted}
                             />
                           </View>

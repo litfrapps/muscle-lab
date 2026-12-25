@@ -27,6 +27,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Ruler,
   Scale,
   ShieldCheck,
   Timer,
@@ -56,6 +57,7 @@ import { formatElapsedDuration } from '@/domain/sessions';
 import type {
   AppSettings,
   Exercise,
+  MeasurementUnit,
   WeightUnit,
 } from '@/domain/types';
 import {
@@ -80,6 +82,14 @@ const MAX_REST_SECONDS = 3600;
 const UNIT_OPTIONS: readonly { value: WeightUnit; label: string }[] = [
   { value: 'kg', label: 'KG' },
   { value: 'lbs', label: 'LBS' },
+];
+
+const MEASUREMENT_UNIT_OPTIONS: readonly {
+  value: MeasurementUnit;
+  label: string;
+}[] = [
+  { value: 'cm', label: 'CM' },
+  { value: 'in', label: 'IN' },
 ];
 
 type SetDeleteMode = 'swipe' | 'button';
@@ -452,6 +462,27 @@ export default function SettingsScreen() {
                 value={settings.preferredUnit}
                 onChange={updateUnit}
                 options={UNIT_OPTIONS}
+              />
+            </View>
+          }
+        />
+
+        <PreferenceRow
+          icon={
+            <Ruler color={colors.inkSecondary} size={16} strokeWidth={1.9} />
+          }
+          title="Tape unit"
+          control={
+            <View style={styles.unitSegment}>
+              <CompactSegment
+                disabled={busy}
+                value={settings.measurementUnit}
+                onChange={(next) => {
+                  if (next !== settings.measurementUnit) {
+                    update({ measurementUnit: next });
+                  }
+                }}
+                options={MEASUREMENT_UNIT_OPTIONS}
               />
             </View>
           }
