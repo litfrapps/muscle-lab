@@ -113,4 +113,16 @@ jobs:
             cat ref.err >&2
             exit 1
           fi
-          gh release create "$tag" muscle-lab.apk --target "$GITHUB_SHA" --title "Muscle Lab $tag" --notes-file notes.md
+          APK_TAG="$tag" node -e '
+            const fs = require("fs");
+            const notes = fs.readFileSync("notes.md", "utf8").trim();
+            const manifest = {
+              version: process.env.APK_VERSION,
+              versionCode: Number(process.env.APK_CODE),
+              apkUrl: `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${process.env.APK_TAG}/muscle-lab.apk`,
+              builtAt: new Date().toISOString(),
+              notes,
+            };
+            fs.writeFileSync("version.json", JSON.stringify(manifest, null, 2) + "\n");
+          '
+          gh release create "$tag" muscle-lab.apk version.json --target "$GITHUB_SHA" --title "Muscle Lab $tag" --notes-file notes.md

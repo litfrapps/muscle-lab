@@ -10,7 +10,11 @@
     "backgroundColor": "#08080A",
     "android": {
       "package": "com.litfrapps.musclelab",
+      "versionCode": 1,
       "allowBackup": false,
+      "permissions": [
+        "REQUEST_INSTALL_PACKAGES"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#08080A",
         "foregroundImage": "./assets/muscle_lab_logo_transparent.png"

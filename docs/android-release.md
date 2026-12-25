@@ -43,4 +43,4 @@ With GitHub CLI authenticated, PowerShell can pipe the base64 value directly to 
 
 ## Publish after approval
 
-Push the approved stable `vMAJOR.MINOR.PATCH` tag or dispatch from the approved commit with **Publish** on. The workflow serializes releases, uses UTC seconds since 2020-01-01 for the Android version code, and publishes the versioned GitHub Release with the constant asset name `muscle-lab.apk`. Keep the same package ID and signing key. Check the release notes and the `releases/latest/download/muscle-lab.apk` link.
+Push the approved stable `vMAJOR.MINOR.PATCH` tag or dispatch from the approved commit with **Publish** on. The workflow serializes releases, uses UTC seconds since 2020-01-01 for the Android version code, and publishes the versioned GitHub Release with `muscle-lab.apk` and `version.json` (used by the Android Settings in-app updater). Keep the same package ID and signing key. Check the release notes and the `releases/latest/download/muscle-lab.apk` and `releases/latest/download/version.json` links.

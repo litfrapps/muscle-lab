@@ -1,5 +1,43 @@
 # Muscle Lab change notes
 
+## 2026-12-25 — Hamburger menu button and Impeccable Settings redesign
+
+**User request.** Change Home's Settings button into a hamburger icon and use `/impeccable` to upgrade the bare Settings screen UI/UX.
+
+**User preferences.**
+- Replace the Home header Settings gear icon with a hamburger (`Menu`) icon.
+- Upgrade the Settings screen from bare stacked buttons to a structured, cohesive UI matching Muscle Lab's obsidian/crimson design language.
+
+**Implemented.**
+- Extracted Home's `SectionRail` (Slash & Rule rail) into `src/components/ScreenShell.tsx`, made `ScreenShell`'s `title` optional (so pushed screens with a native stack header avoid duplicate headers and extra top insets), and switched `src/app/(tabs)/index.tsx`'s top-right icon from `Settings` to `Menu` (`accessibilityLabel="Open menu and settings"`).
+- Redesigned and compacted `src/app/settings.tsx` following Impeccable's Operate, Distill, and Layout playbooks plus `DESIGN.md`:
+  - **Compact Preferences list:** Removed duplicate card/divider double-spacing and verbose per-row subtitles so `Weight unit` (`KG`/`LBS`), `Default rest` (`MM:SS` stepper capsule + slim `1:00`–`3:00` presets), `Sound chimes`, `Haptics`, and `Set delete` (`Swipe`/`Button`) sit on crisp single-line rows with `>= 44px` hit areas (via `hitSlop`) and reduced-motion-aware Reanimated switches.
+  - **Inline E1RM Calculator:** Collapsed to a single `Weight × Reps = Est. 1RM` strip with contextual `Clear` and an expandable 4-column working-load strip (`90%`, `85%`, `80%`, `75%`) only when a valid 1RM is entered.
+  - **Unified Data & Backup + Android Updates:** Merged `Data & backup` and `Migration` into one compact 4-row card (`Export Native Backup`, `Export Sessions CSV`, `Import Workout History`, and danger-ink `Restore Native Backup` with clean unboxed icons), kept the Android-only `App updates` row + centered download/install modal, consolidated the local-only session/check-in/version status into one footer strip, and polished the legacy-import sheets with a 2×2 stat grid.
+- Updated `DESIGN.md` to reflect the hamburger button and Settings & Tools structure.
+
+**Implementation choices.** Kept the existing `/settings` stack route (preserving Android back navigation and empty-state links from Home and Analytics), removed the duplicate hero title below Android's `Settings` stack bar, and avoided claiming export completion after Android `shareAsync` dismissal.
+
+**Verified.** `impeccable detect --scope layout`, `npm run type-check`, `npm run lint`, and `npm test` (144/144) passed. Visual inspection on web and physical Android testing remain manual.
+
+## 2026-12-25 — Add in-app Android update button matching e-pon
+
+**User request.** Add an in-app update button in Settings matching `e-pon`.
+
+**User preferences.**
+- Match `e-pon`'s Android Settings update flow: show installed version/build, check GitHub Releases for a newer APK, prompt with release notes and download progress, and launch Android's package installer directly.
+
+**Implemented.**
+- Installed `expo-intent-launcher` via `npx expo install expo-intent-launcher` and added `versionCode: 1` and `REQUEST_INSTALL_PACKAGES` under `expo.android` in `app.json`.
+- Added pure manifest parsing and version-code comparison in `src/domain/appUpdate.ts` (targeting `https://github.com/litfrapps/muscle-lab/releases/latest/download/version.json`) with unit tests in `src/domain/appUpdate.test.ts`.
+- Added device update service in `src/utils/appUpdate.ts` (`getInstalledVersion`, `checkForUpdate`, `downloadAndInstallUpdate` with progress reporting, failed-download cache cleanup, and `IntentLauncher` APK install).
+- Added the Android-only `App Updates` card (`Installed: vX.Y.Z (build N)`, `Check for updates` button, inline up-to-date status, and `AlertDialog` errors) plus the centered `Update available` download/install modal in `src/app/settings.tsx` following `DESIGN.md`.
+- Updated `.github/workflows/release-apk.yml` and `docs/android-release.md` so published versioned releases also generate and upload `version.json` alongside `muscle-lab.apk`.
+
+**Implementation choices.** Kept Muscle Lab's tag-triggered versioned release model (`ADR 0005`) using GitHub's `/releases/latest/download/version.json` redirect rather than adding a rolling `latest` tag, with `apkUrl` pointing directly to the exact tagged `muscle-lab.apk` asset; gated the Settings card to Android (`Platform.OS === 'android'`) matching `e-pon` and avoiding web CORS failures.
+
+**Verified.** `npm run type-check`, `npm run lint`, and `npm test` (144/144 tests) passed. End-to-end physical Android update test (downloading a signed APK over an older build and granting "Install unknown apps") remains manual once two signed releases are published.
+
 ## 2026-12-25 — Polish 5 minor UX & reliability items from audit
 
 **User request.** Implement the 5 recommended minor polish items from the combined audit before committing and pushing.
