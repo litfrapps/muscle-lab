@@ -216,6 +216,22 @@ CREATE TABLE routine_items(routine_id TEXT NOT NULL REFERENCES routines(id) ON D
       `);
     },
   },
+  {
+    version: 11,
+    name: 'settings-enhancements',
+    async up(txn) {
+      await txn.exec(`
+        ALTER TABLE settings ADD COLUMN keep_screen_awake INTEGER NOT NULL DEFAULT 0
+          CHECK (keep_screen_awake IN (0, 1));
+        ALTER TABLE settings ADD COLUMN auto_start_rest_mode TEXT NOT NULL DEFAULT 'all'
+          CHECK (auto_start_rest_mode IN ('all', 'working_only', 'manual'));
+        ALTER TABLE settings ADD COLUMN measurement_unit TEXT NOT NULL DEFAULT 'cm'
+          CHECK (measurement_unit IN ('cm', 'in'));
+        ALTER TABLE settings ADD COLUMN last_backup_at TEXT;
+        UPDATE settings SET measurement_unit = CASE WHEN preferred_unit = 'lbs' THEN 'in' ELSE 'cm' END;
+      `);
+    },
+  },
 ];
 
 export async function runMigrations(executor: SqlExecutor): Promise<void> {

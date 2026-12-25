@@ -24,6 +24,10 @@ const defaultSettings: AppSettings = {
   soundEnabled: true,
   hapticsEnabled: true,
   showSetDeleteButton: false,
+  keepScreenAwake: false,
+  autoStartRestMode: 'all',
+  measurementUnit: 'cm',
+  lastBackupAt: null,
 };
 
 const customInput: CustomExerciseInput = {
@@ -419,15 +423,35 @@ function repositoryContract(
       assert.deepEqual(await repository.updateSettings(unitAndSound), first);
       assert.deepEqual(await repository.getSettings(), first);
 
-      const restAndHaptics = { defaultRestSeconds: 75, hapticsEnabled: false };
-      const second = { ...first, ...restAndHaptics };
-      assert.deepEqual(await repository.updateSettings(restAndHaptics), second);
+      const preferences = {
+        defaultRestSeconds: 75,
+        hapticsEnabled: false,
+        keepScreenAwake: true,
+        autoStartRestMode: 'working_only',
+        measurementUnit: 'in',
+        lastBackupAt: startedAt,
+      } as const;
+      const second = {
+        ...first,
+        ...preferences,
+      };
+      assert.deepEqual(
+        await repository.updateSettings({
+          ...preferences,
+        }),
+        second
+      );
       assert.deepEqual(await repository.getSettings(), second);
       const backup = await repository.exportBackup();
-      await repository.updateSettings({ showSetDeleteButton: false });
-      assert.equal((await repository.getSettings()).showSetDeleteButton, false);
-      await repository.restoreBackup(backup);
+      assert.deepEqual(backup.settings, second);
+      await repository.updateSettings(defaultSettings);
+      assert.deepEqual(await repository.getSettings(), defaultSettings);
+      await repository.restoreBackup(JSON.parse(JSON.stringify(backup)));
       assert.deepEqual(await repository.getSettings(), second);
+      await repository.updateSettings({ preferredUnit: 'kg', autoStartRestMode: 'manual' });
+      assert.deepEqual(await repository.getSettings(), {
+        ...second, preferredUnit: 'kg', autoStartRestMode: 'manual',
+      });
     });
 
     test('rejects invalid settings without persisting any part of the patch', async (context) => {
@@ -1102,6 +1126,26 @@ describe('SQLite database constraints and migrations', () => {
     );
   });
 
+  test('migration 11 backfills measurement units once from the v10 weight preference', async (context) => {
+    for (const preferredUnit of ['lbs', 'kg'] as const) {
+      const { executor, repository } = sqliteFixture(context);
+      await executor.exec('CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, name TEXT, applied_at TEXT)');
+      for (const migration of MIGRATIONS.filter((m) => m.version <= 10)) {
+        await migration.up(executor);
+        await executor.run('INSERT INTO schema_migrations(version) VALUES(?)', [migration.version]);
+      }
+      await executor.run('UPDATE settings SET preferred_unit = ?, show_set_delete_button = 1', [preferredUnit]);
+      assert.deepEqual(await repository.getSettings(), {
+        ...defaultSettings, preferredUnit, showSetDeleteButton: true,
+        measurementUnit: preferredUnit === 'lbs' ? 'in' : 'cm',
+      });
+      const changed = await repository.updateSettings({
+        measurementUnit: preferredUnit === 'lbs' ? 'cm' : 'in',
+      });
+      assert.deepEqual(await createSqliteRepository(executor).getSettings(), changed);
+    }
+  });
+
   test('init enables foreign keys, records all migrations, and is idempotent', async (context) => {
     const { executor, repository } = sqliteFixture(context);
     await executor.exec('PRAGMA foreign_keys = OFF;');
@@ -1138,6 +1182,9 @@ describe('SQLite database constraints and migrations', () => {
       "UPDATE settings SET preferred_unit = 'stone' WHERE id = 1;",
       'UPDATE settings SET default_rest_seconds = 0 WHERE id = 1;',
       'UPDATE settings SET show_set_delete_button = 2 WHERE id = 1;',
+      'UPDATE settings SET keep_screen_awake = 2 WHERE id = 1;',
+      "UPDATE settings SET auto_start_rest_mode = 'never' WHERE id = 1;",
+      "UPDATE settings SET measurement_unit = 'ft' WHERE id = 1;",
     ]) {
       await assert.rejects(executor.run(sql), /CHECK constraint failed/i);
     }

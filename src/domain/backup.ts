@@ -1,8 +1,17 @@
 import { z } from 'zod';
-import { MUSCLE_GROUPS, SET_CATEGORIES, type Session } from './types.ts';
+import {
+  AUTO_START_REST_MODES,
+  MUSCLE_GROUPS,
+  SET_CATEGORIES,
+  type Session,
+} from './types.ts';
 import { BUILTIN_EXERCISES, importedExercise } from './exercises.ts';
 import { uniqueIds } from './history.ts';
-import { MEASUREMENT_SITE_KEYS, validateBodyMeasurement } from './measurements.ts';
+import {
+  MEASUREMENT_SITE_KEYS,
+  defaultLengthUnit,
+  validateBodyMeasurement,
+} from './measurements.ts';
 import { validateSetState } from './sessions.ts';
 
 const id = z.string().refine((v) => !!v.trim());
@@ -82,7 +91,14 @@ const schema = z.strictObject({
     soundEnabled: z.boolean(),
     hapticsEnabled: z.boolean(),
     showSetDeleteButton: z.boolean().default(false),
-  }),
+    keepScreenAwake: z.boolean().default(false),
+    autoStartRestMode: z.enum(AUTO_START_REST_MODES).default('all'),
+    measurementUnit: z.enum(['cm', 'in']).optional(),
+    lastBackupAt: date.nullable().default(null),
+  }).transform((settings) => ({
+    ...settings,
+    measurementUnit: settings.measurementUnit ?? defaultLengthUnit(settings.preferredUnit),
+  })),
   favoriteExerciseIds: z.array(id),
   deletedBuiltinExerciseIds: z.array(id).default([]),
   restDurations: z.record(id, positive),

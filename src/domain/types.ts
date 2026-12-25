@@ -17,6 +17,10 @@ export const MUSCLE_GROUPS = [
 export type MuscleGroup = (typeof MUSCLE_GROUPS)[number];
 
 export type WeightUnit = 'kg' | 'lbs';
+export type MeasurementUnit = 'cm' | 'in';
+
+export const AUTO_START_REST_MODES = ['all', 'working_only', 'manual'] as const;
+export type AutoStartRestMode = (typeof AUTO_START_REST_MODES)[number];
 
 export interface AppSettings {
   preferredUnit: WeightUnit;
@@ -24,6 +28,10 @@ export interface AppSettings {
   soundEnabled: boolean;
   hapticsEnabled: boolean;
   showSetDeleteButton: boolean;
+  keepScreenAwake: boolean;
+  autoStartRestMode: AutoStartRestMode;
+  measurementUnit: MeasurementUnit;
+  lastBackupAt: string | null;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -32,6 +40,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   soundEnabled: true,
   hapticsEnabled: true,
   showSetDeleteButton: false,
+  keepScreenAwake: false,
+  autoStartRestMode: 'all',
+  measurementUnit: 'cm',
+  lastBackupAt: null,
 };
 
 export interface Exercise {

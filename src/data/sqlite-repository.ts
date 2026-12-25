@@ -27,9 +27,11 @@ import {
   type AddExerciseEntryInput,
   type AddSetInput,
   type AppSettings,
+  type AutoStartRestMode,
   type CustomExerciseInput,
   type Exercise,
   type ExerciseEntry,
+  type MeasurementUnit,
   type MuscleGroup,
   type Session,
   type SessionSet,
@@ -53,6 +55,10 @@ interface SettingsRow {
   sound_enabled: number;
   haptics_enabled: number;
   show_set_delete_button: number;
+  keep_screen_awake: number;
+  auto_start_rest_mode: AutoStartRestMode;
+  measurement_unit: MeasurementUnit;
+  last_backup_at: string | null;
 }
 
 interface CustomExerciseRow {
@@ -399,13 +405,19 @@ async function insertData(
 }
 async function writeSettings(txn: SqlQueryExecutor, s: AppSettings) {
   await txn.run(
-    'UPDATE settings SET preferred_unit=?,default_rest_seconds=?,sound_enabled=?,haptics_enabled=?,show_set_delete_button=? WHERE id=1',
+    `UPDATE settings SET preferred_unit=?, default_rest_seconds=?, sound_enabled=?,
+      haptics_enabled=?, show_set_delete_button=?, keep_screen_awake=?,
+      auto_start_rest_mode=?, measurement_unit=?, last_backup_at=? WHERE id=1`,
     [
       s.preferredUnit,
       s.defaultRestSeconds,
       Number(s.soundEnabled),
       Number(s.hapticsEnabled),
       Number(s.showSetDeleteButton),
+      Number(s.keepScreenAwake),
+      s.autoStartRestMode,
+      s.measurementUnit,
+      s.lastBackupAt,
     ]
   );
 }
@@ -478,7 +490,7 @@ export function createSqliteRepository(
     query: Pick<SqlExecutor, 'getFirst'>
   ): Promise<AppSettings> {
     const row = await query.getFirst<SettingsRow>(
-      'SELECT preferred_unit, default_rest_seconds, sound_enabled, haptics_enabled, show_set_delete_button FROM settings WHERE id = 1;'
+      'SELECT * FROM settings WHERE id = 1;'
     );
     if (!row) {
       return { ...DEFAULT_SETTINGS };
@@ -489,6 +501,10 @@ export function createSqliteRepository(
       soundEnabled: row.sound_enabled === 1,
       hapticsEnabled: row.haptics_enabled === 1,
       showSetDeleteButton: row.show_set_delete_button === 1,
+      keepScreenAwake: row.keep_screen_awake === 1,
+      autoStartRestMode: row.auto_start_rest_mode,
+      measurementUnit: row.measurement_unit,
+      lastBackupAt: row.last_backup_at,
     };
   }
 

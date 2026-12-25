@@ -115,9 +115,19 @@ test('Native Backup defaults missing fields and validates settings, sessions and
     bodyMeasurements: [],
   };
   assert.deepEqual(validateBackup(JSON.parse(JSON.stringify(data))), data);
-  const { showSetDeleteButton: _button, ...oldSettings } = DEFAULT_SETTINGS;
-  assert.equal(validateBackup({ ...data, settings: oldSettings }).settings.showSetDeleteButton, false);
-  const settings = { ...oldSettings, showSetDeleteButton: true };
+  const oldSettings = {
+    preferredUnit: 'kg', defaultRestSeconds: 120, soundEnabled: true, hapticsEnabled: true,
+  };
+  assert.deepEqual(validateBackup({ ...data, settings: oldSettings }).settings, DEFAULT_SETTINGS);
+  assert.deepEqual(
+    validateBackup({ ...data, settings: { ...oldSettings, preferredUnit: 'lbs' } }).settings,
+    { ...DEFAULT_SETTINGS, preferredUnit: 'lbs', measurementUnit: 'in' }
+  );
+  const settings = {
+    ...DEFAULT_SETTINGS,
+    preferredUnit: 'lbs',
+    showSetDeleteButton: true,
+  };
   assert.deepEqual(validateBackup({ ...data, settings }).settings, settings);
   const {
     deletedBuiltinExerciseIds: _,
@@ -159,6 +169,10 @@ test('Native Backup defaults missing fields and validates settings, sessions and
     { version: 1 },
     { settings: { ...DEFAULT_SETTINGS, hapticsEnabled: 1 } },
     { settings: { ...DEFAULT_SETTINGS, showSetDeleteButton: 1 } },
+    { settings: { ...DEFAULT_SETTINGS, keepScreenAwake: 1 } },
+    { settings: { ...DEFAULT_SETTINGS, autoStartRestMode: 'working' } },
+    { settings: { ...DEFAULT_SETTINGS, measurementUnit: 'mm' } },
+    { settings: { ...DEFAULT_SETTINGS, lastBackupAt: 'yesterday' } },
     { settings: { ...DEFAULT_SETTINGS, defaultRestSeconds: 3601 } },
     {
       deletedBuiltinExerciseIds: [

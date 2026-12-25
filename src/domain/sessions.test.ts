@@ -11,8 +11,45 @@ import {
   sessionDisplayTitle,
   summarizeCompletedSession,
   validateSetState,
+  validateSettingsUpdate,
 } from './sessions.ts';
-import type { MuscleGroup, Session, SetCategory } from './types.ts';
+import {
+  AUTO_START_REST_MODES,
+  DEFAULT_SETTINGS,
+  type AppSettings,
+  type MuscleGroup,
+  type Session,
+  type SetCategory,
+} from './types.ts';
+
+test('settings preserve independent units, rest modes and a nullable backup time', () => {
+  const patch = {
+    keepScreenAwake: true,
+    measurementUnit: 'in',
+    lastBackupAt: '2026-12-25T08:00:00+08:00',
+  } as const;
+  for (const autoStartRestMode of AUTO_START_REST_MODES) {
+    const next = validateSettingsUpdate(DEFAULT_SETTINGS, {
+      ...patch,
+      autoStartRestMode,
+    });
+    assert.deepEqual(next, { ...DEFAULT_SETTINGS, ...patch, autoStartRestMode });
+    assert.deepEqual(validateSettingsUpdate(next, {}), next);
+    assert.equal(validateSettingsUpdate(next, { lastBackupAt: null }).lastBackupAt, null);
+  }
+});
+
+test('settings reject invalid awake flags, modes, measurement units backup timestamps', () => {
+  for (const patch of [
+    { keepScreenAwake: 1 }, { keepScreenAwake: null },
+    { autoStartRestMode: 'working' }, { autoStartRestMode: null },
+    { measurementUnit: 'mm' }, { measurementUnit: null },
+    { lastBackupAt: 0 }, { lastBackupAt: 'invalid' }, { lastBackupAt: '12/25/2026' },
+    { lastBackupAt: '2026-02-30T08:00:00Z' },
+  ]) {
+    assert.throws(() => validateSettingsUpdate(DEFAULT_SETTINGS, patch as Partial<AppSettings>));
+  }
+});
 
 test('parseWeightInput accepts nonnegative weights and rejects unfinished or invalid input', () => {
   for (const raw of ['', ' \t\n']) {

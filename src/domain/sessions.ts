@@ -1,4 +1,6 @@
+import { z } from 'zod';
 import {
+  AUTO_START_REST_MODES,
   SET_CATEGORIES,
   type AppSettings,
   type Exercise,
@@ -9,6 +11,7 @@ import {
 } from './types.ts';
 
 const SET_CATEGORY_SET = new Set<string>(SET_CATEGORIES);
+const backupTimestamp = z.iso.datetime({ offset: true });
 
 export type ParsedNumberInput =
   | { kind: 'empty' }
@@ -66,8 +69,35 @@ export function validateSettingsUpdate(
     );
   }
 
+  const {
+    keepScreenAwake = current.keepScreenAwake,
+    autoStartRestMode = current.autoStartRestMode,
+    measurementUnit = current.measurementUnit,
+    lastBackupAt = current.lastBackupAt,
+  } = patch;
+  if (typeof keepScreenAwake !== 'boolean') {
+    throw new Error('Keep screen awake must be a boolean.');
+  }
+  if (!AUTO_START_REST_MODES.includes(autoStartRestMode)) {
+    throw new Error('Invalid auto-start rest mode.');
+  }
+  if (measurementUnit !== 'cm' && measurementUnit !== 'in') {
+    throw new Error('Invalid measurement unit.');
+  }
+  if (
+    lastBackupAt !== null &&
+    (!backupTimestamp.safeParse(lastBackupAt).success ||
+      !Number.isFinite(Date.parse(lastBackupAt)))
+  ) {
+    throw new Error('Invalid last backup timestamp.');
+  }
+
   return {
     preferredUnit,
+    keepScreenAwake,
+    autoStartRestMode,
+    measurementUnit,
+    lastBackupAt,
     defaultRestSeconds,
     soundEnabled: patch.soundEnabled ?? current.soundEnabled,
     hapticsEnabled: patch.hapticsEnabled ?? current.hapticsEnabled,
