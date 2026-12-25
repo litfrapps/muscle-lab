@@ -57,8 +57,10 @@ export interface MuscleLabRepository {
     input: CustomExerciseInput
   ): Promise<Exercise>;
   archiveCustomExercise(id: string): Promise<Exercise>;
+  restoreCustomExercise(id: string): Promise<Exercise>;
   listDeletedBuiltinExerciseIds(): Promise<string[]>;
   deleteBuiltinExercise(exerciseId: string): Promise<void>;
+  restoreBuiltinExercise(exerciseId: string): Promise<void>;
   getFavoriteExerciseIds(): Promise<string[]>;
   toggleFavoriteExercise(exerciseId: string): Promise<boolean>;
   listBodyMeasurements(): Promise<BodyMeasurementEntry[]>;

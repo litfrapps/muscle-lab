@@ -743,6 +743,16 @@ export function createSqliteRepository(
       };
     },
 
+    async restoreCustomExercise(id) {
+      await ensureInit();
+      const row = await executor.getFirst<CustomExerciseRow>(
+        'UPDATE custom_exercises SET archived_at = NULL, updated_at = ? WHERE id = ? RETURNING *;',
+        [new Date().toISOString(), id]
+      );
+      if (!row) throw new Error(`Custom Exercise not found: ${id}`);
+      return mapCustomExerciseRow(row);
+    },
+
     async listDeletedBuiltinExerciseIds() {
       await ensureInit();
       const rows = await executor.getAll<{ exercise_id: string }>(
@@ -761,6 +771,15 @@ export function createSqliteRepository(
         'INSERT OR IGNORE INTO deleted_builtin_exercises (exercise_id, deleted_at) VALUES (?, ?);',
         [trimmed, new Date().toISOString()]
       );
+    },
+
+    async restoreBuiltinExercise(exerciseId) {
+      await ensureInit();
+      const trimmed = exerciseId.trim();
+      if (!isBuiltinExerciseId(trimmed)) {
+        throw new Error(`Built-in Exercise not found: ${exerciseId}`);
+      }
+      await executor.run('DELETE FROM deleted_builtin_exercises WHERE exercise_id = ?;', [trimmed]);
     },
 
     async getFavoriteExerciseIds() {

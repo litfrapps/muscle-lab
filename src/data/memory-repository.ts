@@ -351,6 +351,13 @@ export function createMemoryRepository(
       return cloneExercise(archived);
     },
 
+    async restoreCustomExercise(id) {
+      const existing = customExercises.get(id);
+      if (!existing) throw new Error(`Custom Exercise not found: ${id}`);
+      existing.archivedAt = null;
+      return cloneExercise(existing);
+    },
+
     async listDeletedBuiltinExerciseIds() {
       return [...deletedBuiltinIds];
     },
@@ -363,6 +370,15 @@ export function createMemoryRepository(
       if (!deletedBuiltinIds.includes(trimmed)) {
         deletedBuiltinIds.push(trimmed);
       }
+    },
+
+    async restoreBuiltinExercise(exerciseId) {
+      const trimmed = exerciseId.trim();
+      if (!isBuiltinExerciseId(trimmed)) {
+        throw new Error(`Built-in Exercise not found: ${exerciseId}`);
+      }
+      const index = deletedBuiltinIds.indexOf(trimmed);
+      if (index !== -1) deletedBuiltinIds.splice(index, 1);
     },
 
     async getFavoriteExerciseIds() {

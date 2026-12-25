@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
@@ -19,6 +19,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import {
+  ArchiveRestore,
   CheckCircle2,
   ChevronRight,
   Download,
@@ -55,6 +56,7 @@ import {
   type Backup,
 } from '@/domain/backup';
 import type { ImportPlan } from '@/domain/csv-import';
+import { BUILTIN_EXERCISES } from '@/domain/exercises';
 import { formatElapsedDuration } from '@/domain/sessions';
 import type {
   AppSettings,
@@ -111,6 +113,7 @@ const SET_DELETE_OPTIONS: readonly { value: SetDeleteMode; label: string }[] = [
   { value: 'button', label: 'Button' },
 ];
 
+const BUILTIN_BY_ID = new Map(BUILTIN_EXERCISES.map((e) => [e.id, e]));
 const INSTALLED_VERSION = getInstalledVersion();
 const IS_ANDROID = Platform.OS === 'android';
 
@@ -336,7 +339,11 @@ export default function SettingsScreen() {
   const [preview, show] = useState<{ text: string; plan: ImportPlan } | null>(
     null
   );
+  const [deletedSheetOpen, setDeletedSheetOpen] = useState(false);
+  const [customExercises, setCustomExercises] = useState<Exercise[]>([]);
+  const [deletedBuiltinIds, setDeletedBuiltinIds] = useState<string[]>([]);
   const [routineCount, setRoutineCount] = useState<number | null>(null);
+  const [metaError, setMetaError] = useState<string | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [upToDateVersion, setUpToDateVersion] = useState<string | null>(null);
   const [updateManifest, setUpdateManifest] = useState<UpdateManifest | null>(
@@ -348,12 +355,19 @@ export default function SettingsScreen() {
 
   const loadAuxiliaryMeta = useCallback(async () => {
     try {
-      const [routines] = await Promise.all([
+      const [custom, deletedIds, routines] = await Promise.all([
+        repository.listCustomExercises({ includeArchived: true }),
+        repository.listDeletedBuiltinExerciseIds(),
         repository.listRoutines(),
       ]);
+      setCustomExercises(custom);
+      setDeletedBuiltinIds(deletedIds);
       setRoutineCount(routines.length);
-    } catch {
-      setRoutineCount(null);
+      setMetaError(null);
+    } catch (e) {
+      setMetaError(
+        e instanceof Error ? e.message : 'Unable to load exercise & routine info.'
+      );
     }
   }, [repository]);
 
@@ -473,6 +487,24 @@ export default function SettingsScreen() {
     updateLocalSettings(next);
   }
 
+  const deletedBuiltins = useMemo(
+    () =>
+      deletedBuiltinIds
+        .map((id) => BUILTIN_BY_ID.get(id))
+        .filter((ex): ex is Exercise => Boolean(ex))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [deletedBuiltinIds]
+  );
+
+  const archivedCustoms = useMemo(
+    () =>
+      customExercises
+        .filter((ex) => ex.archivedAt !== null)
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [customExercises]
+  );
+
+  const deletedExerciseCount = deletedBuiltins.length + archivedCustoms.length;
   const currentTotalSessions =
     completedSessions.length + (activeSession ? 1 : 0);
 
@@ -791,6 +823,29 @@ export default function SettingsScreen() {
               show({ text, plan: await repository.importCsv(text) });
             })
           }
+        />
+
+        <ActionRow
+          icon={
+            <ArchiveRestore
+              color={colors.inkSecondary}
+              size={17}
+              strokeWidth={1.9}
+            />
+          }
+          title="Deleted exercises"
+          description={
+            metaError
+              ? 'Unable to load · Tap to retry'
+              : deletedExerciseCount > 0
+                ? `${deletedExerciseCount} hidden · Restore to Exercises & pickers`
+                : 'No hidden or archived exercises'
+          }
+          disabled={busy}
+          onPress={() => {
+            if (metaError) void loadAuxiliaryMeta();
+            setDeletedSheetOpen(true);
+          }}
         />
 
         <ActionRow
@@ -1147,6 +1202,106 @@ export default function SettingsScreen() {
         </View>
       </Modal>
 
+      {deletedSheetOpen && (
+        <Sheet
+          title="Deleted Exercises"
+          close={() => setDeletedSheetOpen(false)}
+        >
+          {metaError ? (
+            <>
+              <Text accessibilityRole="alert" style={ui.error}>
+                {metaError}
+              </Text>
+              <Action
+                label="Retry"
+                disabled={busy}
+                onPress={() => void loadAuxiliaryMeta()}
+              />
+            </>
+          ) : deletedExerciseCount === 0 ? (
+            <Text style={ui.meta}>
+              No hidden built-in exercises or archived custom exercises.
+            </Text>
+          ) : (
+            <View style={styles.sheetList}>
+              {deletedBuiltins.map((ex, i) => (
+                <View
+                  key={ex.id}
+                  style={[styles.sheetItemRow, i > 0 && styles.hairlineTop]}
+                >
+                  <View style={styles.sheetItemInfo}>
+                    <Text style={styles.rowTitle} numberOfLines={1}>
+                      {ex.name}
+                    </Text>
+                    <Text style={styles.rowSub}>
+                      {ex.primaryMuscle} · Built-in
+                    </Text>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Restore ${ex.name}`}
+                    disabled={busy}
+                    hitSlop={{ top: 6, bottom: 6 }}
+                    onPress={() => {
+                      triggerLightHaptic(settings.hapticsEnabled);
+                      void run(async () => {
+                        await repository.restoreBuiltinExercise(ex.id);
+                        await loadAuxiliaryMeta();
+                      });
+                    }}
+                    style={({ pressed }) => [
+                      styles.smallButton,
+                      pressed && !busy && styles.smallButtonPressed,
+                      busy && styles.disabled,
+                    ]}
+                  >
+                    <Text style={styles.smallButtonLabel}>Restore</Text>
+                  </Pressable>
+                </View>
+              ))}
+              {archivedCustoms.map((ex, i) => (
+                <View
+                  key={ex.id}
+                  style={[
+                    styles.sheetItemRow,
+                    (i > 0 || deletedBuiltins.length > 0) && styles.hairlineTop,
+                  ]}
+                >
+                  <View style={styles.sheetItemInfo}>
+                    <Text style={styles.rowTitle} numberOfLines={1}>
+                      {ex.name}
+                    </Text>
+                    <Text style={styles.rowSub}>
+                      {ex.primaryMuscle} · Custom
+                    </Text>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Restore ${ex.name}`}
+                    disabled={busy}
+                    hitSlop={{ top: 6, bottom: 6 }}
+                    onPress={() => {
+                      triggerLightHaptic(settings.hapticsEnabled);
+                      void run(async () => {
+                        await repository.restoreCustomExercise(ex.id);
+                        await loadAuxiliaryMeta();
+                      });
+                    }}
+                    style={({ pressed }) => [
+                      styles.smallButton,
+                      pressed && !busy && styles.smallButtonPressed,
+                      busy && styles.disabled,
+                    ]}
+                  >
+                    <Text style={styles.smallButtonLabel}>Restore</Text>
+                  </Pressable>
+                </View>
+              ))}
+            </View>
+          )}
+        </Sheet>
+      )}
+
       {preview && plan && (
         <Sheet title="Review CSV Import" close={() => show(null)}>
           <View style={styles.importGrid}>
@@ -1383,6 +1538,23 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     minHeight: 34,
   },
+  smallButton: {
+    minHeight: 32,
+    paddingHorizontal: spacing.sm + 2,
+    borderRadius: radii.badge + 2,
+    backgroundColor: colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  smallButtonPressed: {
+    backgroundColor: colors.surfaceInteractive,
+  },
+  smallButtonLabel: {
+    ...typography.micro,
+    color: colors.inkPrimary,
+  },
   stepperCapsule: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1602,6 +1774,26 @@ const styles = StyleSheet.create({
     ...typography.bodyStrong,
     fontSize: 13,
     color: colors.inkPrimary,
+  },
+  sheetList: {
+    backgroundColor: colors.surfaceCard,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    borderRadius: radii.control,
+    paddingHorizontal: spacing.md,
+  },
+  sheetItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    minHeight: 52,
+    paddingVertical: spacing.sm,
+  },
+  sheetItemInfo: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
   },
   importGrid: {
     flexDirection: 'row',

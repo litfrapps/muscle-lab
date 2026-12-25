@@ -498,7 +498,7 @@ function repositoryContract(
       assert.deepEqual(await repository.getSettings(), defaultSettings);
     });
 
-    test('creates, reads, updates, and archives a custom exercise', async (context) => {
+    test('creates, reads, updates, archives and restores a custom exercise', async (context) => {
       const repository = createRepository(context);
       await repository.init();
       assert.deepEqual(await repository.listCustomExercises(), []);
@@ -544,9 +544,12 @@ function repositoryContract(
       assert.deepEqual(await repository.archiveCustomExercise(id), archived);
       assert.deepEqual(await repository.getCustomExercise(id), archived);
       assert.deepEqual(await repository.listCustomExercises(), [other]);
+      assert.deepEqual(await repository.restoreCustomExercise(id), updated);
+      assert.deepEqual(await repository.getCustomExercise(id), updated);
+      assert.deepEqual(new Set(await repository.listCustomExercises()), new Set([other, updated]));
     });
 
-    test('rejects updates and archives of missing exercises', async (context) => {
+    test('rejects updates, archives and restores of missing exercises', async (context) => {
       const repository = createRepository(context);
       await repository.init();
       const missingId = 'custom-missing';
@@ -559,13 +562,17 @@ function repositoryContract(
         repository.archiveCustomExercise(missingId),
         /not found.*custom-missing/i
       );
+      await assert.rejects(
+        repository.restoreCustomExercise(missingId),
+        /not found.*custom-missing/i
+      );
       assert.deepEqual(
         await repository.listCustomExercises({ includeArchived: true }),
         []
       );
     });
 
-    test('deletes built-in exercises idempotently and rejects unknown IDs', async (context) => {
+    test('deletes and restores built-in exercises idempotently and rejects unknown IDs', async (context) => {
       const repository = createRepository(context);
       await repository.init();
       assert.deepEqual(await repository.listDeletedBuiltinExerciseIds(), []);
@@ -578,9 +585,16 @@ function repositoryContract(
         ['flat-barbell-bench-press', 'pull-ups']
       );
 
+      await repository.restoreBuiltinExercise(' flat-barbell-bench-press ');
+      await repository.restoreBuiltinExercise('flat-barbell-bench-press');
+      assert.deepEqual(await repository.listDeletedBuiltinExerciseIds(), ['pull-ups']);
       for (const badId of ['', '   ', 'not-a-builtin']) {
         await assert.rejects(
           repository.deleteBuiltinExercise(badId),
+          /built-in exercise not found/i
+        );
+        await assert.rejects(
+          repository.restoreBuiltinExercise(badId),
           /built-in exercise not found/i
         );
       }
@@ -1081,6 +1095,18 @@ test('web preview includes three dated body measurements for comparison', async 
 });
 
 describe('SQLite database constraints and migrations', () => {
+  test('restoring a custom exercise records the restore time', async (context) => {
+    const { executor, repository } = sqliteFixture(context);
+    const { id } = await repository.createCustomExercise(customInput);
+    await repository.archiveCustomExercise(id);
+    context.mock.timers.enable({ apis: ['Date'], now: Date.parse(startedAt) });
+    await repository.restoreCustomExercise(id);
+    const row = await executor.getFirst<{ updated_at: string }>(
+      'SELECT updated_at FROM custom_exercises WHERE id = ?', [id]
+    );
+    assert.equal(row?.updated_at, startedAt);
+  });
+
   test('history and backup preserve entry and set order across 500-ID batches', async (context) => {
     const { executor, repository } = sqliteFixture(context);
     const rows = [
