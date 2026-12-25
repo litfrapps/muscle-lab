@@ -1,4 +1,8 @@
 import { validateBackup } from '../domain/backup.ts';
+import {
+  defaultAvailablePlates,
+  parseAvailablePlates,
+} from '../domain/plates.ts';
 import { convertWeight } from '../domain/progression.ts';
 import {
   validateBodyMeasurement,
@@ -59,6 +63,7 @@ interface SettingsRow {
   auto_start_rest_mode: AutoStartRestMode;
   measurement_unit: MeasurementUnit;
   last_backup_at: string | null;
+  available_plates_json: string | null;
 }
 
 interface CustomExerciseRow {
@@ -407,7 +412,8 @@ async function writeSettings(txn: SqlQueryExecutor, s: AppSettings) {
   await txn.run(
     `UPDATE settings SET preferred_unit=?, default_rest_seconds=?, sound_enabled=?,
       haptics_enabled=?, show_set_delete_button=?, keep_screen_awake=?,
-      auto_start_rest_mode=?, measurement_unit=?, last_backup_at=? WHERE id=1`,
+      auto_start_rest_mode=?, measurement_unit=?, last_backup_at=?,
+      available_plates_json=? WHERE id=1`,
     [
       s.preferredUnit,
       s.defaultRestSeconds,
@@ -418,6 +424,7 @@ async function writeSettings(txn: SqlQueryExecutor, s: AppSettings) {
       s.autoStartRestMode,
       s.measurementUnit,
       s.lastBackupAt,
+      JSON.stringify(s.availablePlates),
     ]
   );
 }
@@ -493,7 +500,10 @@ export function createSqliteRepository(
       'SELECT * FROM settings WHERE id = 1;'
     );
     if (!row) {
-      return { ...DEFAULT_SETTINGS };
+      return {
+        ...DEFAULT_SETTINGS,
+        availablePlates: defaultAvailablePlates(),
+      };
     }
     return {
       preferredUnit: row.preferred_unit,
@@ -505,6 +515,7 @@ export function createSqliteRepository(
       autoStartRestMode: row.auto_start_rest_mode,
       measurementUnit: row.measurement_unit,
       lastBackupAt: row.last_backup_at,
+      availablePlates: parseAvailablePlates(row.available_plates_json),
     };
   }
 

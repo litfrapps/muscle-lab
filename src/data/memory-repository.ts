@@ -1,4 +1,5 @@
 import { validateBackup } from '../domain/backup.ts';
+import { cloneAvailablePlates } from '../domain/plates.ts';
 import { convertWeight } from '../domain/progression.ts';
 import {
   validateBodyMeasurement,
@@ -58,6 +59,13 @@ function nextMemoryId(prefix: string): string {
   return `${prefix}-mem-${Date.now().toString(36)}-${memoryIdCounter.toString(36)}`;
 }
 
+function cloneSettings(s: AppSettings): AppSettings {
+  return {
+    ...s,
+    availablePlates: cloneAvailablePlates(s.availablePlates),
+  };
+}
+
 function cloneExercise(exercise: Exercise): Exercise {
   return {
     ...exercise,
@@ -114,10 +122,10 @@ export function createMemoryRepository(
   for (const [exerciseId, note] of Object.entries(seed.exerciseNotes ?? {})) {
     if (note.length > 0) exerciseNotes.set(exerciseId, note);
   }
-  let settings: AppSettings = {
+  let settings: AppSettings = cloneSettings({
     ...DEFAULT_SETTINGS,
     ...seed.settings,
-  };
+  });
   const customExercises = new Map<string, Exercise>();
   const customOrder: string[] = [];
 
@@ -183,7 +191,7 @@ export function createMemoryRepository(
         app: 'Muscle Lab',
         version: 2,
         exportedAt: new Date().toISOString(),
-        settings,
+        settings: cloneSettings(settings),
         customExercises: customOrder.map((id) => customExercises.get(id)),
         favoriteExerciseIds: favorites,
         deletedBuiltinExerciseIds: deletedBuiltinIds,
@@ -197,7 +205,7 @@ export function createMemoryRepository(
     },
     async restoreBackup(raw) {
       const data = validateBackup(raw);
-      settings = data.settings;
+      settings = cloneSettings(data.settings);
       timer = null;
       customExercises.clear();
       customOrder.length = 0;
@@ -243,7 +251,7 @@ export function createMemoryRepository(
       return plan;
     },
     async getSettings() {
-      return { ...settings };
+      return cloneSettings(settings);
     },
 
     async updateSettings(patch) {
@@ -271,8 +279,8 @@ export function createMemoryRepository(
           active.entries = convertedEntries;
         }
       }
-      settings = next;
-      return { ...settings };
+      settings = cloneSettings(next);
+      return cloneSettings(settings);
     },
 
     async listCustomExercises(options?: ListCustomExercisesOptions) {

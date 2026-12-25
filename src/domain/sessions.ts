@@ -1,5 +1,11 @@
 import { z } from 'zod';
 import {
+  cloneAvailablePlates,
+  defaultAvailablePlates,
+  normalizeAvailablePlatesForUnit,
+  type AvailablePlates,
+} from './plates.ts';
+import {
   AUTO_START_REST_MODES,
   SET_CATEGORIES,
   type AppSettings,
@@ -92,6 +98,26 @@ export function validateSettingsUpdate(
     throw new Error('Invalid last backup timestamp.');
   }
 
+  let availablePlates: AvailablePlates;
+  if (patch.availablePlates !== undefined) {
+    if (
+      !patch.availablePlates ||
+      typeof patch.availablePlates !== 'object' ||
+      !Array.isArray(patch.availablePlates.kg) ||
+      !Array.isArray(patch.availablePlates.lbs)
+    ) {
+      throw new Error('Invalid available plates configuration.');
+    }
+    availablePlates = {
+      kg: normalizeAvailablePlatesForUnit('kg', patch.availablePlates.kg),
+      lbs: normalizeAvailablePlatesForUnit('lbs', patch.availablePlates.lbs),
+    };
+  } else {
+    availablePlates = current.availablePlates
+      ? cloneAvailablePlates(current.availablePlates)
+      : defaultAvailablePlates();
+  }
+
   return {
     preferredUnit,
     keepScreenAwake,
@@ -102,6 +128,7 @@ export function validateSettingsUpdate(
     soundEnabled: patch.soundEnabled ?? current.soundEnabled,
     hapticsEnabled: patch.hapticsEnabled ?? current.hapticsEnabled,
     showSetDeleteButton: patch.showSetDeleteButton ?? current.showSetDeleteButton,
+    availablePlates,
   };
 }
 

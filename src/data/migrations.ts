@@ -232,6 +232,15 @@ CREATE TABLE routine_items(routine_id TEXT NOT NULL REFERENCES routines(id) ON D
       `);
     },
   },
+  {
+    version: 12,
+    name: 'available-plates',
+    async up(txn) {
+      await txn.exec(`
+        ALTER TABLE settings ADD COLUMN available_plates_json TEXT;
+      `);
+    },
+  },
 ];
 
 export async function runMigrations(executor: SqlExecutor): Promise<void> {

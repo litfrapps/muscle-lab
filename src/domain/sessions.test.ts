@@ -27,10 +27,12 @@ test('settings preserve independent units, rest modes and a nullable backup time
     keepScreenAwake: true,
     measurementUnit: 'in',
     lastBackupAt: '2026-12-25T08:00:00+08:00',
+    availablePlates: { kg: [20, 10, 5, 2.5], lbs: [45, 25, 10, 5] },
   } as const;
   for (const autoStartRestMode of AUTO_START_REST_MODES) {
     const next = validateSettingsUpdate(DEFAULT_SETTINGS, {
       ...patch,
+      availablePlates: { kg: [5, 20, 2.5, 10, 20], lbs: [5, 45, 10, 25] },
       autoStartRestMode,
     });
     assert.deepEqual(next, { ...DEFAULT_SETTINGS, ...patch, autoStartRestMode });
@@ -39,11 +41,14 @@ test('settings preserve independent units, rest modes and a nullable backup time
   }
 });
 
-test('settings reject invalid awake flags, modes, measurement units backup timestamps', () => {
+test('settings reject invalid awake flags, modes, measurement units, available plates and backup timestamps', () => {
   for (const patch of [
     { keepScreenAwake: 1 }, { keepScreenAwake: null },
     { autoStartRestMode: 'working' }, { autoStartRestMode: null },
     { measurementUnit: 'mm' }, { measurementUnit: null },
+    { availablePlates: null }, { availablePlates: { kg: [20] } },
+    { availablePlates: { kg: [33], lbs: [45] } },
+    { availablePlates: { kg: [20], lbs: [1.25] } },
     { lastBackupAt: 0 }, { lastBackupAt: 'invalid' }, { lastBackupAt: '12/25/2026' },
     { lastBackupAt: '2026-02-30T08:00:00Z' },
   ]) {

@@ -127,6 +127,7 @@ test('Native Backup defaults missing fields and validates settings, sessions and
     ...DEFAULT_SETTINGS,
     preferredUnit: 'lbs',
     showSetDeleteButton: true,
+    availablePlates: { kg: [20, 10, 5], lbs: [45, 25, 10] },
   };
   assert.deepEqual(validateBackup({ ...data, settings }).settings, settings);
   const {
@@ -172,6 +173,7 @@ test('Native Backup defaults missing fields and validates settings, sessions and
     { settings: { ...DEFAULT_SETTINGS, keepScreenAwake: 1 } },
     { settings: { ...DEFAULT_SETTINGS, autoStartRestMode: 'working' } },
     { settings: { ...DEFAULT_SETTINGS, measurementUnit: 'mm' } },
+    { settings: { ...DEFAULT_SETTINGS, availablePlates: { kg: [33], lbs: [45] } } },
     { settings: { ...DEFAULT_SETTINGS, lastBackupAt: 'yesterday' } },
     { settings: { ...DEFAULT_SETTINGS, defaultRestSeconds: 3601 } },
     {

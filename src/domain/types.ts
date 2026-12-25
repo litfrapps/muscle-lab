@@ -1,3 +1,5 @@
+import { defaultAvailablePlates, type AvailablePlates } from './plates.ts';
+
 export const MUSCLE_GROUPS = [
   'Chest',
   'Back',
@@ -32,6 +34,7 @@ export interface AppSettings {
   autoStartRestMode: AutoStartRestMode;
   measurementUnit: MeasurementUnit;
   lastBackupAt: string | null;
+  availablePlates: AvailablePlates;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -44,6 +47,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoStartRestMode: 'all',
   measurementUnit: 'cm',
   lastBackupAt: null,
+  availablePlates: defaultAvailablePlates(),
 };
 
 export interface Exercise {

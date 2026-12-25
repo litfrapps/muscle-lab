@@ -12,6 +12,11 @@ import {
   defaultLengthUnit,
   validateBodyMeasurement,
 } from './measurements.ts';
+import {
+  STANDARD_PLATES,
+  defaultAvailablePlates,
+  normalizeAvailablePlatesForUnit,
+} from './plates.ts';
 import { validateSetState } from './sessions.ts';
 
 const id = z.string().refine((v) => !!v.trim());
@@ -95,9 +100,25 @@ const schema = z.strictObject({
     autoStartRestMode: z.enum(AUTO_START_REST_MODES).default('all'),
     measurementUnit: z.enum(['cm', 'in']).optional(),
     lastBackupAt: date.nullable().default(null),
+    availablePlates: z
+      .strictObject({
+        kg: z.array(
+          z.number().refine((plate) => STANDARD_PLATES.kg.includes(plate))
+        ),
+        lbs: z.array(
+          z.number().refine((plate) => STANDARD_PLATES.lbs.includes(plate))
+        ),
+      })
+      .optional(),
   }).transform((settings) => ({
     ...settings,
     measurementUnit: settings.measurementUnit ?? defaultLengthUnit(settings.preferredUnit),
+    availablePlates: settings.availablePlates
+      ? {
+          kg: normalizeAvailablePlatesForUnit('kg', settings.availablePlates.kg),
+          lbs: normalizeAvailablePlatesForUnit('lbs', settings.availablePlates.lbs),
+        }
+      : defaultAvailablePlates(),
   })),
   favoriteExerciseIds: z.array(id),
   deletedBuiltinExerciseIds: z.array(id).default([]),

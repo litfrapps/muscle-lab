@@ -9,6 +9,24 @@
 
 **Verified.** `npm run type-check`, `npm run lint`, and `npm test` passed. Manual browser reload on `npm run web` remains for the user.
 
+## 2026-12-25 — Available plate toggles and impossible-load notices in Plate Calculator
+
+**User request.** Add toggles to the Plate Calculator so users can enable/disable which plate sizes are available in their gym (e.g., no 25 kg plates, or 15 kg plates currently in use) and show a clear note whenever the target weight cannot be made with the selected plates.
+
+**User preferences.**
+- Let users toggle individual standard plate sizes on/off per unit (`kg`/`lbs`) directly inside the Plate Calculator.
+- When an exact target weight is not possible with the enabled plates (or no plates are enabled), display a clear note explaining so instead of implying no plates are needed.
+
+**Implemented.**
+- **Domain math (`src/domain/plates.ts`):** Extended `calculatePlates` with an optional `availablePlates` list and switched to bounded exact DP (maximizing load at or below target, minimizing plate count, preferring heavier plates on ties) so disabling plates still finds exact matches on non-canonical plate subsets (e.g., `10 × 2` instead of getting stuck on `15 × 1`). Added `AvailablePlates`, `defaultAvailablePlates`, `cloneAvailablePlates`, `normalizeAvailablePlatesForUnit`, and `parseAvailablePlates`.
+- **Persistence & Backup (`src/domain/types.ts`, `src/domain/sessions.ts`, `src/domain/backup.ts`, `src/data/migrations.ts`, `src/data/sqlite-repository.ts`, `src/data/memory-repository.ts`):** Added `availablePlates` to `AppSettings` (SQLite migration 12 `available_plates_json` column, backward-compatible Native Backup v2 default to all standard plates, validated in `validateSettingsUpdate` and backup schema).
+- **UI (`src/components/CalculatorsModal.tsx`, `src/app/(tabs)/index.tsx`):** Added `AVAILABLE PLATES` toggle chips (`ui.selectedChip` when enabled, recessed muted strikethrough when disabled, 44 px minimum touch targets, contextual `Reset` link when customized), clear neutral-surface amber notes when no plates are enabled or an exact target isn't possible (labeling partial results `NEAREST UNDER TARGET (PER SIDE)`), and optimistic/serialized persistence wired through Home.
+- **Tests (`src/domain/plates.test.ts`, `src/domain/sessions.test.ts`, `src/domain/backup.test.ts`, `src/data/repository.contract.test.ts`):** Covered disabled plates, non-greedy exact combinations, impossible/empty-plate cases, normalization/parsing, settings validation, Native Backup round-trip/defaults, and SQLite/memory repository persistence.
+
+**Implementation choices.** Persisted `availablePlates` per unit inside `AppSettings` rather than ephemeral modal state so gym-specific equipment setups (like lacking 25 kg plates) survive app restarts and Native Backups; kept `calculatePlates` at or below target weight for safety and labeled partial loads explicitly as `"nearest under target"` after Codex diff review.
+
+**Verified.** `npm run type-check`, `npm run lint`, `npm test` (160/160), and `codex exec review --uncommitted` (in-scope P2 copy finding fixed) passed. Visual inspection on web and physical Android testing remain manual.
+
 ## 2026-12-25 — Compact Home with Quick Actions column, Routine Launcher, and Calculators modal
 
 **User request.** Bring over the compact stacked Quick Actions column look from `hypertrophy-lab` v1 with non-redundant Muscle Lab workflows, compact/clean up the Home screen using `/impeccable`, and split implementation/review with Codex.

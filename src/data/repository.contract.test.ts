@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, test, type TestContext } from 'node:test';
+import { defaultAvailablePlates } from '../domain/plates.ts';
 import type {
   AppSettings,
   CustomExerciseInput,
@@ -28,6 +29,7 @@ const defaultSettings: AppSettings = {
   autoStartRestMode: 'all',
   measurementUnit: 'cm',
   lastBackupAt: null,
+  availablePlates: defaultAvailablePlates(),
 };
 
 const customInput: CustomExerciseInput = {
@@ -430,14 +432,23 @@ function repositoryContract(
         autoStartRestMode: 'working_only',
         measurementUnit: 'in',
         lastBackupAt: startedAt,
+        availablePlates: { kg: [20, 10, 5, 2.5, 1.25], lbs: [45, 25, 10, 5] },
       } as const;
       const second = {
         ...first,
         ...preferences,
+        availablePlates: {
+          kg: [...preferences.availablePlates.kg],
+          lbs: [...preferences.availablePlates.lbs],
+        },
       };
       assert.deepEqual(
         await repository.updateSettings({
           ...preferences,
+          availablePlates: {
+            kg: [...preferences.availablePlates.kg],
+            lbs: [...preferences.availablePlates.lbs],
+          },
         }),
         second
       );
@@ -476,6 +487,15 @@ function repositoryContract(
         );
         assert.deepEqual(await repository.getSettings(), defaultSettings);
       }
+
+      await assert.rejects(
+        repository.updateSettings({
+          availablePlates: { kg: [99], lbs: [45] },
+          soundEnabled: false,
+        }),
+        /invalid kg plate/i
+      );
+      assert.deepEqual(await repository.getSettings(), defaultSettings);
     });
 
     test('creates, reads, updates, and archives a custom exercise', async (context) => {
