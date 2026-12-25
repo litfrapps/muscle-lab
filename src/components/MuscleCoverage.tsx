@@ -6,7 +6,11 @@ import { ChevronDown, ChevronUp, ScanFace, Target, X } from 'lucide-react-native
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import type { Exercise, MuscleGroup } from '@/domain/types';
 import {
-  COVERAGE_PERIODS, coverageSessions, muscleCoverage, type CoveragePeriod,
+  periodSessions,
+  type AnalyticsPeriod,
+} from '@/domain/analytics';
+import {
+  COVERAGE_PERIODS, muscleCoverage,
 } from '@/domain/volume';
 import { colors, fonts, radii, spacing, touchTargets, typography } from '@/theme/tokens';
 import { anatomy } from './anatomy';
@@ -20,14 +24,22 @@ const focusColors = {
 };
 const sets = (n: number) => n + (n === 1 ? ' set' : ' sets');
 
-export function MuscleCoverage({ catalog, now, close }: {
+export function MuscleCoverage({
+  catalog,
+  now,
+  close,
+  initialPeriod = 'Last 7 days',
+  periods = COVERAGE_PERIODS,
+}: {
   catalog: Map<string, Exercise>;
   now: Date;
   close: () => void;
+  initialPeriod?: AnalyticsPeriod;
+  periods?: readonly AnalyticsPeriod[];
 }) {
   const { completedSessions, settings } = useActiveSession();
   const unit = settings.preferredUnit;
-  const [period, setPeriod] = useState<CoveragePeriod>('Last 7 days');
+  const [period, setPeriod] = useState<AnalyticsPeriod>(initialPeriod);
   const [selected, select] = useState<MuscleGroup>();
   const [expanded, expand] = useState<MuscleGroup[]>([]);
   const { width, height, fontScale } = useWindowDimensions();
@@ -36,7 +48,7 @@ export function MuscleCoverage({ catalog, now, close }: {
   const rowStyle = [styles.row, { paddingHorizontal: inset, gap: compact ? 5 : spacing.sm }];
   const diagramHeight = Math.max(190, Math.min(300, height * 0.3));
   const { rows, workingSets, tonnage, unmapped } = useMemo(
-    () => muscleCoverage(coverageSessions(completedSessions, period, now), catalog, unit),
+    () => muscleCoverage(periodSessions(completedSessions, period, now), catalog, unit),
     [completedSessions, period, now, catalog, unit]
   );
   const current = rows.find(row => row.group === selected);
@@ -58,7 +70,7 @@ export function MuscleCoverage({ catalog, now, close }: {
             </Pressable>
           </View>
           <View style={styles.periods}>
-            {COVERAGE_PERIODS.map(option => (
+            {periods.map(option => (
               <Pressable key={option} accessibilityRole="tab"
                 accessibilityState={{ selected: period === option }}
                 style={[styles.tab, period === option && styles.active]}
