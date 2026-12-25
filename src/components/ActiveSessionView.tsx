@@ -1,4 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useIsFocused } from '@react-navigation/native';
+import {
+  activateKeepAwakeAsync,
+  deactivateKeepAwake,
+} from 'expo-keep-awake';
 import {
   Keyboard,
   KeyboardAvoidingView,
@@ -51,6 +56,7 @@ import {
 import { useChime } from '@/utils/useChime';
 
 const NOTE_SAVE_DEBOUNCE_MS = 300;
+const KEEP_AWAKE_TAG = 'muscle-lab-active-session';
 
 interface ActiveSessionViewProps {
   session: Session;
@@ -69,6 +75,7 @@ export function ActiveSessionView({
   exerciseById,
   onCreateExercise,
 }: ActiveSessionViewProps) {
+  const isFocused = useIsFocused();
   const chime = useChime();
   const { repository } = useRepository();
   const {
@@ -104,6 +111,25 @@ export function ActiveSessionView({
   const inFlightNotesRef = useRef(new Map<string, Promise<void>>());
   const sessionId = session.id;
   const sessionStartedAt = session.startedAt;
+
+  useEffect(() => {
+    if (!settings.keepScreenAwake || !isFocused) {
+      void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
+      return;
+    }
+    let cancelled = false;
+    void activateKeepAwakeAsync(KEEP_AWAKE_TAG)
+      .then(() => {
+        if (cancelled) {
+          void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
+    };
+  }, [isFocused, settings.keepScreenAwake]);
 
   useEffect(() => {
     const tick = () => setElapsedSeconds(getElapsedSeconds(sessionStartedAt));

@@ -30,6 +30,7 @@ import {
   Ruler,
   Scale,
   ShieldCheck,
+  Smartphone,
   Timer,
   Trash2,
   Vibrate,
@@ -574,6 +575,27 @@ export default function SettingsScreen() {
             })}
           </View>
         </View>
+
+        <PreferenceRow
+          icon={
+            <Smartphone
+              color={colors.inkSecondary}
+              size={16}
+              strokeWidth={1.9}
+            />
+          }
+          title="Keep screen awake"
+          control={
+            <SettingSwitch
+              value={settings.keepScreenAwake}
+              disabled={busy}
+              accessibilityLabel="Keep screen awake during Active Session"
+              onToggle={() =>
+                update({ keepScreenAwake: !settings.keepScreenAwake })
+              }
+            />
+          }
+        />
 
         <PreferenceRow
           icon={
