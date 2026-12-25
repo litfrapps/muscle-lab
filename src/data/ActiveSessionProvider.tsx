@@ -32,6 +32,9 @@ interface ActiveSessionContextValue {
   rest: ReturnType<typeof useRest>;
   loading: boolean;
   error: Error | null;
+  isSimulated: boolean;
+  loadSimulatedData: () => Promise<void>;
+  exitSimulatedData: () => Promise<void>;
   invalidateAfterRestore: () => void;
   updateLocalSettings: (next: AppSettings) => void;
   refreshBodyMeasurements: () => Promise<BodyMeasurementEntry[]>;
@@ -50,7 +53,15 @@ const ActiveSessionContext = createContext<ActiveSessionContextValue | null>(
 );
 
 export function ActiveSessionProvider({ children }: { children: ReactNode }) {
-  const { repository, ready, error: repoError, retry } = useRepository();
+  const {
+    repository,
+    ready,
+    error: repoError,
+    retry,
+    isSimulated,
+    enterSimulatedMode,
+    exitSimulatedMode,
+  } = useRepository();
   const [activeSession, setActiveSession] = useState<Session | null>(null);
   const [sessionRevision, setSessionRevision] = useState(0);
   const restoreRevisionRef = useRef(0);
@@ -62,7 +73,7 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
   >([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const rest = useRest(settings);
-  const { change } = rest;
+  const { change, resetForRepositorySwitch } = rest;
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<Error | null>(null);
   const startPromiseRef = useRef<Promise<Session> | null>(null);
@@ -195,6 +206,36 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
     setLastCompletedSession(null);
   }, []);
 
+  const loadSimulatedData = useCallback(async () => {
+    if (isSimulated) return;
+    if (activeSession) {
+      throw new Error(
+        'Finish or discard your Active Session before loading simulated data.'
+      );
+    }
+    await enterSimulatedMode();
+    setLastCompletedSession(null);
+    invalidateAfterRestore();
+  }, [
+    isSimulated,
+    activeSession,
+    enterSimulatedMode,
+    invalidateAfterRestore,
+  ]);
+
+  const exitSimulatedData = useCallback(async () => {
+    if (!isSimulated) return;
+    await resetForRepositorySwitch();
+    invalidateAfterRestore();
+    setLastCompletedSession(null);
+    exitSimulatedMode();
+  }, [
+    isSimulated,
+    resetForRepositorySwitch,
+    invalidateAfterRestore,
+    exitSimulatedMode,
+  ]);
+
   return (
     <ActiveSessionContext.Provider
       value={{
@@ -208,6 +249,9 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
         settings,
         loading: loading && !repoError,
         error: storageError,
+        isSimulated,
+        loadSimulatedData,
+        exitSimulatedData,
         invalidateAfterRestore,
         updateLocalSettings,
         refreshBodyMeasurements,

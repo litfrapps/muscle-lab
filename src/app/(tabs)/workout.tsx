@@ -23,7 +23,7 @@ import {
 } from '@/theme/tokens';
 
 export default function WorkoutScreen() {
-  const { repository, ready } = useRepository();
+  const { repository, ready, isSimulated } = useRepository();
   const {
     activeSession,
     sessionRevision,
@@ -112,7 +112,7 @@ export default function WorkoutScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top']}>
+    <SafeAreaView style={styles.safeArea} edges={isSimulated ? [] : ['top']}>
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.content}

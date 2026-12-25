@@ -11,7 +11,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -28,6 +28,8 @@ import {
   Download,
   FileSpreadsheet,
   FileUp,
+  FlaskConical,
+  LogOut,
   Minus,
   Play,
   Plus,
@@ -46,6 +48,7 @@ import {
 import {
   Action,
   AlertDialog,
+  ConfirmDialog,
   Sheet,
   ui,
 } from '@/components/Controls';
@@ -329,11 +332,15 @@ function ActionRow({
 }
 
 export default function SettingsScreen() {
+  const router = useRouter();
   const { repository } = useRepository();
   const {
     activeSession,
     settings,
     rest,
+    isSimulated,
+    loadSimulatedData,
+    exitSimulatedData,
     invalidateAfterRestore,
     updateLocalSettings,
     refreshActiveSession,
@@ -343,6 +350,7 @@ export default function SettingsScreen() {
   const [message, report] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmExitSim, setConfirmExitSim] = useState(false);
   const [backup, restore] = useState<Backup | null>(null);
   const [preRestoreExported, setPreRestoreExported] = useState(false);
   const [added, setAdded] = useState<Exercise[]>([]);
@@ -950,11 +958,13 @@ export default function SettingsScreen() {
           }
           title="Export Native Backup"
           description={
-            settings.lastBackupAt
-              ? `${IS_ANDROID ? 'Last shared' : 'Last exported'} ${formatShortDate(settings.lastBackupAt)}`
-              : 'Not exported yet · Full JSON snapshot'
+            isSimulated
+              ? 'Unavailable while exploring simulated data'
+              : settings.lastBackupAt
+                ? `${IS_ANDROID ? 'Last shared' : 'Last exported'} ${formatShortDate(settings.lastBackupAt)}`
+                : 'Not exported yet · Full JSON snapshot'
           }
-          disabled={busy}
+          disabled={busy || isSimulated}
           onPress={() => void run(exportNativeBackupSnapshot)}
         />
 
@@ -967,8 +977,12 @@ export default function SettingsScreen() {
             />
           }
           title="Export Sessions CSV"
-          description="Spreadsheet of completed workouts"
-          disabled={busy}
+          description={
+            isSimulated
+              ? 'Unavailable while exploring simulated data'
+              : 'Spreadsheet of completed workouts'
+          }
+          disabled={busy || isSimulated}
           onPress={() =>
             void run(() => saveText(csvExport(completedSessions), 'csv'))
           }
@@ -979,8 +993,12 @@ export default function SettingsScreen() {
             <Ruler color={colors.inkSecondary} size={17} strokeWidth={1.9} />
           }
           title="Export Measurements CSV"
-          description={`${bodyMeasurements.length} ${bodyMeasurements.length === 1 ? 'check-in' : 'check-ins'} · ${settings.preferredUnit} & ${settings.measurementUnit}`}
-          disabled={busy}
+          description={
+            isSimulated
+              ? 'Unavailable while exploring simulated data'
+              : `${bodyMeasurements.length} ${bodyMeasurements.length === 1 ? 'check-in' : 'check-ins'} · ${settings.preferredUnit} & ${settings.measurementUnit}`
+          }
+          disabled={busy || isSimulated}
           onPress={() =>
             void run(() =>
               saveText(
@@ -1001,8 +1019,12 @@ export default function SettingsScreen() {
             <FileUp color={colors.inkSecondary} size={17} strokeWidth={1.9} />
           }
           title="Import Workouts CSV"
-          description="Hevy, Strong, or Muscle Lab CSV"
-          disabled={busy}
+          description={
+            isSimulated
+              ? 'Unavailable while exploring simulated data'
+              : 'Hevy, Strong, or Muscle Lab CSV'
+          }
+          disabled={busy || isSimulated}
           onPress={() =>
             void run(async () => {
               const text = await pickText();
@@ -1036,13 +1058,71 @@ export default function SettingsScreen() {
         />
 
         <ActionRow
+          icon={
+            isSimulated ? (
+              <LogOut color={colors.warmupAmber} size={17} strokeWidth={1.9} />
+            ) : (
+              <FlaskConical
+                color={colors.inkSecondary}
+                size={17}
+                strokeWidth={1.9}
+              />
+            )
+          }
+          title={isSimulated ? 'Exit Simulated Data' : 'Load Simulated Data'}
+          description={
+            isSimulated
+              ? 'Discard sample changes and return to your logs'
+              : activeSession
+                ? 'Finish or discard Active Session first'
+                : 'Explore all features with 12 weeks of sample logs'
+          }
+          disabled={busy}
+          onPress={() => {
+            if (isSimulated) {
+              if (activeSession) {
+                triggerWarningHaptic(settings.hapticsEnabled);
+                setConfirmExitSim(true);
+                return;
+              }
+              void run(async () => {
+                triggerLightHaptic(settings.hapticsEnabled);
+                await exitSimulatedData();
+                report('Returned to your data.');
+              });
+              return;
+            }
+            if (activeSession) {
+              triggerWarningHaptic(settings.hapticsEnabled);
+              setErrorMessage(
+                'Finish or discard your Active Session before loading simulated data.'
+              );
+              return;
+            }
+            void run(async () => {
+              triggerLightHaptic(settings.hapticsEnabled);
+              await loadSimulatedData();
+              if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace('/');
+              }
+            });
+          }}
+        />
+
+        <ActionRow
           danger
           icon={
             <RotateCcw color={colors.danger} size={17} strokeWidth={1.9} />
           }
           title="Restore Native Backup"
-          description="Replace all device data from a JSON backup"
-          disabled={busy}
+          description={
+            isSimulated
+              ? 'Unavailable while exploring simulated data'
+              : 'Replace all device data from a JSON backup'
+          }
+          disabled={busy || isSimulated}
           onPress={() =>
             void run(async () => {
               const text = await pickText();
@@ -1109,8 +1189,9 @@ export default function SettingsScreen() {
           {completedSessions.length}{' '}
           {completedSessions.length === 1 ? 'session' : 'sessions'} ·{' '}
           {bodyMeasurements.length}{' '}
-          {bodyMeasurements.length === 1 ? 'check-in' : 'check-ins'} · Local-only
-          · v{INSTALLED_VERSION.version}
+          {bodyMeasurements.length === 1 ? 'check-in' : 'check-ins'} ·{' '}
+          {isSimulated ? 'Simulated data' : 'Local-only'} · v
+          {INSTALLED_VERSION.version}
         </Text>
       </View>
 
@@ -1656,6 +1737,24 @@ export default function SettingsScreen() {
           </View>
         </Sheet>
       )}
+
+      <ConfirmDialog
+        visible={confirmExitSim}
+        title="Exit simulated data?"
+        message="Your simulated Active Session will be discarded and your real logs will be restored."
+        confirmLabel="Exit"
+        cancelLabel="Keep exploring"
+        disabled={busy}
+        onCancel={() => setConfirmExitSim(false)}
+        onConfirm={() => {
+          void run(async () => {
+            triggerLightHaptic(settings.hapticsEnabled);
+            await exitSimulatedData();
+            setConfirmExitSim(false);
+            report('Returned to your data.');
+          });
+        }}
+      />
 
       <AlertDialog
         visible={errorMessage !== null}

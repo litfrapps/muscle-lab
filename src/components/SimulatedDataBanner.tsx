@@ -1,0 +1,155 @@
+import { useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FlaskConical, LogOut } from 'lucide-react-native';
+import { ConfirmDialog } from '@/components/Controls';
+import { useActiveSession } from '@/data/ActiveSessionProvider';
+import { colors, radii, spacing, typography } from '@/theme/tokens';
+import { triggerLightHaptic, triggerWarningHaptic } from '@/utils/haptics';
+
+export function SimulatedDataBanner() {
+  const insets = useSafeAreaInsets();
+  const { isSimulated, activeSession, settings, exitSimulatedData } =
+    useActiveSession();
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [exiting, setExiting] = useState(false);
+
+  if (!isSimulated) return null;
+
+  async function performExit() {
+    if (exiting) return;
+    setExiting(true);
+    try {
+      triggerLightHaptic(settings.hapticsEnabled);
+      await exitSimulatedData();
+      setConfirmOpen(false);
+    } finally {
+      setExiting(false);
+    }
+  }
+
+  function handleExitPress() {
+    if (exiting) return;
+    if (activeSession) {
+      triggerWarningHaptic(settings.hapticsEnabled);
+      setConfirmOpen(true);
+      return;
+    }
+    void performExit();
+  }
+
+  return (
+    <>
+      <View
+        accessibilityRole="header"
+        style={[styles.outer, { paddingTop: insets.top }]}
+      >
+        <View style={styles.inner}>
+          <View style={styles.left}>
+            <FlaskConical
+              color={colors.warmupAmber}
+              size={15}
+              strokeWidth={2.2}
+            />
+            <Text style={styles.badgeText} numberOfLines={1}>
+              SIMULATED DATA
+            </Text>
+            <Text style={styles.subText} numberOfLines={1}>
+              · Real logs safe
+            </Text>
+          </View>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Exit simulated data and return to your logs"
+            disabled={exiting}
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            onPress={handleExitPress}
+            style={({ pressed }) => [
+              styles.exitButton,
+              pressed && !exiting && styles.exitButtonPressed,
+              exiting && styles.disabled,
+            ]}
+          >
+            <LogOut color={colors.inkPrimary} size={13} strokeWidth={2.2} />
+            <Text style={styles.exitLabel}>
+              {exiting ? 'Exiting…' : 'Exit'}
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+
+      <ConfirmDialog
+        visible={confirmOpen}
+        title="Exit simulated data?"
+        message="Your simulated Active Session will be discarded and your real logs will be restored."
+        confirmLabel="Exit"
+        cancelLabel="Keep exploring"
+        disabled={exiting}
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={() => void performExit()}
+      />
+    </>
+  );
+}
+
+const styles = StyleSheet.create({
+  outer: {
+    backgroundColor: colors.surfaceElevated,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderStrong,
+  },
+  inner: {
+    maxWidth: 720,
+    width: '100%',
+    alignSelf: 'center',
+    minHeight: 42,
+    paddingHorizontal: spacing.screen,
+    paddingVertical: spacing.xs,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  left: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  badgeText: {
+    ...typography.micro,
+    color: colors.inkPrimary,
+    letterSpacing: 0.6,
+    flexShrink: 0,
+  },
+  subText: {
+    ...typography.meta,
+    color: colors.inkSecondary,
+    flexShrink: 1,
+  },
+  exitButton: {
+    minHeight: 32,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surfaceInteractive,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    flexShrink: 0,
+  },
+  exitButtonPressed: {
+    backgroundColor: colors.surfaceCard,
+  },
+  exitLabel: {
+    ...typography.micro,
+    color: colors.inkPrimary,
+  },
+  disabled: {
+    opacity: 0.45,
+  },
+});

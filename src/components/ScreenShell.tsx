@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Polygon } from 'react-native-svg';
+import { useRepository } from '@/data/RepositoryProvider';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
 
 interface ScreenShellProps {
@@ -19,11 +20,12 @@ export function ScreenShell({
   headerRight,
   children,
 }: ScreenShellProps) {
+  const { isSimulated } = useRepository();
   const showHeader = Boolean(title || subtitle || headerLeft || headerRight);
   return (
     <SafeAreaView
       style={styles.safeArea}
-      edges={showHeader ? ['top'] : []}
+      edges={showHeader && !isSimulated ? ['top'] : []}
     >
       <ScrollView
         style={styles.scroll}

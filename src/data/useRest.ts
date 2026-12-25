@@ -19,11 +19,14 @@ export function useRest(settings: AppSettings) {
   const [message, setMessage] = useState('');
   const current = useRef<RestTimer | null>(null);
   const chime = useChime();
+  const reloadReqIdRef = useRef(0);
   const reload = useCallback(async () => {
+    const reqId = ++reloadReqIdRef.current;
     const [saved, prefs] = await Promise.all([
       repository.getRestTimer(),
       repository.restDurations(),
     ]);
+    if (reqId !== reloadReqIdRef.current) return;
     current.current = saved;
     setTimer(saved);
     setDurations(prefs);
@@ -34,6 +37,17 @@ export function useRest(settings: AppSettings) {
         .then(reload)
         .catch(() => setMessage('Unable to load Rest Timer.'));
   }, [ready, reload]);
+
+  const resetForRepositorySwitch = useCallback(async () => {
+    reloadReqIdRef.current += 1;
+    const old = current.current;
+    current.current = null;
+    setTimer(null);
+    setMessage('');
+    if (old) {
+      await cancelAlert(old);
+    }
+  }, []);
 
   const change = useCallback(
     async (action: RestAction) => {
@@ -107,6 +121,7 @@ export function useRest(settings: AppSettings) {
     durations,
     change,
     reload,
+    resetForRepositorySwitch,
     clearDuration,
     clearAllDurations,
     message,

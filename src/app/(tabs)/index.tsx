@@ -264,6 +264,8 @@ export default function HomeScreen() {
     completedSessions,
     bodyMeasurements,
     settings,
+    isSimulated,
+    loadSimulatedData,
     startEmptySession,
     setActiveSession,
     dismissLastCompleted,
@@ -280,7 +282,11 @@ export default function HomeScreen() {
     null
   );
   const [startingEmpty, setStartingEmpty] = useState(false);
-  const [startError, setStartError] = useState<string | null>(null);
+  const [loadingSimulated, setLoadingSimulated] = useState(false);
+  const [actionAlert, setActionAlert] = useState<{
+    title: string;
+    message: string;
+  } | null>(null);
   const [prsModalOpen, setPrsModalOpen] = useState(false);
   const routineReqIdRef = useRef(0);
 
@@ -416,11 +422,42 @@ export default function HomeScreen() {
       router.push('/workout');
     } catch (err) {
       triggerWarningHaptic(settings.hapticsEnabled);
-      setStartError(
-        err instanceof Error ? err.message : 'Unable to start Active Session.'
-      );
+      setActionAlert({
+        title: 'Unable to Start Workout',
+        message:
+          err instanceof Error ? err.message : 'Unable to start Active Session.',
+      });
     } finally {
       setStartingEmpty(false);
+    }
+  }
+
+  async function handleLoadSimulatedData() {
+    if (loadingSimulated || isSimulated) return;
+    if (activeSession) {
+      triggerWarningHaptic(settings.hapticsEnabled);
+      setActionAlert({
+        title: 'Active Session in Progress',
+        message:
+          'Finish or discard your Active Session before loading simulated data.',
+      });
+      return;
+    }
+    setLoadingSimulated(true);
+    try {
+      triggerLightHaptic(settings.hapticsEnabled);
+      await loadSimulatedData();
+    } catch (err) {
+      triggerWarningHaptic(settings.hapticsEnabled);
+      setActionAlert({
+        title: "Couldn't Load Simulated Data",
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unable to load simulated data.',
+      });
+    } finally {
+      setLoadingSimulated(false);
     }
   }
 
@@ -649,9 +686,20 @@ export default function HomeScreen() {
           <SectionRail title="Your first workout" />
           <SurfaceCard>
             <Text style={ui.body}>
-              {workoutLabel} above or bring your history over through CSV
-              Import.
+              {workoutLabel} above, bring your history over through CSV Import,
+              or preview the app with 12 weeks of simulated data.
             </Text>
+            {!isSimulated ? (
+              <Action
+                label={
+                  loadingSimulated
+                    ? 'Loading Simulated Data…'
+                    : 'Load Simulated Data'
+                }
+                disabled={loadingSimulated}
+                onPress={() => void handleLoadSimulatedData()}
+              />
+            ) : null}
             <Action
               label="Open Settings for CSV Import"
               onPress={() => router.push('/settings')}
@@ -794,10 +842,10 @@ export default function HomeScreen() {
       )}
 
       <AlertDialog
-        visible={Boolean(startError)}
-        title="Unable to Start Workout"
-        message={startError ?? ''}
-        onDismiss={() => setStartError(null)}
+        visible={actionAlert !== null}
+        title={actionAlert?.title ?? ''}
+        message={actionAlert?.message ?? ''}
+        onDismiss={() => setActionAlert(null)}
       />
     </ScreenShell>
   );

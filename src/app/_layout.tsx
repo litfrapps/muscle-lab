@@ -9,6 +9,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
 import { appFontAssets } from '@/theme/fonts';
 import { colors, typography } from '@/theme/tokens';
+import { SimulatedDataBanner } from '@/components/SimulatedDataBanner';
 import { ActiveSessionProvider } from '@/data/ActiveSessionProvider';
 import { RepositoryProvider } from '@/data/RepositoryProvider';
 
@@ -47,6 +48,7 @@ export default function RootLayout() {
           <ActiveSessionProvider>
             <ThemeProvider value={navigationTheme}>
               <StatusBar style="light" />
+              <SimulatedDataBanner />
               <Stack
                 screenOptions={{
                   headerShown: false,

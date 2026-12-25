@@ -80,7 +80,7 @@ const LOAD_SPLITS = [
 
 export default function CalculatorsScreen() {
   const router = useRouter();
-  const { repository } = useRepository();
+  const { repository, isSimulated } = useRepository();
   const { settings, updateLocalSettings } = useActiveSession();
 
   const preferredUnit = settings.preferredUnit;
@@ -448,7 +448,10 @@ export default function CalculatorsScreen() {
   }, []);
 
   return (
-    <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
+    <SafeAreaView
+      edges={isSimulated ? ['bottom'] : ['top', 'bottom']}
+      style={styles.screen}
+    >
       {/* Compact Header matching Thumb-Zone Bumper Dock */}
       <View style={styles.topBar}>
         <View style={styles.topLeft}>

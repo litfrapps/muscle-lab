@@ -44,7 +44,7 @@ import {
 import { triggerWarningHaptic } from '@/utils/haptics';
 
 export default function ExercisesScreen() {
-  const { repository, ready } = useRepository();
+  const { repository, ready, isSimulated } = useRepository();
   const { settings } = useActiveSession();
 
   const [customExercises, setCustomExercises] = useState<Exercise[]>([]);
@@ -337,7 +337,7 @@ export default function ExercisesScreen() {
   );
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top']}>
+    <SafeAreaView style={styles.safeArea} edges={isSimulated ? [] : ['top']}>
       <View style={styles.container}>
         <View style={styles.header}>
           <View style={styles.headerText}>

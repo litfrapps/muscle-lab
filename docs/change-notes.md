@@ -1,5 +1,27 @@
 # Muscle Lab change notes
 
+## 2026-12-25 — Load Simulated Data sandbox mode
+
+**User request.** Add a "Load simulated data" option in Settings so anyone can explore all Muscle Lab features, then cleanly exit back to their real logs (if any).
+
+**User preferences.**
+- Use a pure in-memory sandbox so real SQLite data is never touched and simulated edits vanish cleanly on exit or app restart.
+- Show a persistent slim top banner (`SIMULATED DATA · Exit`) across all screens plus an Exit action in Settings.
+- Allow entering from Settings (under `Data & backup`) and from Home's empty-state card when 0 sessions are logged.
+- Load a rich 12-week dataset anchored to today (50+ sessions, 4 routines, PRs, all set types, notes, custom/deleted exercises, custom rest times, 14 body check-ins, all overload radar bands & rep brackets).
+- Block entering simulated mode while a real Active Session is in progress.
+- Inherit current user settings (`kg`/`lbs`, `cm`/`in`, etc.) and disable Backup/Restore/CSV Export/Import actions in Settings while exploring simulated data so fake and real data never mix.
+- Use `"Load Simulated Data"` / `"Exit"` labels; exit immediately on tap unless a simulated Active Session is running (confirm before discarding it).
+
+**Implemented.**
+- **Pure simulated dataset generator (`src/domain/simulated-data.ts`, `src/domain/simulated-data.test.ts`):** Built `createSimulatedBackup(baseSettings, now)` generating a schema-validated Native Backup v2 payload anchored to today's local calendar week (including early Monday morning handling), covering 12 active weeks / 12-week streak, 4 routines, 49–52 sessions across all 12 muscle groups, all 4 set categories, recent PRs, all 5 bench rep brackets, all 3 overload radar bands (progressing, plateau, declining), 1 active + 1 archived custom exercise, 1 deleted built-in exercise, 5 favorites, 5 exercise notes, 3 custom rest timers, and 14 weekly body measurements with left/right/even bilateral symmetry, respecting inherited `kg`/`lbs` and `cm`/`in` preferences.
+- **Repository & session sandbox swap (`src/data/RepositoryProvider.tsx`, `src/data/ActiveSessionProvider.tsx`, `src/data/useRest.ts`):** Added `isSimulated`, `enterSimulatedMode`, and `exitSimulatedMode` to `RepositoryProvider` (swapping the active `MuscleLabRepository` to a fresh in-memory repository without mutating real storage and rejecting entry if a real Active Session exists), added `resetForRepositorySwitch` to `useRest` (canceling simulated OS rest alerts and guarding stale reloads), and exposed `isSimulated`, `loadSimulatedData`, and `exitSimulatedData` on `ActiveSessionProvider` (invalidating `ActiveSessionView` unmount note flushes before exiting).
+- **Persistent banner & UI triggers (`src/components/SimulatedDataBanner.tsx`, `src/app/_layout.tsx`, `src/components/ScreenShell.tsx`, `src/app/(tabs)/workout.tsx`, `src/app/(tabs)/exercises.tsx`, `src/components/ActiveSessionView.tsx`, `src/app/calculators.tsx`, `src/app/settings.tsx`, `src/app/(tabs)/index.tsx`, `DESIGN.md`):** Rendered the slim neutral `SIMULATED DATA · Real logs safe · Exit` top banner above the root stack (adjusting top `SafeAreaView` edges on full-screen views to avoid double status-bar padding), added `Load Simulated Data` / `Exit Simulated Data` to Settings `Data & backup` (disabling export/import/restore rows and labeling the footer `Simulated data` while active), and added a `Load Simulated Data` button to Home's empty-state card.
+
+**Implementation choices.** Swapped the `MuscleLabRepository` instance at the `RepositoryProvider` boundary rather than storing a demo flag or temporary tables inside SQLite so real user logs remain provably untouched even across crashes or force-quits; read fresh settings and active-session state directly from the real repository before entering simulated mode to avoid stale React closure races.
+
+**Verified.** `npm run type-check`, `npm run lint`, and `npm test` (163/163) passed. Pending: Codex diff review (stopped early at the user's request before it finished), visual check on `npm run web`, and checking status-bar/banner spacing on a physical Android device.
+
 ## 2026-12-25 — Fix React web warning on `SectionRail` SVG accessibility props
 
 **User request.** Fix the React DOM console error reporting unrecognized `importantForAccessibility` on `<svg>` rendered by `SectionRail` on web.

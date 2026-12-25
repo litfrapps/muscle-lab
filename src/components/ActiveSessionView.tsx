@@ -78,7 +78,7 @@ export function ActiveSessionView({
 }: ActiveSessionViewProps) {
   const isFocused = useIsFocused();
   const chime = useChime();
-  const { repository } = useRepository();
+  const { repository, isSimulated } = useRepository();
   const {
     rest,
     settings,
@@ -637,7 +637,7 @@ export function ActiveSessionView({
   }
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top']}>
+    <SafeAreaView style={styles.safeArea} edges={isSimulated ? [] : ['top']}>
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
