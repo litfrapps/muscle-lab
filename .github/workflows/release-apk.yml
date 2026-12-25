@@ -97,4 +97,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v$APK_VERSION" muscle-lab.apk --target "$GITHUB_SHA" --title "Muscle Lab v$APK_VERSION" --notes-file notes.md
+          set -euo pipefail
+          tag="v$APK_VERSION"
+          if ref_line=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '[.object.type, .object.sha] | join(" ")' 2>ref.err); then
+            read -r obj_type obj_sha <<< "$ref_line"
+            tag_sha="$obj_sha"
+            if [ "$obj_type" = "tag" ]; then
+              tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$obj_sha" --jq '.object.sha')
+            fi
+            if [ "$tag_sha" != "$GITHUB_SHA" ]; then
+              echo "Existing tag $tag points to $tag_sha, not $GITHUB_SHA" >&2
+              exit 1
+            fi
+          elif ! grep -q "HTTP 404" ref.err; then
+            cat ref.err >&2
+            exit 1
+          fi
+          gh release create "$tag" muscle-lab.apk --target "$GITHUB_SHA" --title "Muscle Lab $tag" --notes-file notes.md
