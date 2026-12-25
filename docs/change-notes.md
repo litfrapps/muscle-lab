@@ -1,5 +1,14 @@
 # Muscle Lab change notes
 
+## 2026-12-25 — Fix React web warning on `SectionRail` SVG accessibility props
+
+**User request.** Fix the React DOM console error reporting unrecognized `importantForAccessibility` on `<svg>` rendered by `SectionRail` on web.
+
+**Implemented.**
+- Updated `SectionRail` in `src/components/ScreenShell.tsx` to wrap the decorative hairline and `<Svg>` slashes inside a single `<View>` carrying `aria-hidden`, `accessibilityElementsHidden`, and `importantForAccessibility="no-hide-descendants"`, removing the React Native-only accessibility props from `<Svg>` (where `react-native-svg`'s `WebShape` forwarded them raw to DOM `<svg>`). Audited all other `<Svg>` components across `src/` and confirmed none pass RN-only accessibility props directly.
+
+**Verified.** `npm run type-check`, `npm run lint`, and `npm test` passed. Manual browser reload on `npm run web` remains for the user.
+
 ## 2026-12-25 — Hamburger menu button and Impeccable Settings redesign
 
 **User request.** Change Home's Settings button into a hamburger icon and use `/impeccable` to upgrade the bare Settings screen UI/UX.

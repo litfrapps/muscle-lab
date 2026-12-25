@@ -25,9 +25,8 @@ import {
   Text,
   View,
 } from 'react-native';
-import Svg, { Polygon } from 'react-native-svg';
-import { ChevronRight, Play, Settings, Timer, X } from 'lucide-react-native';
-import { ScreenShell, SurfaceCard } from '@/components/ScreenShell';
+import { ChevronRight, Play, Menu, Timer, X } from 'lucide-react-native';
+import { ScreenShell, SectionRail, SurfaceCard } from '@/components/ScreenShell';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import {
   colors,
@@ -40,37 +39,6 @@ import {
 
 const logoMark = require('../../../assets/muscle_lab_logo_transparent.png');
 
-function SectionRail({ title }: { title: string }) {
-  return (
-    <View style={styles.sectionRail}>
-      <Text accessibilityRole="header" style={styles.sectionRailTitle}>
-        {title}
-      </Text>
-      <View
-        style={styles.railLine}
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-      >
-        <View style={styles.railLineBase} />
-        <View style={styles.railLineCrimson} />
-      </View>
-      <Svg
-        width={17}
-        height={11}
-        viewBox="0 0 17 11"
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-      >
-        <Polygon points="2.5,0 5.5,0 3,11 0,11" fill={colors.crimsonPrimary} />
-        <Polygon points="8,0 11,0 8.5,11 5.5,11" fill={colors.crimsonPrimary} />
-        <Polygon
-          points="13.5,0 16.5,0 14,11 11,11"
-          fill={colors.crimsonPrimary}
-        />
-      </Svg>
-    </View>
-  );
-}
 
 function WeeklyStat({
   label,
@@ -278,14 +246,14 @@ export default function HomeScreen() {
       headerRight={
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Open Settings"
+          accessibilityLabel="Open menu and settings"
           onPress={() => router.push('/settings')}
           style={({ pressed }) => [
             styles.iconButton,
             pressed && styles.iconButtonPressed,
           ]}
         >
-          <Settings color={colors.inkPrimary} size={20} strokeWidth={2} />
+          <Menu color={colors.inkPrimary} size={20} strokeWidth={2} />
         </Pressable>
       }
     >
@@ -514,33 +482,6 @@ const styles = StyleSheet.create({
   primaryCtaText: {
     ...typography.ctaLabel,
     color: colors.obsidianGround,
-  },
-  sectionRail: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    marginBottom: -spacing.sm,
-  },
-  sectionRailTitle: {
-    ...typography.sectionHeader,
-    fontVariant: ['tabular-nums'],
-    color: colors.inkPrimary,
-  },
-  railLine: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    height: 1,
-  },
-  railLineBase: {
-    flex: 1,
-    height: 1,
-    backgroundColor: colors.borderStrong,
-  },
-  railLineCrimson: {
-    width: 28,
-    height: 1,
-    backgroundColor: colors.crimsonPrimary,
   },
   statRow: {
     flexDirection: 'row',
