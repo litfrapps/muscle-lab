@@ -21,7 +21,12 @@ import {
   validateCustomExerciseInput,
 } from '../domain/exercises.ts';
 import {
+  computeSessionDurationSeconds,
+  mergeSetPatch,
   normalizeSessionName,
+  validateAddExerciseEntryInput,
+  validateIsoTimestamp,
+  validateReorderEntryIds,
   validateSetState,
   validateSettingsUpdate,
   validateWeightUnit,
@@ -49,6 +54,7 @@ import { insertCustomExercise, runMigrations } from './migrations.ts';
 import type {
   ListCustomExercisesOptions,
   MuscleLabRepository,
+  SqlBindValue,
   SqlExecutor,
   SqlQueryExecutor,
 } from './types.ts';
@@ -381,6 +387,26 @@ async function importContext(query: SqlQueryExecutor) {
   };
 }
 
+async function insertBatch(
+  txn: SqlQueryExecutor,
+  table: string,
+  rows: readonly (readonly SqlBindValue[])[]
+) {
+  if (!rows.length) return;
+  const cols = rows[0].length;
+  const placeholders = `(${Array(cols).fill('?').join(',')})`;
+  const chunkSize = Math.max(1, Math.floor(800 / cols));
+  for (let i = 0; i < rows.length; i += chunkSize) {
+    const slice = rows.slice(i, i + chunkSize);
+    const values = Array(slice.length).fill(placeholders).join(',');
+    const params: SqlBindValue[] = [];
+    for (const row of slice) {
+      for (const value of row) params.push(value);
+    }
+    await txn.run(`INSERT INTO ${table} VALUES ${values}`, params);
+  }
+}
+
 async function insertData(
   txn: SqlQueryExecutor,
   data: Omit<import('../domain/csv-import.ts').ImportPlan, 'duplicates'> & {
@@ -388,13 +414,29 @@ async function insertData(
   }
 ) {
   const now = Date.now();
-  for (const [i, e] of data.customExercises.entries()) {
-    const created = new Date(now - i).toISOString();
-    await insertCustomExercise(txn, e, created);
-  }
+  await insertBatch(
+    txn,
+    'custom_exercises',
+    data.customExercises.map((e, i) => {
+      const created = new Date(now - i).toISOString();
+      return [
+        e.id,
+        e.name,
+        e.primaryMuscle,
+        JSON.stringify(e.secondaryMuscles),
+        e.equipment,
+        Number(e.isBodyweight),
+        created,
+        created,
+        e.archivedAt,
+      ];
+    })
+  );
   for (const r of data.routines ?? []) await writeRoutine(txn, r);
-  for (const s of data.sessions) {
-    await txn.run('INSERT INTO sessions VALUES(?,?,?,?,?,?,?)', [
+  await insertBatch(
+    txn,
+    'sessions',
+    data.sessions.map((s) => [
       s.id,
       s.status,
       s.startedAt,
@@ -402,11 +444,13 @@ async function insertData(
       s.durationSeconds,
       s.note,
       s.routineName,
-    ]);
-    await insertEntries(txn, s.entries);
-  }
-  for (const key of data.importKeys)
-    await txn.run('INSERT INTO import_keys VALUES(?,?)', key);
+    ])
+  );
+  await insertEntries(
+    txn,
+    data.sessions.flatMap((s) => s.entries)
+  );
+  await insertBatch(txn, 'import_keys', data.importKeys);
 }
 async function writeSettings(txn: SqlQueryExecutor, s: AppSettings) {
   await txn.run(
@@ -435,14 +479,17 @@ async function writeRoutine(txn: SqlQueryExecutor, r: Routine) {
     [r.id, r.name]
   );
   await txn.run('DELETE FROM routine_items WHERE routine_id=?', [r.id]);
-  for (const [i, item] of r.items.entries())
-    await txn.run('INSERT INTO routine_items VALUES(?,?,?,?,?)', [
+  await insertBatch(
+    txn,
+    'routine_items',
+    r.items.map((item, i) => [
       r.id,
       i,
       item.exerciseId,
       item.exerciseName,
       item.target,
-    ]);
+    ])
+  );
 }
 
 async function removeEntries(txn: SqlQueryExecutor, id: string) {
@@ -454,8 +501,10 @@ async function removeEntries(txn: SqlQueryExecutor, id: string) {
 }
 
 async function insertEntries(txn: SqlQueryExecutor, entries: ExerciseEntry[]) {
-  for (const e of entries) {
-    await txn.run('INSERT INTO exercise_entries VALUES(?,?,?,?,?,?,?,?)', [
+  await insertBatch(
+    txn,
+    'exercise_entries',
+    entries.map((e) => [
       e.id,
       e.sessionId,
       e.exerciseId,
@@ -464,9 +513,12 @@ async function insertEntries(txn: SqlQueryExecutor, entries: ExerciseEntry[]) {
       e.entryOrder,
       e.sourceLogId ?? null,
       e.note ?? null,
-    ]);
-    for (const s of e.sets)
-      await txn.run('INSERT INTO session_sets VALUES(?,?,?,?,?,?,?,?)', [
+    ])
+  );
+  const setRows: (readonly SqlBindValue[])[] = [];
+  for (const e of entries) {
+    for (const s of e.sets) {
+      setRows.push([
         s.id,
         e.id,
         s.setOrder,
@@ -476,7 +528,9 @@ async function insertEntries(txn: SqlQueryExecutor, entries: ExerciseEntry[]) {
         Number(s.completed),
         s.sourceSetNumber ?? null,
       ]);
+    }
   }
+  await insertBatch(txn, 'session_sets', setRows);
 }
 export function createSqliteRepository(
   executor: SqlExecutor
@@ -524,13 +578,20 @@ export function createSqliteRepository(
     return readSettings(executor);
   }
 
-  async function getCustomExercise(id: string): Promise<Exercise | null> {
-    await ensureInit();
-    const row = await executor.getFirst<CustomExerciseRow>(
+  async function readCustomExercise(
+    query: Pick<SqlExecutor, 'getFirst'>,
+    id: string
+  ): Promise<Exercise | null> {
+    const row = await query.getFirst<CustomExerciseRow>(
       'SELECT id, name, primary_muscle, secondary_muscles_json, equipment, is_bodyweight, archived_at FROM custom_exercises WHERE id = ?;',
       [id]
     );
     return row ? mapCustomExerciseRow(row) : null;
+  }
+
+  async function getCustomExercise(id: string): Promise<Exercise | null> {
+    await ensureInit();
+    return readCustomExercise(executor, id);
   }
 
   async function readExerciseNotes(
@@ -592,29 +653,49 @@ export function createSqliteRepository(
         );
         await writeSettings(txn, data.settings);
         await insertData(txn, data);
-        for (const entry of data.bodyMeasurements)
-          await writeBodyMeasurement(txn, entry);
+        await insertBatch(
+          txn,
+          'body_measurements',
+          data.bodyMeasurements.map((entry) => [
+            entry.id,
+            entry.measuredAt,
+            entry.bodyweightKg,
+            entry.bodyFatPercent,
+            JSON.stringify(entry.measurementsCm),
+            entry.note,
+          ])
+        );
         const now = Date.now();
-        for (const [i, id] of data.favoriteExerciseIds.entries())
-          await txn.run('INSERT INTO favorite_exercises VALUES(?,?)', [
+        await insertBatch(
+          txn,
+          'favorite_exercises',
+          data.favoriteExerciseIds.map((id, i) => [
             id,
             new Date(now + i).toISOString(),
-          ]);
-        for (const [i, id] of data.deletedBuiltinExerciseIds.entries())
-          await txn.run('INSERT INTO deleted_builtin_exercises VALUES(?,?)', [
+          ])
+        );
+        await insertBatch(
+          txn,
+          'deleted_builtin_exercises',
+          data.deletedBuiltinExerciseIds.map((id, i) => [
             id,
             new Date(now + i).toISOString(),
-          ]);
-        for (const pair of Object.entries(data.restDurations))
-          await txn.run('INSERT INTO rest_durations VALUES(?,?)', pair);
-        for (const [i, [exerciseId, note]] of Object.entries(
-          data.exerciseNotes
-        ).entries())
-          await txn.run('INSERT INTO exercise_notes VALUES(?,?,?)', [
+          ])
+        );
+        await insertBatch(
+          txn,
+          'rest_durations',
+          Object.entries(data.restDurations)
+        );
+        await insertBatch(
+          txn,
+          'exercise_notes',
+          Object.entries(data.exerciseNotes).map(([exerciseId, note], i) => [
             exerciseId,
             note,
             new Date(now + i).toISOString(),
-          ]);
+          ])
+        );
       });
     },
     async importCsv(text, commit = false) {
@@ -685,72 +766,80 @@ export function createSqliteRepository(
         isCustom: true,
         archivedAt: null,
       };
-      await insertCustomExercise(executor, exercise, new Date().toISOString());
+      await executor.withTransaction((txn) =>
+        insertCustomExercise(txn, exercise, new Date().toISOString())
+      );
       return exercise;
     },
 
     async updateCustomExercise(id: string, input: CustomExerciseInput) {
       await ensureInit();
-      const existing = await getCustomExercise(id);
-      if (!existing) {
-        throw new Error(`Custom Exercise not found: ${id}`);
-      }
       const normalized = validateCustomExerciseInput(input);
-      const now = new Date().toISOString();
+      return executor.withTransaction(async (txn) => {
+        const existing = await readCustomExercise(txn, id);
+        if (!existing) {
+          throw new Error(`Custom Exercise not found: ${id}`);
+        }
+        const now = new Date().toISOString();
 
-      await executor.run(
-        `UPDATE custom_exercises
-         SET name = ?, primary_muscle = ?, secondary_muscles_json = ?, equipment = ?, is_bodyweight = ?, updated_at = ?
-         WHERE id = ?;`,
-        [
-          normalized.name,
-          normalized.primaryMuscle,
-          JSON.stringify(normalized.secondaryMuscles),
-          normalized.equipment,
-          normalized.isBodyweight ? 1 : 0,
-          now,
-          id,
-        ]
-      );
+        await txn.run(
+          `UPDATE custom_exercises
+           SET name = ?, primary_muscle = ?, secondary_muscles_json = ?, equipment = ?, is_bodyweight = ?, updated_at = ?
+           WHERE id = ?;`,
+          [
+            normalized.name,
+            normalized.primaryMuscle,
+            JSON.stringify(normalized.secondaryMuscles),
+            normalized.equipment,
+            normalized.isBodyweight ? 1 : 0,
+            now,
+            id,
+          ]
+        );
 
-      return {
-        ...existing,
-        name: normalized.name,
-        primaryMuscle: normalized.primaryMuscle,
-        secondaryMuscles: normalized.secondaryMuscles,
-        equipment: normalized.equipment,
-        isBodyweight: normalized.isBodyweight,
-      };
+        return {
+          ...existing,
+          name: normalized.name,
+          primaryMuscle: normalized.primaryMuscle,
+          secondaryMuscles: normalized.secondaryMuscles,
+          equipment: normalized.equipment,
+          isBodyweight: normalized.isBodyweight,
+        };
+      });
     },
 
     async archiveCustomExercise(id: string) {
       await ensureInit();
-      const existing = await getCustomExercise(id);
-      if (!existing) {
-        throw new Error(`Custom Exercise not found: ${id}`);
-      }
-      if (existing.archivedAt !== null) {
-        return existing;
-      }
-      const now = new Date().toISOString();
-      await executor.run(
-        'UPDATE custom_exercises SET archived_at = ?, updated_at = ? WHERE id = ?;',
-        [now, now, id]
-      );
-      return {
-        ...existing,
-        archivedAt: now,
-      };
+      return executor.withTransaction(async (txn) => {
+        const existing = await readCustomExercise(txn, id);
+        if (!existing) {
+          throw new Error(`Custom Exercise not found: ${id}`);
+        }
+        if (existing.archivedAt !== null) {
+          return existing;
+        }
+        const now = new Date().toISOString();
+        await txn.run(
+          'UPDATE custom_exercises SET archived_at = ?, updated_at = ? WHERE id = ?;',
+          [now, now, id]
+        );
+        return {
+          ...existing,
+          archivedAt: now,
+        };
+      });
     },
 
     async restoreCustomExercise(id) {
       await ensureInit();
-      const row = await executor.getFirst<CustomExerciseRow>(
-        'UPDATE custom_exercises SET archived_at = NULL, updated_at = ? WHERE id = ? RETURNING *;',
-        [new Date().toISOString(), id]
-      );
-      if (!row) throw new Error(`Custom Exercise not found: ${id}`);
-      return mapCustomExerciseRow(row);
+      return executor.withTransaction(async (txn) => {
+        const row = await txn.getFirst<CustomExerciseRow>(
+          'UPDATE custom_exercises SET archived_at = NULL, updated_at = ? WHERE id = ? RETURNING *;',
+          [new Date().toISOString(), id]
+        );
+        if (!row) throw new Error(`Custom Exercise not found: ${id}`);
+        return mapCustomExerciseRow(row);
+      });
     },
 
     async listDeletedBuiltinExerciseIds() {
@@ -767,9 +856,11 @@ export function createSqliteRepository(
       if (!isBuiltinExerciseId(trimmed)) {
         throw new Error(`Built-in Exercise not found: ${exerciseId}`);
       }
-      await executor.run(
-        'INSERT OR IGNORE INTO deleted_builtin_exercises (exercise_id, deleted_at) VALUES (?, ?);',
-        [trimmed, new Date().toISOString()]
+      await executor.withTransaction((txn) =>
+        txn.run(
+          'INSERT OR IGNORE INTO deleted_builtin_exercises (exercise_id, deleted_at) VALUES (?, ?);',
+          [trimmed, new Date().toISOString()]
+        )
       );
     },
 
@@ -779,7 +870,12 @@ export function createSqliteRepository(
       if (!isBuiltinExerciseId(trimmed)) {
         throw new Error(`Built-in Exercise not found: ${exerciseId}`);
       }
-      await executor.run('DELETE FROM deleted_builtin_exercises WHERE exercise_id = ?;', [trimmed]);
+      await executor.withTransaction((txn) =>
+        txn.run(
+          'DELETE FROM deleted_builtin_exercises WHERE exercise_id = ?;',
+          [trimmed]
+        )
+      );
     },
 
     async getFavoriteExerciseIds() {
@@ -840,12 +936,14 @@ export function createSqliteRepository(
         id: input.id || nextId('measurement'),
       });
       await ensureInit();
-      await writeBodyMeasurement(executor, saved);
+      await executor.withTransaction((txn) => writeBodyMeasurement(txn, saved));
       return saved;
     },
     async deleteBodyMeasurement(id) {
       await ensureInit();
-      await executor.run('DELETE FROM body_measurements WHERE id=?', [id]);
+      await executor.withTransaction((txn) =>
+        txn.run('DELETE FROM body_measurements WHERE id=?', [id])
+      );
     },
 
     async listRoutines() {
@@ -886,11 +984,17 @@ export function createSqliteRepository(
     },
     async clearRestDuration(exerciseId) {
       await ensureInit();
-      await executor.run('DELETE FROM rest_durations WHERE exercise_id = ?;', [exerciseId]);
+      await executor.withTransaction((txn) =>
+        txn.run('DELETE FROM rest_durations WHERE exercise_id = ?;', [
+          exerciseId,
+        ])
+      );
     },
     async clearAllRestDurations() {
       await ensureInit();
-      await executor.run('DELETE FROM rest_durations;');
+      await executor.withTransaction((txn) =>
+        txn.run('DELETE FROM rest_durations;')
+      );
     },
     async setRestTimer(timer, remember = false) {
       await ensureInit();
@@ -925,7 +1029,18 @@ export function createSqliteRepository(
           session
         );
         await removeEntries(txn, session.id);
-        await insertEntries(txn, next.entries);
+        try {
+          await insertEntries(txn, next.entries);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          if (message.includes('exercise_entries.id')) {
+            throw new Error('Duplicate or missing Exercise Entry ID.');
+          }
+          if (message.includes('session_sets.id')) {
+            throw new Error('Duplicate or missing Set ID.');
+          }
+          throw err;
+        }
         await txn.run('UPDATE sessions SET note=?, routine_name=? WHERE id=?', [
           next.note,
           next.routineName,
@@ -966,7 +1081,10 @@ export function createSqliteRepository(
         }
 
         const id = nextId('session');
-        const startedAt = input.startedAt ?? new Date().toISOString();
+        const startedAt =
+          input.startedAt !== undefined
+            ? validateIsoTimestamp(input.startedAt, 'Session start')
+            : new Date().toISOString();
         const routineName =
           input.routine?.name.trim() || input.routineName?.trim() || null;
 
@@ -1039,26 +1157,8 @@ export function createSqliteRepository(
 
     async addExerciseEntry(sessionId: string, input: AddExerciseEntryInput) {
       await ensureInit();
-      const exerciseId = input.exerciseId.trim();
-      const exerciseName = input.exerciseName.trim();
-      if (!exerciseId || !exerciseName) {
-        throw new Error('Exercise ID and name are required.');
-      }
-
-      const initialSetCount = input.initialSetCount ?? 1;
-      if (!Number.isInteger(initialSetCount) || initialSetCount < 0) {
-        throw new Error('Initial Set count must be a non-negative integer.');
-      }
-
-      const defaultWeight = input.defaultWeight ?? null;
-      if (defaultWeight !== null) {
-        validateSetState({
-          weight: defaultWeight,
-          reps: null,
-          category: 'working',
-          completed: false,
-        });
-      }
+      const { exerciseId, exerciseName, initialSetCount, defaultWeight } =
+        validateAddExerciseEntryInput(input);
 
       return executor.withTransaction(async (txn) => {
         await requireActiveSession(txn, sessionId);
@@ -1166,17 +1266,10 @@ export function createSqliteRepository(
           'SELECT id FROM exercise_entries WHERE session_id = ?;',
           [sessionId]
         );
-        const currentIds = new Set(currentRows.map((row) => row.id));
-        const uniqueOrdered = new Set(orderedEntryIds);
-        if (
-          orderedEntryIds.length !== currentRows.length ||
-          uniqueOrdered.size !== currentIds.size ||
-          orderedEntryIds.some((id) => !currentIds.has(id))
-        ) {
-          throw new Error(
-            'Ordered Exercise Entry IDs must match all Exercise Entries in the Session.'
-          );
-        }
+        validateReorderEntryIds(
+          new Set(currentRows.map((row) => row.id)),
+          orderedEntryIds
+        );
 
         for (let i = 0; i < orderedEntryIds.length; i += 1) {
           await txn.run(
@@ -1257,36 +1350,25 @@ export function createSqliteRepository(
       await ensureInit();
       return executor.withTransaction(async (txn) => {
         const existing = await requireActiveSet(txn, setId);
-
-        const nextWeight =
-          patch.weight !== undefined ? patch.weight : existing.weight;
-        const nextReps = patch.reps !== undefined ? patch.reps : existing.reps;
-        const nextCategory = patch.category ?? existing.category;
-        const nextCompleted =
-          patch.completed !== undefined
-            ? patch.completed
-            : existing.completed === 1;
-
-        validateSetState({
-          weight: nextWeight,
-          reps: nextReps,
-          category: nextCategory,
-          completed: nextCompleted,
-        });
+        const mapped = mapSetRow(existing);
+        const next = mergeSetPatch(mapped, patch);
 
         await txn.run(
           `UPDATE session_sets
            SET weight = ?, reps = ?, category = ?, completed = ?
            WHERE id = ?;`,
-          [nextWeight, nextReps, nextCategory, nextCompleted ? 1 : 0, setId]
+          [
+            next.weight,
+            next.reps,
+            next.category,
+            next.completed ? 1 : 0,
+            setId,
+          ]
         );
 
         return {
-          ...mapSetRow(existing),
-          weight: nextWeight,
-          reps: nextReps,
-          category: nextCategory,
-          completed: nextCompleted,
+          ...mapped,
+          ...next,
         };
       });
     },
@@ -1374,13 +1456,14 @@ export function createSqliteRepository(
           }
         }
 
-        const completedIso = completedAt ?? new Date().toISOString();
-        const startedMs = Date.parse(session.startedAt);
-        const completedMs = Date.parse(completedIso);
-        const durationSeconds =
-          Number.isNaN(startedMs) || Number.isNaN(completedMs)
-            ? 0
-            : Math.max(0, Math.floor((completedMs - startedMs) / 1000));
+        const completedIso =
+          completedAt !== undefined
+            ? validateIsoTimestamp(completedAt, 'Session completion')
+            : new Date().toISOString();
+        const durationSeconds = computeSessionDurationSeconds(
+          session.startedAt,
+          completedIso
+        );
 
         await txn.run(
           `UPDATE sessions

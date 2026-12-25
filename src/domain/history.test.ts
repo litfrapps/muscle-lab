@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { editHistory, series, historyCatalog } from './history.ts';
+import {
+  compareSessionsChronologically,
+  editHistory,
+  historyCatalog,
+  series,
+  uniqueIds,
+} from './history.ts';
 import { BUILTIN_EXERCISES } from './exercises.ts';
 import type { Session } from './types.ts';
 test('Progress keeps archived history and aggregates repeated entries in one unit', () => {
@@ -51,4 +57,64 @@ test('Progress keeps archived history and aggregates repeated entries in one uni
     editHistory(session, { ...session, routineName: '   ' }).routineName,
     null
   );
+  assert.throws(
+    () =>
+      editHistory(session, {
+        ...session,
+        entries: [{ ...session.entries[0], id: '   ' }],
+      }),
+    /Duplicate or missing Exercise Entry ID/
+  );
+  assert.throws(
+    () =>
+      editHistory(session, {
+        ...session,
+        entries: [
+          {
+            ...session.entries[0],
+            sets: [{ ...session.entries[0].sets[0], id: '' }],
+          },
+        ],
+      }),
+    /Duplicate or missing Set ID/
+  );
+  assert.throws(
+    () => editHistory({ ...session, status: 'in_progress' }, session),
+    /Completed Session required/
+  );
+  assert.throws(
+    () => editHistory(session, { ...session, entries: [] }),
+    /Keep at least one Exercise Entry/
+  );
+  assert.throws(
+    () =>
+      editHistory(session, {
+        ...session,
+        entries: [
+          {
+            ...session.entries[0],
+            sets: [{ ...session.entries[0].sets[0], completed: false }],
+          },
+        ],
+      }),
+    /Complete or remove each Set/
+  );
+  assert.throws(
+    () => uniqueIds([session, session]),
+    /Duplicate or missing Exercise Entry ID/
+  );
+  const sA: Session = {
+    ...session,
+    id: 'a',
+    startedAt: '2026-12-01T10:00:00Z',
+    completedAt: null,
+  };
+  const sB: Session = {
+    ...session,
+    id: 'b',
+    startedAt: '2026-12-01T10:00:00Z',
+    completedAt: null,
+  };
+  assert.ok(compareSessionsChronologically(sA, sB) < 0);
+  assert.equal(compareSessionsChronologically(sA, sA), 0);
 });

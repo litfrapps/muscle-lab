@@ -65,12 +65,14 @@ export function editHistory(
       }),
     };
   });
-  return {
+  const next: Session = {
     ...current,
     note: edited.note,
     routineName: normalizeSessionName(edited.routineName),
     entries,
   };
+  uniqueIds([next]);
+  return next;
 }
 
 export function uniqueIds(sessions: Session[]) {
@@ -78,11 +80,11 @@ export function uniqueIds(sessions: Session[]) {
     sets = new Set<string>();
   for (const session of sessions)
     for (const entry of session.entries) {
-      if (!entry.id || entries.has(entry.id))
+      if (!entry.id.trim() || entries.has(entry.id))
         throw Error('Duplicate or missing Exercise Entry ID.');
       entries.add(entry.id);
       for (const set of entry.sets) {
-        if (!set.id || sets.has(set.id))
+        if (!set.id.trim() || sets.has(set.id))
           throw Error('Duplicate or missing Set ID.');
         sets.add(set.id);
       }

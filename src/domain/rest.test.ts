@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { remaining, shouldAutoStartRest, transition } from './rest.ts';
+import { remaining, shouldAutoStartRest, transition, validateRest } from './rest.ts';
 import { SET_CATEGORIES } from './types.ts';
 
 test('automatic rest includes failure and dropsets but can exclude warmups or all sets', () => {
@@ -36,4 +36,27 @@ test('Rest Timer uses a deadline, replaces alerts and cancels on every exit', ()
       next: null,
       intent: 'cancel',
     });
+});
+
+test('validateRest rejects invalid durations/deadlines and extend cancels when null or expired', () => {
+  for (const bad of [
+    { entryId: 'e', seconds: 0, endTime: 1000, notificationId: null },
+    { entryId: 'e', seconds: -15, endTime: 1000, notificationId: null },
+    { entryId: 'e', seconds: 30.5, endTime: 1000, notificationId: null },
+    { entryId: 'e', seconds: 30, endTime: Number.NaN, notificationId: null },
+  ]) {
+    assert.throws(() => validateRest(bad), /Invalid Rest Timer duration/);
+  }
+  assert.deepEqual(transition(null, { type: 'extend' }, 1000), {
+    next: null,
+    intent: 'cancel',
+  });
+  assert.deepEqual(
+    transition(
+      { entryId: 'e', seconds: 60, endTime: 5000, notificationId: null },
+      { type: 'extend' },
+      5000
+    ),
+    { next: null, intent: 'cancel' }
+  );
 });

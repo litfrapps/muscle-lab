@@ -7,17 +7,23 @@ export async function insertCustomExercise(
   e: Exercise,
   created: string
 ) {
-  await txn.run('INSERT INTO custom_exercises VALUES(?,?,?,?,?,?,?,?,?)', [
-    e.id,
-    e.name,
-    e.primaryMuscle,
-    JSON.stringify(e.secondaryMuscles),
-    e.equipment,
-    Number(e.isBodyweight),
-    created,
-    created,
-    e.archivedAt,
-  ]);
+  await txn.run(
+    `INSERT INTO custom_exercises (
+      id, name, primary_muscle, secondary_muscles_json, equipment,
+      is_bodyweight, created_at, updated_at, archived_at
+    ) VALUES (?,?,?,?,?,?,?,?,?)`,
+    [
+      e.id,
+      e.name,
+      e.primaryMuscle,
+      JSON.stringify(e.secondaryMuscles),
+      e.equipment,
+      Number(e.isBodyweight),
+      created,
+      created,
+      e.archivedAt,
+    ]
+  );
 }
 
 export interface Migration {
@@ -160,7 +166,25 @@ CREATE TABLE routine_items(routine_id TEXT NOT NULL REFERENCES routines(id) ON D
       const now = new Date().toISOString();
       for (const { exercise_id } of used) {
         const ex = RETIRED_EXERCISES.get(exercise_id);
-        if (ex) await insertCustomExercise(txn, ex, now);
+        if (ex) {
+          await txn.run(
+            `INSERT INTO custom_exercises (
+              id, name, primary_muscle, secondary_muscles_json, equipment,
+              is_bodyweight, created_at, updated_at, archived_at
+            ) VALUES (?,?,?,?,?,?,?,?,?)`,
+            [
+              ex.id,
+              ex.name,
+              ex.primaryMuscle,
+              JSON.stringify(ex.secondaryMuscles),
+              ex.equipment,
+              Number(ex.isBodyweight),
+              now,
+              now,
+              ex.archivedAt,
+            ]
+          );
+        }
       }
     },
   },

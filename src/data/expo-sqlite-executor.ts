@@ -31,10 +31,17 @@ export function createExpoSqliteExecutor(dbName: string = 'muscle-lab.db'): SqlE
 
   function getDb(): Promise<SQLite.SQLiteDatabase> {
     if (!dbPromise) {
-      dbPromise = SQLite.openDatabaseAsync(dbName).catch((error) => {
-        dbPromise = null;
-        throw error;
-      });
+      dbPromise = SQLite.openDatabaseAsync(dbName)
+        .then(async (db) => {
+          await db.execAsync(
+            'PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;'
+          );
+          return db;
+        })
+        .catch((error) => {
+          dbPromise = null;
+          throw error;
+        });
     }
     return dbPromise;
   }
@@ -63,6 +70,9 @@ export function createExpoSqliteExecutor(dbName: string = 'muscle-lab.db'): SqlE
         const db = await getDb();
         let result!: T;
         await db.withExclusiveTransactionAsync(async (txn) => {
+          await txn.execAsync(
+            'PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;'
+          );
           result = await fn(wrapTarget(txn));
         });
         return result;

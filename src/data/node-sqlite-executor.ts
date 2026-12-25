@@ -26,27 +26,44 @@ export function createNodeSqliteExecutor(path: string = ':memory:'): NodeSqliteE
     },
   };
 
+  function enqueue<T>(fn: () => Promise<T>): Promise<T> {
+    const next = txQueue.then(fn, fn);
+    txQueue = next.then(
+      () => undefined,
+      () => undefined
+    );
+    return next;
+  }
+
   return {
-    ...queryExecutor,
+    exec(sql: string) {
+      return enqueue(() => queryExecutor.exec(sql));
+    },
+    run(sql: string, params: readonly SqlBindValue[] = []) {
+      return enqueue(() => queryExecutor.run(sql, params));
+    },
+    getFirst<T>(sql: string, params: readonly SqlBindValue[] = []) {
+      return enqueue(() => queryExecutor.getFirst<T>(sql, params));
+    },
+    getAll<T>(sql: string, params: readonly SqlBindValue[] = []) {
+      return enqueue(() => queryExecutor.getAll<T>(sql, params));
+    },
     withTransaction<T>(fn: (txn: SqlQueryExecutor) => Promise<T>): Promise<T> {
-      const run = async (): Promise<T> => {
+      return enqueue(async () => {
         db.exec('BEGIN IMMEDIATE;');
         try {
           const result = await fn(queryExecutor);
           db.exec('COMMIT;');
           return result;
         } catch (error) {
-          db.exec('ROLLBACK;');
+          try {
+            db.exec('ROLLBACK;');
+          } catch {
+            // Preserve the original failure if SQLite already rolled back.
+          }
           throw error;
         }
-      };
-
-      const next = txQueue.then(run, run);
-      txQueue = next.then(
-        () => undefined,
-        () => undefined
-      );
-      return next;
+      });
     },
     close() {
       db.close();

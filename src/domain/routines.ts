@@ -20,7 +20,7 @@ export function validateRoutine(r: Routine) {
 export function fromSession(session: Session): Routine {
   return {
     id: '',
-    name: session.routineName || 'My Routine',
+    name: session.routineName?.trim() || 'My Routine',
     items: session.entries.map((e) => ({
       exerciseId: e.exerciseId,
       exerciseName: e.exerciseName,

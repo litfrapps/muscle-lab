@@ -1092,6 +1092,80 @@ function repositoryContract(
       assert.deepEqual(fresh.entries, []);
       assert.deepEqual(await repository.getActiveSession(), fresh);
     });
+    test('rejects invalid session timestamps and blank or cross-session duplicate IDs on edit', async (context) => {
+      const repo = createRepository(context);
+      await assert.rejects(
+        repo.startActiveSession({ startedAt: 'not-a-date' }),
+        /Invalid Session start timestamp/
+      );
+      const first = await repo.startActiveSession({ startedAt });
+      const firstEntry = await repo.addExerciseEntry(first.id, benchPress);
+      await repo.updateSet(firstEntry.sets[0].id, {
+        weight: 60,
+        reps: 8,
+        completed: true,
+      });
+      await assert.rejects(
+        repo.finishActiveSession(first.id, '2026-12-01'),
+        /Invalid Session completion timestamp/
+      );
+      const completedFirst = await repo.finishActiveSession(
+        first.id,
+        '2026-12-01T08:30:00.000Z'
+      );
+
+      const second = await repo.startActiveSession({
+        startedAt: '2026-12-02T08:00:00.000Z',
+      });
+      const secondEntry = await repo.addExerciseEntry(second.id, benchPress);
+      await repo.updateSet(secondEntry.sets[0].id, {
+        weight: 65,
+        reps: 8,
+        completed: true,
+      });
+      const completedSecond = await repo.finishActiveSession(
+        second.id,
+        '2026-12-02T08:30:00.000Z'
+      );
+
+      await assert.rejects(
+        repo.editCompletedSession({
+          ...completedSecond,
+          entries: [{ ...completedSecond.entries[0], id: '   ' }],
+        }),
+        /Duplicate or missing Exercise Entry ID/
+      );
+      await assert.rejects(
+        repo.editCompletedSession({
+          ...completedSecond,
+          entries: [
+            {
+              ...completedSecond.entries[0],
+              id: completedFirst.entries[0].id,
+            },
+          ],
+        }),
+        /Duplicate or missing Exercise Entry ID/
+      );
+      await assert.rejects(
+        repo.editCompletedSession({
+          ...completedSecond,
+          entries: [
+            {
+              ...completedSecond.entries[0],
+              sets: [
+                {
+                  ...completedSecond.entries[0].sets[0],
+                  id: completedFirst.entries[0].sets[0].id,
+                },
+              ],
+            },
+          ],
+        }),
+        /Duplicate or missing Set ID/
+      );
+      assert.equal((await repo.exportBackup()).sessions.length, 2);
+    });
   });
 }
 

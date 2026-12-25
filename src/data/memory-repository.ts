@@ -18,7 +18,12 @@ import {
   validateCustomExerciseInput,
 } from '../domain/exercises.ts';
 import {
+  computeSessionDurationSeconds,
+  mergeSetPatch,
   normalizeSessionName,
+  validateAddExerciseEntryInput,
+  validateIsoTimestamp,
+  validateReorderEntryIds,
   validateSetState,
   validateSettingsUpdate,
   validateWeightUnit,
@@ -496,7 +501,10 @@ export function createMemoryRepository(
       const created: Session = {
         id: nextMemoryId('session'),
         status: 'in_progress',
-        startedAt: input.startedAt ?? new Date().toISOString(),
+        startedAt:
+          input.startedAt !== undefined
+            ? validateIsoTimestamp(input.startedAt, 'Session start')
+            : new Date().toISOString(),
         completedAt: null,
         durationSeconds: null,
         note: '',
@@ -539,26 +547,8 @@ export function createMemoryRepository(
     },
 
     async addExerciseEntry(sessionId: string, input: AddExerciseEntryInput) {
-      const exerciseId = input.exerciseId.trim();
-      const exerciseName = input.exerciseName.trim();
-      if (!exerciseId || !exerciseName) {
-        throw new Error('Exercise ID and name are required.');
-      }
-
-      const initialSetCount = input.initialSetCount ?? 1;
-      if (!Number.isInteger(initialSetCount) || initialSetCount < 0) {
-        throw new Error('Initial Set count must be a non-negative integer.');
-      }
-
-      const defaultWeight = input.defaultWeight ?? null;
-      if (defaultWeight !== null) {
-        validateSetState({
-          weight: defaultWeight,
-          reps: null,
-          category: 'working',
-          completed: false,
-        });
-      }
+      const { exerciseId, exerciseName, initialSetCount, defaultWeight } =
+        validateAddExerciseEntryInput(input);
 
       const session = sessions.get(sessionId);
       if (!session) {
@@ -616,16 +606,7 @@ export function createMemoryRepository(
       requireActive(session);
 
       const byId = new Map(session.entries.map((entry) => [entry.id, entry]));
-      const uniqueOrdered = new Set(orderedEntryIds);
-      if (
-        orderedEntryIds.length !== session.entries.length ||
-        uniqueOrdered.size !== byId.size ||
-        orderedEntryIds.some((id) => !byId.has(id))
-      ) {
-        throw new Error(
-          'Ordered Exercise Entry IDs must match all Exercise Entries in the Session.'
-        );
-      }
+      validateReorderEntryIds(new Set(byId.keys()), orderedEntryIds);
 
       session.entries = orderedEntryIds.map((id, index) => {
         const entry = byId.get(id)!;
@@ -675,25 +656,11 @@ export function createMemoryRepository(
 
     async updateSet(setId: string, patch: SetUpdatePatch) {
       const ctx = requireActiveSet(setId);
-
-      const nextWeight =
-        patch.weight !== undefined ? patch.weight : ctx.set.weight;
-      const nextReps = patch.reps !== undefined ? patch.reps : ctx.set.reps;
-      const nextCategory = patch.category ?? ctx.set.category;
-      const nextCompleted =
-        patch.completed !== undefined ? patch.completed : ctx.set.completed;
-
-      validateSetState({
-        weight: nextWeight,
-        reps: nextReps,
-        category: nextCategory,
-        completed: nextCompleted,
-      });
-
-      ctx.set.weight = nextWeight;
-      ctx.set.reps = nextReps;
-      ctx.set.category = nextCategory;
-      ctx.set.completed = nextCompleted;
+      const next = mergeSetPatch(ctx.set, patch);
+      ctx.set.weight = next.weight;
+      ctx.set.reps = next.reps;
+      ctx.set.category = next.category;
+      ctx.set.completed = next.completed;
       return cloneSet(ctx.set);
     },
 
@@ -740,13 +707,14 @@ export function createMemoryRepository(
         }
       }
 
-      const completedIso = completedAt ?? new Date().toISOString();
-      const startedMs = Date.parse(session.startedAt);
-      const completedMs = Date.parse(completedIso);
-      const durationSeconds =
-        Number.isNaN(startedMs) || Number.isNaN(completedMs)
-          ? 0
-          : Math.max(0, Math.floor((completedMs - startedMs) / 1000));
+      const completedIso =
+        completedAt !== undefined
+          ? validateIsoTimestamp(completedAt, 'Session completion')
+          : new Date().toISOString();
+      const durationSeconds = computeSessionDurationSeconds(
+        session.startedAt,
+        completedIso
+      );
 
       timer = null;
       session.entries = survivingEntries;

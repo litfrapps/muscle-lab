@@ -8,16 +8,90 @@ import {
 import {
   AUTO_START_REST_MODES,
   SET_CATEGORIES,
+  type AddExerciseEntryInput,
   type AppSettings,
   type Exercise,
   type MuscleGroup,
   type Session,
+  type SessionSet,
   type SetCategory,
+  type SetUpdatePatch,
   type WeightUnit,
 } from './types.ts';
 
 const SET_CATEGORY_SET = new Set<string>(SET_CATEGORIES);
 const backupTimestamp = z.iso.datetime({ offset: true });
+
+export function validateAddExerciseEntryInput(input: AddExerciseEntryInput) {
+  const exerciseId = input.exerciseId.trim();
+  const exerciseName = input.exerciseName.trim();
+  if (!exerciseId || !exerciseName) {
+    throw new Error('Exercise ID and name are required.');
+  }
+  const initialSetCount = input.initialSetCount ?? 1;
+  if (!Number.isInteger(initialSetCount) || initialSetCount < 0) {
+    throw new Error('Initial Set count must be a non-negative integer.');
+  }
+  const defaultWeight = input.defaultWeight ?? null;
+  if (defaultWeight !== null) {
+    validateSetState({
+      weight: defaultWeight,
+      reps: null,
+      category: 'working',
+      completed: false,
+    });
+  }
+  return { exerciseId, exerciseName, initialSetCount, defaultWeight };
+}
+
+export function validateReorderEntryIds(
+  existingIds: ReadonlySet<string>,
+  orderedEntryIds: readonly string[]
+): void {
+  const uniqueOrdered = new Set(orderedEntryIds);
+  if (
+    orderedEntryIds.length !== existingIds.size ||
+    uniqueOrdered.size !== existingIds.size ||
+    orderedEntryIds.some((id) => !existingIds.has(id))
+  ) {
+    throw new Error(
+      'Ordered Exercise Entry IDs must match all Exercise Entries in the Session.'
+    );
+  }
+}
+
+export function mergeSetPatch(
+  existing: Pick<SessionSet, 'weight' | 'reps' | 'category' | 'completed'>,
+  patch: SetUpdatePatch
+) {
+  const next = {
+    weight: patch.weight !== undefined ? patch.weight : existing.weight,
+    reps: patch.reps !== undefined ? patch.reps : existing.reps,
+    category: patch.category !== undefined ? patch.category : existing.category,
+    completed:
+      patch.completed !== undefined ? patch.completed : existing.completed,
+  };
+  validateSetState(next);
+  return next;
+}
+
+export function computeSessionDurationSeconds(
+  startedAt: string,
+  completedAt: string
+): number {
+  const startedMs = Date.parse(startedAt);
+  const completedMs = Date.parse(completedAt);
+  return Number.isNaN(startedMs) || Number.isNaN(completedMs)
+    ? 0
+    : Math.max(0, Math.floor((completedMs - startedMs) / 1000));
+}
+
+export function validateIsoTimestamp(value: string, label: string): string {
+  if (typeof value !== 'string' || !backupTimestamp.safeParse(value).success) {
+    throw new Error(`Invalid ${label} timestamp.`);
+  }
+  return value;
+}
 
 export type ParsedNumberInput =
   | { kind: 'empty' }
