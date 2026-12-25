@@ -1,14 +1,33 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  FadeIn,
+  FadeInUp,
+  FadeOut,
+  FadeOutUp,
+  useReducedMotion,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FlaskConical, LogOut } from 'lucide-react-native';
 import { ConfirmDialog } from '@/components/Controls';
+import { PressScale } from '@/components/Motion';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
+import { MOTION_DURATION, MOTION_EASING } from '@/theme/motion';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
 import { triggerLightHaptic, triggerWarningHaptic } from '@/utils/haptics';
 
+const BANNER_ENTER = FadeInUp.duration(MOTION_DURATION.bannerIn).easing(
+  MOTION_EASING.easeOut
+);
+const BANNER_EXIT = FadeOutUp.duration(MOTION_DURATION.bannerOut).easing(
+  MOTION_EASING.easeOut
+);
+const BANNER_REDUCED_ENTER = FadeIn.duration(MOTION_DURATION.reducedFade);
+const BANNER_REDUCED_EXIT = FadeOut.duration(MOTION_DURATION.reducedFade);
+
 export function SimulatedDataBanner() {
   const insets = useSafeAreaInsets();
+  const reduced = useReducedMotion();
   const { isSimulated, activeSession, settings, exitSimulatedData } =
     useActiveSession();
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -40,7 +59,9 @@ export function SimulatedDataBanner() {
 
   return (
     <>
-      <View
+      <Animated.View
+        entering={reduced ? BANNER_REDUCED_ENTER : BANNER_ENTER}
+        exiting={reduced ? BANNER_REDUCED_EXIT : BANNER_EXIT}
         accessibilityRole="header"
         style={[styles.outer, { paddingTop: insets.top }]}
       >
@@ -59,7 +80,8 @@ export function SimulatedDataBanner() {
             </Text>
           </View>
 
-          <Pressable
+          <PressScale
+            scaleDown={0.95}
             accessibilityRole="button"
             accessibilityLabel="Exit simulated data and return to your logs"
             disabled={exiting}
@@ -75,9 +97,9 @@ export function SimulatedDataBanner() {
             <Text style={styles.exitLabel}>
               {exiting ? 'Exiting…' : 'Exit'}
             </Text>
-          </Pressable>
+          </PressScale>
         </View>
-      </View>
+      </Animated.View>
 
       <ConfirmDialog
         visible={confirmOpen}

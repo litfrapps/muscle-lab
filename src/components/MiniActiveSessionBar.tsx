@@ -1,10 +1,26 @@
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { useRemaining } from '@/data/useRest';
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  cancelAnimation,
+  Easing,
+  FadeIn,
+  FadeInDown,
+  FadeOut,
+  FadeOutDown,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
 import { ChevronRight } from 'lucide-react-native';
+import { PressScale } from '@/components/Motion';
 import { formatElapsedDuration, getElapsedSeconds } from '@/domain/sessions';
 import type { Session } from '@/domain/types';
+import { MOTION_DURATION, MOTION_EASING } from '@/theme/motion';
 import {
   colors,
   radii,
@@ -12,6 +28,15 @@ import {
   touchTargets,
   typography,
 } from '@/theme/tokens';
+
+const BAR_ENTER = FadeInDown.duration(MOTION_DURATION.bannerIn).easing(
+  MOTION_EASING.easeOut
+);
+const BAR_EXIT = FadeOutDown.duration(MOTION_DURATION.bannerOut).easing(
+  MOTION_EASING.easeOut
+);
+const BAR_REDUCED_ENTER = FadeIn.duration(MOTION_DURATION.reducedFade);
+const BAR_REDUCED_EXIT = FadeOut.duration(MOTION_DURATION.reducedFade);
 
 interface MiniActiveSessionBarProps {
   session: Session;
@@ -24,6 +49,8 @@ export function MiniActiveSessionBar({
 }: MiniActiveSessionBarProps) {
   const { rest } = useActiveSession();
   const left = useRemaining(rest.timer);
+  const reduced = useReducedMotion();
+  const pulse = useSharedValue(1);
   const [elapsedSeconds, setElapsedSeconds] = useState(() =>
     getElapsedSeconds(session.startedAt)
   );
@@ -34,21 +61,48 @@ export function MiniActiveSessionBar({
     return () => clearInterval(timer);
   }, [session.startedAt]);
 
+  useEffect(() => {
+    if (reduced) {
+      pulse.set(1);
+      return;
+    }
+    pulse.set(
+      withRepeat(
+        withSequence(
+          withTiming(0.4, { duration: 900, easing: Easing.inOut(Easing.ease) }),
+          withTiming(1, { duration: 900, easing: Easing.inOut(Easing.ease) })
+        ),
+        -1,
+        false
+      )
+    );
+    return () => cancelAnimation(pulse);
+  }, [pulse, reduced]);
+
+  const dotStyle = useAnimatedStyle(() => ({
+    opacity: pulse.get(),
+  }));
+
   const completedSets = session.entries.reduce(
     (sum, entry) => sum + entry.sets.filter((set) => set.completed).length,
     0
   );
 
   return (
-    <View style={styles.outer}>
-      <Pressable
+    <Animated.View
+      entering={reduced ? BAR_REDUCED_ENTER : BAR_ENTER}
+      exiting={reduced ? BAR_REDUCED_EXIT : BAR_EXIT}
+      style={styles.outer}
+    >
+      <PressScale
+        scaleDown={0.98}
         accessibilityRole="button"
         accessibilityLabel="Resume Active Session"
         onPress={onPress}
         style={({ pressed }) => [styles.bar, pressed && styles.barPressed]}
       >
         <View style={styles.left}>
-          <View style={styles.liveDot} />
+          <Animated.View style={[styles.liveDot, dotStyle]} />
           <View style={styles.copy}>
             <Text style={styles.title} numberOfLines={1}>
               {rest.timer
@@ -69,8 +123,8 @@ export function MiniActiveSessionBar({
           </Text>
           <ChevronRight color={colors.inkPrimary} size={18} strokeWidth={2.2} />
         </View>
-      </Pressable>
-    </View>
+      </PressScale>
+    </Animated.View>
   );
 }
 

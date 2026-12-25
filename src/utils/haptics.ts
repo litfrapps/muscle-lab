@@ -24,3 +24,8 @@ export function triggerSuccessHaptic(enabled: boolean): void {
     () => {}
   );
 }
+
+export function triggerSelectionHaptic(enabled: boolean): void {
+  if (!enabled || Platform.OS === 'web') return;
+  void Haptics.selectionAsync().catch(() => {});
+}

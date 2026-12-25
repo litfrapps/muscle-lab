@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { StyleSheet } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { useReducedMotion } from 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { DarkTheme, ThemeProvider } from '@react-navigation/native';
 import { Stack } from 'expo-router';
@@ -30,6 +31,9 @@ const navigationTheme = {
 
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts(appFontAssets);
+  const reducedMotion = useReducedMotion();
+  const stackAnimation = reducedMotion ? 'fade' : 'default';
+  const pushAnimation = reducedMotion ? 'fade' : 'slide_from_right';
 
   useEffect(() => {
     if (fontsLoaded || fontError) {
@@ -53,7 +57,7 @@ export default function RootLayout() {
                 screenOptions={{
                   headerShown: false,
                   contentStyle: { backgroundColor: colors.obsidianGround },
-                  animation: 'fade_from_bottom',
+                  animation: stackAnimation,
                 }}
               >
                 <Stack.Screen name="(tabs)" />
@@ -62,6 +66,8 @@ export default function RootLayout() {
                   options={{
                     headerShown: true,
                     title: 'Settings',
+                    animation: pushAnimation,
+                    animationMatchesGesture: true,
                     headerStyle: { backgroundColor: colors.surfaceRecessed },
                     headerTintColor: colors.inkPrimary,
                     headerShadowVisible: false,
@@ -76,6 +82,8 @@ export default function RootLayout() {
                   options={{
                     headerShown: true,
                     title: 'Body Measurements',
+                    animation: pushAnimation,
+                    animationMatchesGesture: true,
                     headerStyle: { backgroundColor: colors.surfaceRecessed },
                     headerTintColor: colors.inkPrimary,
                     headerShadowVisible: false,
@@ -89,6 +97,8 @@ export default function RootLayout() {
                   name="calculators"
                   options={{
                     headerShown: false,
+                    animation: pushAnimation,
+                    animationMatchesGesture: true,
                   }}
                 />
               </Stack>
