@@ -101,7 +101,7 @@ function RoutineExerciseRow({
   onRemove: (index: number) => void;
   onDragStart: (index: number) => void;
   onDragMove: (index: number, dy: number) => void;
-  onDragEnd: () => void;
+  onDragEnd: (commit: boolean) => void;
 }) {
   const panResponder = useMemo(
     () =>
@@ -116,10 +116,10 @@ function RoutineExerciseRow({
           onDragMove(index, gesture.dy);
         },
         onPanResponderRelease: () => {
-          onDragEnd();
+          onDragEnd(true);
         },
         onPanResponderTerminate: () => {
-          onDragEnd();
+          onDragEnd(false);
         },
       }),
     [canDrag, index, onDragStart, onDragMove, onDragEnd]
@@ -306,11 +306,11 @@ export function Routines({
     },
     [draft?.items.length]
   );
-  const handleDragEnd = useCallback(() => {
+  const handleDragEnd = useCallback((commit: boolean) => {
     const current = dragRef.current;
     dragRef.current = null;
     setDrag(null);
-    if (!current || current.from === current.to) return;
+    if (!commit || !current || current.from === current.to) return;
     edit((prev) => {
       if (!prev) return prev;
       const items = [...prev.items];

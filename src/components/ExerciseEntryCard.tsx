@@ -55,7 +55,7 @@ export function ExerciseEntryCard({
   onNoteChange,
   onNoteBlur,
 }: ExerciseEntryCardProps) {
-  const { completedSessions } = useActiveSession();
+  const { completedSessions, settings } = useActiveSession();
   const propNote = entry.note ?? '';
   const [noteExpanded, setNoteExpanded] = useState(false);
   const [noteText, setNoteText] = useState(propNote);
@@ -220,6 +220,7 @@ export function ExerciseEntryCard({
         </Text>
         <Text style={[styles.colLabel, styles.colInput]}>REPS</Text>
         <Text style={[styles.colLabel, styles.colCheck]}>DONE</Text>
+        {settings.showSetDeleteButton && <View style={styles.colDelete} />}
       </View>
 
       <View style={styles.setList}>
@@ -358,6 +359,9 @@ const styles = StyleSheet.create({
   },
   colCheck: {
     width: touchTargets.setCheck,
+  },
+  colDelete: {
+    width: 36,
   },
   setList: {
     gap: 6,

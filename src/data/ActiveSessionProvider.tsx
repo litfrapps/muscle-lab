@@ -2,6 +2,7 @@ import { Text } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRest } from './useRest';
 import { Action, ui } from '@/components/Controls';
+import type { BodyMeasurementEntry } from '@/domain/measurements';
 import {
   createContext,
   useCallback,
@@ -22,13 +23,21 @@ import { useRepository } from './RepositoryProvider';
 
 interface ActiveSessionContextValue {
   activeSession: Session | null;
+  sessionRevision: number;
+  getRestoreRevision: () => number;
   lastCompletedSession: Session | null;
   completedSessions: Session[];
+  bodyMeasurements: BodyMeasurementEntry[];
   settings: AppSettings;
   rest: ReturnType<typeof useRest>;
   loading: boolean;
   error: Error | null;
-  refreshActiveSession: () => Promise<Session | null>;
+  invalidateAfterRestore: () => void;
+  updateLocalSettings: (next: AppSettings) => void;
+  refreshBodyMeasurements: () => Promise<BodyMeasurementEntry[]>;
+  refreshActiveSession: (options?: {
+    resetDrafts?: boolean;
+  }) => Promise<Session | null>;
   setActiveSession: Dispatch<SetStateAction<Session | null>>;
   startEmptySession: () => Promise<Session>;
   finishActiveSession: () => Promise<Session>;
@@ -43,9 +52,14 @@ const ActiveSessionContext = createContext<ActiveSessionContextValue | null>(
 export function ActiveSessionProvider({ children }: { children: ReactNode }) {
   const { repository, ready, error: repoError, retry } = useRepository();
   const [activeSession, setActiveSession] = useState<Session | null>(null);
+  const [sessionRevision, setSessionRevision] = useState(0);
+  const restoreRevisionRef = useRef(0);
   const [lastCompletedSession, setLastCompletedSession] =
     useState<Session | null>(null);
   const [completedSessions, setCompletedSessions] = useState<Session[]>([]);
+  const [bodyMeasurements, setBodyMeasurements] = useState<
+    BodyMeasurementEntry[]
+  >([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const rest = useRest(settings);
   const { change } = rest;
@@ -61,11 +75,13 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
       repository.getActiveSession(),
       repository.listCompletedSessions(),
       repository.getSettings(),
+      repository.listBodyMeasurements(),
     ])
-      .then(([active, completed, currentSettings]) => {
+      .then(([active, completed, currentSettings, measurements]) => {
         if (!mounted) return;
         setActiveSession(active);
         setCompletedSessions(completed);
+        setBodyMeasurements(measurements);
         setSettings(currentSettings);
         setLoadError(null);
         setLoading(false);
@@ -82,21 +98,49 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
     };
   }, [ready, repoError, repository]);
 
-  const refreshActiveSession = useCallback(async () => {
-    const [active, currentSettings, history] = await Promise.all([
-      repository.getActiveSession(),
-      repository.getSettings(),
-      repository.listCompletedSessions(),
-    ]);
-    setCompletedSessions(history);
-    setLastCompletedSession(
-      (prev) => history.find((s) => s.id === prev?.id) ?? null
-    );
-    setActiveSession(active);
-    setSettings(currentSettings);
+  const getRestoreRevision = useCallback(() => restoreRevisionRef.current, []);
+
+  const invalidateAfterRestore = useCallback(() => {
+    restoreRevisionRef.current += 1;
+    setActiveSession(null);
+    setSessionRevision((rev) => rev + 1);
+  }, []);
+
+  const updateLocalSettings = useCallback((next: AppSettings) => {
+    setSettings(next);
+  }, []);
+
+  const refreshBodyMeasurements = useCallback(async () => {
+    const measurements = await repository.listBodyMeasurements();
+    setBodyMeasurements(measurements);
     setLoadError(null);
-    return active;
+    return measurements;
   }, [repository]);
+
+  const refreshActiveSession = useCallback(
+    async (options?: { resetDrafts?: boolean }) => {
+      const [active, currentSettings, history, measurements] =
+        await Promise.all([
+          repository.getActiveSession(),
+          repository.getSettings(),
+          repository.listCompletedSessions(),
+          repository.listBodyMeasurements(),
+        ]);
+      setCompletedSessions(history);
+      setBodyMeasurements(measurements);
+      setLastCompletedSession(
+        (prev) => history.find((s) => s.id === prev?.id) ?? null
+      );
+      setActiveSession(active);
+      setSettings(currentSettings);
+      if (options?.resetDrafts) {
+        setSessionRevision((rev) => rev + 1);
+      }
+      setLoadError(null);
+      return active;
+    },
+    [repository]
+  );
 
   const startEmptySession = useCallback(async () => {
     if (startPromiseRef.current) {
@@ -155,12 +199,18 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
     <ActiveSessionContext.Provider
       value={{
         activeSession,
+        sessionRevision,
+        getRestoreRevision,
         lastCompletedSession,
         completedSessions,
+        bodyMeasurements,
         rest,
         settings,
         loading: loading && !repoError,
         error: storageError,
+        invalidateAfterRestore,
+        updateLocalSettings,
+        refreshBodyMeasurements,
         refreshActiveSession,
         setActiveSession,
         startEmptySession,

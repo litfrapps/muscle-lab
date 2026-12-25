@@ -76,7 +76,7 @@ export function CustomExerciseModal({
   );
 }
 
-export type CustomExerciseFormProps = Omit<CustomExerciseModalProps, 'visible'> & {
+type CustomExerciseFormProps = Omit<CustomExerciseModalProps, 'visible'> & {
   backHandlerRef?: MutableRefObject<(() => boolean) | null>;
 };
 

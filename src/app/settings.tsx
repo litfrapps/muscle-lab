@@ -28,9 +28,10 @@ import { triggerWarningHaptic } from '@/utils/haptics';
 export default function SettingsScreen() {
   const { repository } = useRepository();
   const {
-    activeSession,
     settings,
     rest,
+    invalidateAfterRestore,
+    updateLocalSettings,
     refreshActiveSession,
     completedSessions,
   } = useActiveSession();
@@ -65,22 +66,15 @@ export default function SettingsScreen() {
   }
   function update(patch: Partial<AppSettings>) {
     void run(async () => {
-      await repository.updateSettings(patch);
-      await refreshActiveSession();
+      const next = await repository.updateSettings(patch);
+      updateLocalSettings(next);
     });
   }
   function updateUnit(nextUnit: WeightUnit) {
     if (nextUnit === settings.preferredUnit) return;
     void run(async () => {
       await repository.updateSettings({ preferredUnit: nextUnit });
-      if (activeSession) {
-        for (const entry of activeSession.entries) {
-          if (entry.unit !== nextUnit) {
-            await repository.updateExerciseEntryUnit(entry.id, nextUnit);
-          }
-        }
-      }
-      await refreshActiveSession();
+      await refreshActiveSession({ resetDrafts: true });
     });
   }
   const seconds = settings.defaultRestSeconds;
@@ -129,6 +123,15 @@ export default function SettingsScreen() {
         <Action
           label={'Haptics · ' + (settings.hapticsEnabled ? 'On' : 'Off')}
           onPress={() => update({ hapticsEnabled: !settings.hapticsEnabled })}
+        />
+        <Action
+          label={
+            'Set delete · ' +
+            (settings.showSetDeleteButton ? 'Button' : 'Swipe')
+          }
+          onPress={() =>
+            update({ showSetDeleteButton: !settings.showSetDeleteButton })
+          }
         />
       </SurfaceCard>
       <SurfaceCard label="E1RM Calculator">
@@ -253,9 +256,10 @@ export default function SettingsScreen() {
             });
             const known = new Set(existing.map((e) => e.id));
             await repository.restoreBackup(backup);
+            invalidateAfterRestore();
             await rest.change({ type: 'skip' });
             await rest.reload();
-            await refreshActiveSession();
+            await refreshActiveSession({ resetDrafts: true });
             restore(null);
             report('Native Backup restored.');
             setAdded(backup.customExercises.filter((e) => !known.has(e.id)));

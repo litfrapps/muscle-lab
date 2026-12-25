@@ -26,6 +26,7 @@ export default function WorkoutScreen() {
   const { repository, ready } = useRepository();
   const {
     activeSession,
+    sessionRevision,
     lastCompletedSession,
     startEmptySession,
     dismissLastCompleted,
@@ -99,7 +100,7 @@ export default function WorkoutScreen() {
   if (activeSession) {
     return (
       <ActiveSessionView
-        key={activeSession.id}
+        key={`${activeSession.id}:${sessionRevision}`}
         session={activeSession}
         customExercises={customExercises}
         deletedBuiltinIds={deletedBuiltinIds}

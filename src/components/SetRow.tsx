@@ -185,6 +185,7 @@ export function SetRow({
   );
 
   const panGesture = usePanGesture({
+    enabled: !settings.showSetDeleteButton,
     activeOffsetX: [-12, 12],
     failOffsetY: [-10, 10],
     onActivate: () => {
@@ -409,33 +410,38 @@ export function SetRow({
         onLayout={(e) => {
           rowWidth.set(e.nativeEvent.layout.width);
         }}
-        accessible={false}
-        accessibilityActions={[{ name: 'delete', label: `Delete Set ${set.setOrder}` }]}
-        onAccessibilityAction={(event) => {
-          if (event.nativeEvent.actionName === 'delete') {
-            void onDelete(set.id);
-          }
-        }}
       >
-        <Animated.View
-          pointerEvents="none"
-          style={[StyleSheet.absoluteFill, styles.deleteBackdrop, backdropStyle]}
-        >
-          <Trash2 color={colors.danger} size={15} strokeWidth={2.2} />
-          <Text style={styles.deleteBackdropText}>DELETE</Text>
-        </Animated.View>
+        {!settings.showSetDeleteButton && (
+          <>
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                StyleSheet.absoluteFill,
+                styles.deleteBackdrop,
+                backdropStyle,
+              ]}
+            >
+              <Trash2 color={colors.danger} size={15} strokeWidth={2.2} />
+              <Text style={styles.deleteBackdropText}>DELETE</Text>
+            </Animated.View>
 
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            StyleSheet.absoluteFill,
-            styles.deleteBackdropArmed,
-            armedBackdropStyle,
-          ]}
-        >
-          <Trash2 color={colors.obsidianGround} size={15} strokeWidth={2.4} />
-          <Text style={styles.deleteBackdropArmedText}>RELEASE</Text>
-        </Animated.View>
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                StyleSheet.absoluteFill,
+                styles.deleteBackdropArmed,
+                armedBackdropStyle,
+              ]}
+            >
+              <Trash2
+                color={colors.obsidianGround}
+                size={15}
+                strokeWidth={2.4}
+              />
+              <Text style={styles.deleteBackdropArmedText}>RELEASE</Text>
+            </Animated.View>
+          </>
+        )}
 
         <GestureDetector gesture={panGesture}>
           <Animated.View style={[styles.row, rowAnimatedStyle]}>
@@ -444,6 +450,14 @@ export function SetRow({
                 accessibilityRole="button"
                 accessibilityLabel={`Set ${set.setOrder} type: ${categoryInfo.label}. Tap to choose`}
                 accessibilityState={{ expanded: menuAnchor !== null }}
+                accessibilityActions={[
+                  { name: 'delete', label: `Delete Set ${set.setOrder}` },
+                ]}
+                onAccessibilityAction={(event) => {
+                  if (event.nativeEvent.actionName === 'delete') {
+                    commitDelete();
+                  }
+                }}
                 hitSlop={4}
                 onPress={openCategoryMenu}
                 style={({ pressed }) => [
@@ -526,6 +540,21 @@ export function SetRow({
                 strokeWidth={2.6}
               />
             </Pressable>
+
+            {settings.showSetDeleteButton && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Delete Set ${set.setOrder}`}
+                hitSlop={4}
+                onPress={commitDelete}
+                style={({ pressed }) => [
+                  styles.deleteButton,
+                  pressed && styles.pressedSurface,
+                ]}
+              >
+                <Trash2 color={colors.danger} size={16} strokeWidth={2} />
+              </Pressable>
+            )}
           </Animated.View>
         </GestureDetector>
       </View>
@@ -726,6 +755,16 @@ const styles = StyleSheet.create({
   },
   checkButtonRecord: {
     backgroundColor: colors.prGold,
+  },
+  deleteButton: {
+    width: 36,
+    height: ROW_HEIGHT,
+    borderRadius: radii.input,
+    backgroundColor: colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   pressedSurface: {
     backgroundColor: colors.surfaceInteractive,

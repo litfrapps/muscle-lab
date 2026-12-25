@@ -188,13 +188,11 @@ export function Action({
 export function Sheet({
   title,
   close,
-  scrollEnabled = true,
   overlay,
   children,
 }: {
   title: string;
   close: () => void;
-  scrollEnabled?: boolean;
   overlay?: ReactNode;
   children: ReactNode;
 }) {
@@ -208,7 +206,6 @@ export function Sheet({
               <Action label="Close" onPress={close} />
             </View>
             <ScrollView
-              scrollEnabled={scrollEnabled}
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={ui.stack}
             >

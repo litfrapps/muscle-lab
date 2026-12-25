@@ -65,6 +65,7 @@ export function ActiveSessionView({
   const {
     rest,
     settings,
+    getRestoreRevision,
     setActiveSession,
     finishActiveSession,
     discardActiveSession,
@@ -82,6 +83,8 @@ export function ActiveSessionView({
 
   const finalizingRef = useRef(false);
   const pendingDeletesRef = useRef(new Set<Promise<void>>());
+  const pendingUpdatesRef = useRef(new Set<Promise<void>>());
+  const failedMutationsRef = useRef(new Set<string>());
   const noteTimersRef = useRef(
     new Map<string, ReturnType<typeof setTimeout>>()
   );
@@ -152,6 +155,7 @@ export function ActiveSessionView({
   }, [flushEntryNote]);
 
   useEffect(() => {
+    const mountedRestoreRevision = getRestoreRevision();
     const timers = noteTimersRef.current;
     const pending = pendingNotesRef.current;
     return () => {
@@ -161,7 +165,10 @@ export function ActiveSessionView({
       timers.clear();
       const snapshot = [...pending.entries()];
       pending.clear();
-      if (!finalizingRef.current) {
+      if (
+        !finalizingRef.current &&
+        getRestoreRevision() === mountedRestoreRevision
+      ) {
         for (const [entryId, note] of snapshot) {
           void repository
             .updateExerciseEntryNote(entryId, note)
@@ -169,7 +176,7 @@ export function ActiveSessionView({
         }
       }
     };
-  }, [repository]);
+  }, [getRestoreRevision, repository]);
 
   const handleEntryNoteChange = useCallback(
     (entryId: string, nextNote: string) => {
@@ -305,6 +312,16 @@ export function ActiveSessionView({
         if (rest.timer?.entryId === entryId) void rest.change({ type: 'skip' });
         setActiveSession((prev) => {
           if (!prev || prev.id !== sessionId) return prev;
+          const removed = prev.entries.find((entry) => entry.id === entryId);
+          if (removed) {
+            for (const set of removed.sets) {
+              for (const key of [...failedMutationsRef.current]) {
+                if (key.startsWith(`${set.id}:`)) {
+                  failedMutationsRef.current.delete(key);
+                }
+              }
+            }
+          }
           return {
             ...prev,
             entries: prev.entries
@@ -356,49 +373,68 @@ export function ActiveSessionView({
   const handleUpdateSet = useCallback(
     async (setId: string, patch: SetUpdatePatch, achievedPR: boolean) => {
       if (finalizingRef.current) return;
-      try {
-        const updated = await repository.updateSet(setId, patch);
-        setActiveSession((prev) =>
-          prev && prev.id === sessionId
-            ? {
-                ...prev,
-                entries: prev.entries.map((entry) =>
-                  entry.id === updated.exerciseEntryId
-                    ? {
-                        ...entry,
-                        sets: entry.sets.map((set) =>
-                          set.id === updated.id ? updated : set
-                        ),
-                      }
-                    : entry
-                ),
-              }
-            : prev
-        );
-        if (patch.completed) {
-          const entry = session.entries.find(
-            (e) => e.id === updated.exerciseEntryId
+      const patchKeys = (Object.keys(patch) as (keyof SetUpdatePatch)[]).filter(
+        (key) => patch[key] !== undefined
+      );
+      const task = (async () => {
+        try {
+          const updated = await repository.updateSet(setId, patch);
+          for (const key of patchKeys) {
+            failedMutationsRef.current.delete(`${setId}:${key}`);
+          }
+          setActiveSession((prev) =>
+            prev && prev.id === sessionId
+              ? {
+                  ...prev,
+                  entries: prev.entries.map((entry) =>
+                    entry.id === updated.exerciseEntryId
+                      ? {
+                          ...entry,
+                          sets: entry.sets.map((set) =>
+                            set.id === updated.id ? updated : set
+                          ),
+                        }
+                      : entry
+                  ),
+                }
+              : prev
           );
-          if (entry)
-            void rest.change({
-              type: 'start',
-              entryId: entry.id,
-              seconds:
-                rest.durations[entry.exerciseId] ?? settings.defaultRestSeconds,
-            });
+          if (patch.completed) {
+            const entry = session.entries.find(
+              (e) => e.id === updated.exerciseEntryId
+            );
+            if (entry)
+              void rest.change({
+                type: 'start',
+                entryId: entry.id,
+                seconds:
+                  rest.durations[entry.exerciseId] ??
+                  settings.defaultRestSeconds,
+              });
+          }
+          if (achievedPR) {
+            triggerSuccessHaptic(settings.hapticsEnabled);
+            if (settings.soundEnabled) void chime();
+          } else if (patch.completed === true) {
+            triggerSetCompleteHaptic(settings.hapticsEnabled);
+          }
+        } catch (err) {
+          for (const key of patchKeys) {
+            failedMutationsRef.current.add(`${setId}:${key}`);
+          }
+          Keyboard.dismiss();
+          setAlert({
+            title: "Couldn't Update Set",
+            message:
+              err instanceof Error ? err.message : 'Unable to update Set.',
+          });
         }
-        if (achievedPR) {
-          triggerSuccessHaptic(settings.hapticsEnabled);
-          if (settings.soundEnabled) void chime();
-        } else if (patch.completed === true) {
-          triggerSetCompleteHaptic(settings.hapticsEnabled);
-        }
-      } catch (err) {
-        Keyboard.dismiss();
-        setAlert({
-          title: "Couldn't Update Set",
-          message: err instanceof Error ? err.message : 'Unable to update Set.',
-        });
+      })();
+      pendingUpdatesRef.current.add(task);
+      try {
+        await task;
+      } finally {
+        pendingUpdatesRef.current.delete(task);
       }
     },
     [chime, repository, rest, session.entries, sessionId, setActiveSession, settings]
@@ -412,6 +448,11 @@ export function ActiveSessionView({
       const task = (async () => {
         try {
           await repository.deleteSet(setId);
+          for (const key of [...failedMutationsRef.current]) {
+            if (key.startsWith(`${setId}:`)) {
+              failedMutationsRef.current.delete(key);
+            }
+          }
           setActiveSession((prev) => {
             if (!prev || prev.id !== sessionId) return prev;
             return {
@@ -453,10 +494,24 @@ export function ActiveSessionView({
     setFinalizing(true);
     try {
       setConfirmingDiscard(false);
-      await Promise.all([
+      const [, ...deleteResults] = await Promise.all([
         flushAllNotes(),
-        Promise.allSettled([...pendingDeletesRef.current]),
+        ...pendingUpdatesRef.current,
+        ...Array.from(pendingDeletesRef.current, (p) =>
+          p.then(
+            () => 'ok' as const,
+            () => 'failed' as const
+          )
+        ),
       ]);
+      if (
+        deleteResults.includes('failed') ||
+        failedMutationsRef.current.size > 0
+      ) {
+        throw new Error(
+          'One or more Set changes failed to save. Re-save or delete the affected Set before finishing.'
+        );
+      }
       await finishActiveSession();
     } catch (err) {
       Keyboard.dismiss();

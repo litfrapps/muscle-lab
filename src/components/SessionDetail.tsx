@@ -141,8 +141,10 @@ export function SessionDetail({
       }
     >
       <Text style={ui.label}>
-        {new Date(session.startedAt).toLocaleString()} ·{' '}
-        {formatElapsedDuration(session.durationSeconds ?? 0)}
+        {new Date(session.startedAt).toLocaleString()}
+        {session.durationSeconds !== null
+          ? ` · ${formatElapsedDuration(session.durationSeconds)}`
+          : ''}
       </Text>
       <Text style={ui.body}>{session.routineName || 'No source Routine'}</Text>
       {entries.map((entry) => (
