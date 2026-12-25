@@ -1,19 +1,24 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import {
   ActivityIndicator,
   AppState,
   Keyboard,
-  Modal,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import Animated, {
-  Easing,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -46,13 +51,20 @@ import {
   X,
 } from 'lucide-react-native';
 import {
-  Action,
   AlertDialog,
   ConfirmDialog,
-  Sheet,
+  SegmentedBar,
   ui,
 } from '@/components/Controls';
 import { ScreenShell, SectionRail } from '@/components/ScreenShell';
+import {
+  CsvImportSheets,
+  DeletedExercisesSheet,
+  RestOverridesSheet,
+  RestoreBackupModal,
+  UpdateAvailableModal,
+  formatShortDate,
+} from '@/components/SettingsModals';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { useRepository } from '@/data/RepositoryProvider';
 import type { UpdateManifest } from '@/domain/appUpdate';
@@ -72,6 +84,7 @@ import type {
   MeasurementUnit,
   WeightUnit,
 } from '@/domain/types';
+import { MOTION_EASING } from '@/theme/motion';
 import {
   colors,
   radii,
@@ -85,7 +98,10 @@ import {
   getInstalledVersion,
 } from '@/utils/appUpdate';
 import { pickText, saveText } from '@/utils/files';
-import { triggerLightHaptic, triggerWarningHaptic } from '@/utils/haptics';
+import {
+  triggerLightHaptic,
+  triggerWarningHaptic,
+} from '@/utils/haptics';
 import {
   getRestNotificationStatus,
   openNotificationSettings,
@@ -106,18 +122,18 @@ const MEASUREMENT_UNIT_OPTIONS: readonly {
   value: MeasurementUnit;
   label: string;
 }[] = [
-  { value: 'cm', label: 'CM' },
-  { value: 'in', label: 'IN' },
-];
+    { value: 'cm', label: 'CM' },
+    { value: 'in', label: 'IN' },
+  ];
 
 const AUTO_REST_OPTIONS: readonly {
   value: AutoStartRestMode;
   label: string;
 }[] = [
-  { value: 'all', label: 'All sets' },
-  { value: 'working_only', label: 'Skip warmups' },
-  { value: 'manual', label: 'Manual' },
-];
+    { value: 'all', label: 'All sets' },
+    { value: 'working_only', label: 'Skip warmups' },
+    { value: 'manual', label: 'Manual' },
+  ];
 
 type SetDeleteMode = 'swipe' | 'button';
 
@@ -129,70 +145,6 @@ const SET_DELETE_OPTIONS: readonly { value: SetDeleteMode; label: string }[] = [
 const BUILTIN_BY_ID = new Map(BUILTIN_EXERCISES.map((e) => [e.id, e]));
 const INSTALLED_VERSION = getInstalledVersion();
 const IS_ANDROID = Platform.OS === 'android';
-
-function formatShortDate(iso: string, includeTime = false): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  const datePart = d.toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-  if (!includeTime) return datePart;
-  const timePart = d.toLocaleTimeString(undefined, {
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-  return `${datePart} · ${timePart}`;
-}
-
-function CompactSegment<T extends string>({
-  options,
-  value,
-  disabled,
-  onChange,
-}: {
-  options: readonly { value: T; label: string }[];
-  value: T;
-  disabled?: boolean;
-  onChange: (next: T) => void;
-}) {
-  return (
-    <View
-      style={[styles.segmentTrack, disabled && styles.disabled]}
-      accessibilityRole="tablist"
-    >
-      {options.map((option) => {
-        const active = option.value === value;
-        return (
-          <Pressable
-            key={option.value}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: active, disabled: Boolean(disabled) }}
-            disabled={disabled}
-            hitSlop={{ top: 7, bottom: 7 }}
-            onPress={() => onChange(option.value)}
-            style={({ pressed }) => [
-              styles.segmentItem,
-              active && styles.segmentItemActive,
-              pressed && !active && !disabled && styles.segmentItemPressed,
-            ]}
-          >
-            <Text
-              numberOfLines={1}
-              style={[
-                styles.segmentLabel,
-                active && styles.segmentLabelActive,
-              ]}
-            >
-              {option.label}
-            </Text>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
-}
 
 function SettingSwitch({
   value,
@@ -216,8 +168,8 @@ function SettingSwitch({
     }
     progress.set(
       withTiming(target, {
-        duration: 150,
-        easing: Easing.out(Easing.cubic),
+        duration: 160,
+        easing: MOTION_EASING.easeOut,
       })
     );
   }, [value, reduced, progress]);
@@ -374,6 +326,12 @@ export default function SettingsScreen() {
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const settingsRef = useRef(settings);
+  useLayoutEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+  const settingsWriteQueueRef = useRef(Promise.resolve());
+  const settingsWriteIdRef = useRef(0);
 
   const loadAuxiliaryMeta = useCallback(async () => {
     try {
@@ -396,15 +354,25 @@ export default function SettingsScreen() {
   useFocusEffect(
     useCallback(() => {
       void loadAuxiliaryMeta();
+    }, [loadAuxiliaryMeta])
+  );
+
+  const { soundEnabled, hapticsEnabled } = settings;
+  useFocusEffect(
+    useCallback(() => {
       if (!IS_ANDROID) return;
       let active = true;
-      void getRestNotificationStatus(settings).then((status) => {
+      void getRestNotificationStatus({
+        ...settingsRef.current,
+        soundEnabled,
+        hapticsEnabled,
+      }).then((status) => {
         if (active) setNotifStatus(status);
       });
       return () => {
         active = false;
       };
-    }, [loadAuxiliaryMeta, settings])
+    }, [hapticsEnabled, soundEnabled])
   );
 
   useEffect(() => {
@@ -412,7 +380,11 @@ export default function SettingsScreen() {
     let active = true;
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
-        void getRestNotificationStatus(settings).then((status) => {
+        void getRestNotificationStatus({
+          ...settingsRef.current,
+          soundEnabled,
+          hapticsEnabled,
+        }).then((status) => {
           if (active) setNotifStatus(status);
         });
       }
@@ -421,7 +393,7 @@ export default function SettingsScreen() {
       active = false;
       sub.remove();
     };
-  }, [settings]);
+  }, [hapticsEnabled, soundEnabled]);
 
   async function handleCheckForUpdate() {
     if (checkingUpdate || downloadingUpdate) return;
@@ -479,31 +451,76 @@ export default function SettingsScreen() {
       setErrorMessage(
         e instanceof Error ? e.message : 'Unable to access file.'
       );
-      restore(null);
-      setPreRestoreExported(false);
-      show(null);
     } finally {
       setBusy(false);
     }
   }
 
   function update(patch: Partial<AppSettings>, haptic = true) {
+    if (busy) return;
+    const optimistic = { ...settingsRef.current, ...patch };
+    settingsRef.current = optimistic;
     if (haptic) {
-      triggerLightHaptic(patch.hapticsEnabled ?? settings.hapticsEnabled);
+      triggerLightHaptic(optimistic.hapticsEnabled);
     }
-    void run(async () => {
-      const next = await repository.updateSettings(patch);
-      updateLocalSettings(next);
-    });
+    updateLocalSettings(optimistic);
+    const writeId = ++settingsWriteIdRef.current;
+    settingsWriteQueueRef.current = settingsWriteQueueRef.current
+      .then(async () => {
+        const saved = await repository.updateSettings(patch);
+        if (writeId === settingsWriteIdRef.current) {
+          settingsRef.current = saved;
+          updateLocalSettings(saved);
+        }
+      })
+      .catch(async (e) => {
+        try {
+          const persisted = await repository.getSettings();
+          if (writeId === settingsWriteIdRef.current) {
+            settingsRef.current = persisted;
+            updateLocalSettings(persisted);
+          }
+        } catch {
+          // Keep current state if re-read also fails.
+        }
+        Keyboard.dismiss();
+        triggerWarningHaptic(settingsRef.current.hapticsEnabled);
+        setErrorMessage(
+          e instanceof Error ? e.message : 'Unable to save setting.'
+        );
+      });
   }
 
   function updateUnit(nextUnit: WeightUnit) {
-    if (nextUnit === settings.preferredUnit) return;
-    triggerLightHaptic(settings.hapticsEnabled);
-    void run(async () => {
-      await repository.updateSettings({ preferredUnit: nextUnit });
-      await refreshActiveSession({ resetDrafts: true });
-    });
+    if (busy || nextUnit === settingsRef.current.preferredUnit) return;
+    const optimistic = { ...settingsRef.current, preferredUnit: nextUnit };
+    settingsRef.current = optimistic;
+    triggerLightHaptic(optimistic.hapticsEnabled);
+    updateLocalSettings(optimistic);
+    const writeId = ++settingsWriteIdRef.current;
+    settingsWriteQueueRef.current = settingsWriteQueueRef.current
+      .then(async () => {
+        await repository.updateSettings({ preferredUnit: nextUnit });
+        if (writeId === settingsWriteIdRef.current) {
+          await refreshActiveSession({ resetDrafts: true });
+        }
+      })
+      .catch(async (e) => {
+        try {
+          const persisted = await repository.getSettings();
+          if (writeId === settingsWriteIdRef.current) {
+            settingsRef.current = persisted;
+            updateLocalSettings(persisted);
+          }
+        } catch {
+          // Keep current state if re-read also fails.
+        }
+        Keyboard.dismiss();
+        triggerWarningHaptic(settingsRef.current.hapticsEnabled);
+        setErrorMessage(
+          e instanceof Error ? e.message : 'Unable to switch weight unit.'
+        );
+      });
   }
 
   function updateRestSeconds(target: number) {
@@ -511,7 +528,7 @@ export default function SettingsScreen() {
       MAX_REST_SECONDS,
       Math.max(MIN_REST_SECONDS, target)
     );
-    if (clamped === settings.defaultRestSeconds) return;
+    if (clamped === settingsRef.current.defaultRestSeconds) return;
     update({ defaultRestSeconds: clamped });
   }
 
@@ -595,13 +612,6 @@ export default function SettingsScreen() {
   const setDeleteMode: SetDeleteMode = settings.showSetDeleteButton
     ? 'button'
     : 'swipe';
-  const plan = preview?.plan;
-  const planSetCount = plan
-    ? plan.sessions.reduce(
-        (total, s) => total + s.entries.reduce((n, e) => n + e.sets.length, 0),
-        0
-      )
-    : 0;
 
   const notifStatusLabel =
     notifStatus === 'granted'
@@ -651,7 +661,8 @@ export default function SettingsScreen() {
           title="Weight unit"
           control={
             <View style={styles.unitSegment}>
-              <CompactSegment
+              <SegmentedBar
+                compact
                 disabled={busy}
                 value={settings.preferredUnit}
                 onChange={updateUnit}
@@ -668,7 +679,8 @@ export default function SettingsScreen() {
           title="Tape unit"
           control={
             <View style={styles.unitSegment}>
-              <CompactSegment
+              <SegmentedBar
+                compact
                 disabled={busy}
                 value={settings.measurementUnit}
                 onChange={(next) => {
@@ -700,9 +712,9 @@ export default function SettingsScreen() {
                 style={({ pressed }) => [
                   styles.stepperButton,
                   pressed &&
-                    !busy &&
-                    seconds > MIN_REST_SECONDS &&
-                    styles.stepperButtonPressed,
+                  !busy &&
+                  seconds > MIN_REST_SECONDS &&
+                  styles.stepperButtonPressed,
                   (busy || seconds <= MIN_REST_SECONDS) && styles.disabled,
                 ]}
               >
@@ -725,9 +737,9 @@ export default function SettingsScreen() {
                 style={({ pressed }) => [
                   styles.stepperButton,
                   pressed &&
-                    !busy &&
-                    seconds < MAX_REST_SECONDS &&
-                    styles.stepperButtonPressed,
+                  !busy &&
+                  seconds < MAX_REST_SECONDS &&
+                  styles.stepperButtonPressed,
                   (busy || seconds >= MAX_REST_SECONDS) && styles.disabled,
                 ]}
               >
@@ -800,7 +812,8 @@ export default function SettingsScreen() {
               Auto-start rest
             </Text>
           </View>
-          <CompactSegment
+          <SegmentedBar
+            compact
             disabled={busy}
             value={settings.autoStartRestMode}
             onChange={(mode) => {
@@ -874,7 +887,8 @@ export default function SettingsScreen() {
           title="Set delete"
           control={
             <View style={styles.deleteSegment}>
-              <CompactSegment
+              <SegmentedBar
+                compact
                 disabled={busy}
                 value={setDeleteMode}
                 onChange={(mode) => {
@@ -1197,548 +1211,133 @@ export default function SettingsScreen() {
         </Text>
       </View>
 
-      <Modal
-        visible={updateManifest !== null}
-        transparent
-        statusBarTranslucent
-        animationType="fade"
-        onRequestClose={() => {
-          if (!downloadingUpdate) {
-            setUpdateManifest(null);
-            setUpdateError(null);
-          }
+      <UpdateAvailableModal
+        manifest={updateManifest}
+        installedVersion={INSTALLED_VERSION.version}
+        downloading={downloadingUpdate}
+        progress={downloadProgress}
+        error={updateError}
+        onClose={() => {
+          setUpdateManifest(null);
+          setUpdateError(null);
         }}
-      >
-        <View style={ui.dialogOverlay}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Dismiss update dialog"
-            disabled={downloadingUpdate}
-            onPress={() => {
-              setUpdateManifest(null);
-              setUpdateError(null);
-            }}
-            style={StyleSheet.absoluteFill}
-          />
-          <View accessibilityViewIsModal style={ui.dialog}>
-            <ScrollView
-              style={ui.dialogBody}
-              contentContainerStyle={ui.dialogBodyContent}
-              bounces={false}
-            >
-              <Text style={ui.title}>Update available</Text>
-              {updateManifest ? (
-                <Text style={styles.updateVersionLine}>
-                  v{INSTALLED_VERSION.version} → v{updateManifest.version}{' '}
-                  (build {updateManifest.versionCode})
-                </Text>
-              ) : null}
-              {updateManifest?.notes ? (
-                <Text style={ui.confirmationCopy}>{updateManifest.notes}</Text>
-              ) : (
-                <Text style={ui.confirmationCopy}>
-                  A newer Muscle Lab APK is ready to download and install from
-                  GitHub Releases.
-                </Text>
-              )}
-              {downloadingUpdate ? (
-                <View style={styles.updateProgressWrap}>
-                  <View style={styles.updateProgressTrack}>
-                    <View
-                      style={[
-                        styles.updateProgressFill,
-                        {
-                          width: `${Math.round((downloadProgress ?? 0) * 100)}%`,
-                        },
-                      ]}
-                    />
-                  </View>
-                  <Text style={styles.rowSub}>
-                    {downloadProgress !== null
-                      ? `Downloading APK… ${Math.round(downloadProgress * 100)}%`
-                      : 'Downloading APK…'}
-                  </Text>
-                </View>
-              ) : null}
-              {updateError ? (
-                <Text accessibilityRole="alert" style={ui.error}>
-                  {updateError}
-                </Text>
-              ) : null}
-            </ScrollView>
-            <View style={ui.confirmationActions}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Later"
-                disabled={downloadingUpdate}
-                onPress={() => {
-                  setUpdateManifest(null);
-                  setUpdateError(null);
-                }}
-                style={({ pressed }) => [
-                  ui.confirmationButton,
-                  ui.cancel,
-                  pressed && !downloadingUpdate && ui.cancelPressed,
-                  downloadingUpdate && ui.disabled,
-                ]}
-              >
-                <Text style={ui.label}>Later</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Download and install update"
-                disabled={downloadingUpdate}
-                onPress={() => void handleInstallUpdate()}
-                style={({ pressed }) => [
-                  ui.confirmationButton,
-                  styles.updateCta,
-                  pressed && !downloadingUpdate && styles.updateCtaPressed,
-                  downloadingUpdate && ui.disabled,
-                ]}
-              >
-                <Text style={styles.updateCtaLabel}>
-                  {downloadingUpdate ? 'Downloading…' : 'Download & Install'}
-                </Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
+        onInstall={() => void handleInstallUpdate()}
+      />
 
-      <Modal
-        visible={backup !== null}
-        transparent
-        statusBarTranslucent
-        animationType="fade"
-        onRequestClose={() => {
-          if (!busy) {
+      <RestoreBackupModal
+        backup={backup}
+        busy={busy}
+        preRestoreExported={preRestoreExported}
+        currentTotalSessions={currentTotalSessions}
+        routineCount={routineCount}
+        measurementCount={bodyMeasurements.length}
+        onClose={() => {
+          restore(null);
+          setPreRestoreExported(false);
+        }}
+        onExportCurrent={() =>
+          void run(async () => {
+            await exportNativeBackupSnapshot();
+            setPreRestoreExported(true);
+          })
+        }
+        onConfirmReplace={() => {
+          if (!backup) return;
+          void run(async () => {
+            const existing = await repository.listCustomExercises({
+              includeArchived: true,
+            });
+            const known = new Set(existing.map((e) => e.id));
+            await repository.restoreBackup(backup);
+            invalidateAfterRestore();
             restore(null);
             setPreRestoreExported(false);
-          }
-        }}
-      >
-        <View style={ui.dialogOverlay}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Dismiss restore confirmation"
-            disabled={busy}
-            onPress={() => {
-              restore(null);
-              setPreRestoreExported(false);
-            }}
-            style={StyleSheet.absoluteFill}
-          />
-          <View accessibilityViewIsModal style={ui.dialog}>
-            <ScrollView
-              style={ui.dialogBody}
-              contentContainerStyle={ui.dialogBodyContent}
-              bounces={false}
-            >
-              <Text style={ui.title}>Replace all data?</Text>
-              {backup ? (
-                <>
-                  <Text style={ui.confirmationCopy}>
-                    This permanently replaces all device data, including any
-                    Active Session, and cancels your Rest Timer.
-                  </Text>
-                  <Text style={styles.backupDateMeta}>
-                    Backup exported {formatShortDate(backup.exportedAt, true)}
-                  </Text>
-                  <View style={styles.compareTable}>
-                    <View style={styles.compareRow}>
-                      <Text style={styles.compareHeader}>DATA</Text>
-                      <Text style={styles.compareHeaderNum}>CURRENT</Text>
-                      <Text style={styles.compareHeaderNum}>BACKUP</Text>
-                    </View>
-                    <View style={[styles.compareRow, styles.hairlineTop]}>
-                      <Text style={styles.compareMetric}>Sessions</Text>
-                      <Text style={styles.compareNum}>
-                        {currentTotalSessions}
-                      </Text>
-                      <Text style={styles.compareNum}>
-                        {backup.sessions.length}
-                      </Text>
-                    </View>
-                    <View style={[styles.compareRow, styles.hairlineTop]}>
-                      <Text style={styles.compareMetric}>Routines</Text>
-                      <Text style={styles.compareNum}>
-                        {routineCount === null ? '—' : routineCount}
-                      </Text>
-                      <Text style={styles.compareNum}>
-                        {backup.routines.length}
-                      </Text>
-                    </View>
-                    <View style={[styles.compareRow, styles.hairlineTop]}>
-                      <Text style={styles.compareMetric}>Check-ins</Text>
-                      <Text style={styles.compareNum}>
-                        {bodyMeasurements.length}
-                      </Text>
-                      <Text style={styles.compareNum}>
-                        {backup.bodyMeasurements.length}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Export current device backup before replacing"
-                    disabled={busy}
-                    onPress={() =>
-                      void run(async () => {
-                        await exportNativeBackupSnapshot();
-                        setPreRestoreExported(true);
-                      })
-                    }
-                    style={({ pressed }) => [
-                      styles.backupFirstButton,
-                      pressed && !busy && ui.cancelPressed,
-                      busy && ui.disabled,
-                    ]}
-                  >
-                    <Download
-                      color={colors.inkPrimary}
-                      size={15}
-                      strokeWidth={2}
-                    />
-                    <Text style={styles.backupFirstLabel}>
-                      {preRestoreExported
-                        ? IS_ANDROID
-                          ? 'Share sheet opened · Tap to retry'
-                          : 'Current backup downloaded'
-                        : IS_ANDROID
-                          ? 'Share current backup first'
-                          : 'Export current data first'}
-                    </Text>
-                  </Pressable>
-                </>
-              ) : null}
-            </ScrollView>
-            <View style={ui.confirmationActions}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Cancel restore"
-                disabled={busy}
-                onPress={() => {
-                  restore(null);
-                  setPreRestoreExported(false);
-                }}
-                style={({ pressed }) => [
-                  ui.confirmationButton,
-                  ui.cancel,
-                  pressed && !busy && ui.cancelPressed,
-                  busy && ui.disabled,
-                ]}
-              >
-                <Text style={ui.label}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Confirm replace all data"
-                disabled={busy}
-                onPress={() => {
-                  if (!backup) return;
-                  void run(async () => {
-                    const existing = await repository.listCustomExercises({
-                      includeArchived: true,
-                    });
-                    const known = new Set(existing.map((e) => e.id));
-                    await repository.restoreBackup(backup);
-                    invalidateAfterRestore();
-                    await rest.change({ type: 'skip' });
-                    await rest.reload();
-                    await refreshActiveSession({ resetDrafts: true });
-                    await loadAuxiliaryMeta();
-                    restore(null);
-                    setPreRestoreExported(false);
-                    report('Native Backup restored.');
-                    setAdded(
-                      backup.customExercises.filter((e) => !known.has(e.id))
-                    );
-                  });
-                }}
-                style={({ pressed }) => [
-                  ui.confirmationButton,
-                  ui.cancel,
-                  pressed && !busy && ui.cancelPressed,
-                  busy && ui.disabled,
-                ]}
-              >
-                <Text style={styles.dangerActionLabel}>
-                  {busy ? 'Replacing…' : 'Replace all data'}
-                </Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {restSheetOpen && (
-        <Sheet
-          title="Exercise Rest Times"
-          close={() => setRestSheetOpen(false)}
-        >
-          <Text style={ui.meta}>
-            Remembered timers override your global {formatElapsedDuration(seconds)}{' '}
-            default for these exercises.
-          </Text>
-          {restOverrides.length === 0 ? (
-            <Text style={styles.rowSub}>
-              All exercises currently use the global default.
-            </Text>
-          ) : (
-            <>
-              <View style={styles.sheetList}>
-                {restOverrides.map((item, i) => (
-                  <View
-                    key={item.exerciseId}
-                    style={[styles.sheetItemRow, i > 0 && styles.hairlineTop]}
-                  >
-                    <View style={styles.sheetItemInfo}>
-                      <Text style={styles.rowTitle} numberOfLines={1}>
-                        {item.name}
-                      </Text>
-                      <Text style={styles.rowSub}>
-                        {formatElapsedDuration(item.seconds)}
-                      </Text>
-                    </View>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Reset rest timer for ${item.name} to default`}
-                      disabled={busy}
-                      hitSlop={{ top: 6, bottom: 6 }}
-                      onPress={() => {
-                        triggerLightHaptic(settings.hapticsEnabled);
-                        void run(async () => {
-                          await rest.clearDuration(item.exerciseId);
-                        });
-                      }}
-                      style={({ pressed }) => [
-                        styles.smallButton,
-                        pressed && !busy && styles.smallButtonPressed,
-                        busy && styles.disabled,
-                      ]}
-                    >
-                      <Text style={styles.smallButtonLabel}>Reset</Text>
-                    </Pressable>
-                  </View>
-                ))}
-              </View>
-              <Action
-                label={`Reset all to ${formatElapsedDuration(seconds)}`}
-                disabled={busy}
-                onPress={() => {
-                  triggerLightHaptic(settings.hapticsEnabled);
-                  void run(async () => {
-                    await rest.clearAllDurations();
-                    setRestSheetOpen(false);
-                    report('Custom exercise rest timers reset to default.');
-                  });
-                }}
-              />
-            </>
-          )}
-        </Sheet>
-      )}
-
-      {deletedSheetOpen && (
-        <Sheet
-          title="Deleted Exercises"
-          close={() => setDeletedSheetOpen(false)}
-        >
-          {metaError ? (
-            <>
-              <Text accessibilityRole="alert" style={ui.error}>
-                {metaError}
-              </Text>
-              <Action
-                label="Retry"
-                disabled={busy}
-                onPress={() => void loadAuxiliaryMeta()}
-              />
-            </>
-          ) : deletedExerciseCount === 0 ? (
-            <Text style={ui.meta}>
-              No hidden built-in exercises or archived custom exercises.
-            </Text>
-          ) : (
-            <View style={styles.sheetList}>
-              {deletedBuiltins.map((ex, i) => (
-                <View
-                  key={ex.id}
-                  style={[styles.sheetItemRow, i > 0 && styles.hairlineTop]}
-                >
-                  <View style={styles.sheetItemInfo}>
-                    <Text style={styles.rowTitle} numberOfLines={1}>
-                      {ex.name}
-                    </Text>
-                    <Text style={styles.rowSub}>
-                      {ex.primaryMuscle} · Built-in
-                    </Text>
-                  </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Restore ${ex.name}`}
-                    disabled={busy}
-                    hitSlop={{ top: 6, bottom: 6 }}
-                    onPress={() => {
-                      triggerLightHaptic(settings.hapticsEnabled);
-                      void run(async () => {
-                        await repository.restoreBuiltinExercise(ex.id);
-                        await loadAuxiliaryMeta();
-                      });
-                    }}
-                    style={({ pressed }) => [
-                      styles.smallButton,
-                      pressed && !busy && styles.smallButtonPressed,
-                      busy && styles.disabled,
-                    ]}
-                  >
-                    <Text style={styles.smallButtonLabel}>Restore</Text>
-                  </Pressable>
-                </View>
-              ))}
-              {archivedCustoms.map((ex, i) => (
-                <View
-                  key={ex.id}
-                  style={[
-                    styles.sheetItemRow,
-                    (i > 0 || deletedBuiltins.length > 0) && styles.hairlineTop,
-                  ]}
-                >
-                  <View style={styles.sheetItemInfo}>
-                    <Text style={styles.rowTitle} numberOfLines={1}>
-                      {ex.name}
-                    </Text>
-                    <Text style={styles.rowSub}>
-                      {ex.primaryMuscle} · Custom
-                    </Text>
-                  </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Restore ${ex.name}`}
-                    disabled={busy}
-                    hitSlop={{ top: 6, bottom: 6 }}
-                    onPress={() => {
-                      triggerLightHaptic(settings.hapticsEnabled);
-                      void run(async () => {
-                        await repository.restoreCustomExercise(ex.id);
-                        await loadAuxiliaryMeta();
-                      });
-                    }}
-                    style={({ pressed }) => [
-                      styles.smallButton,
-                      pressed && !busy && styles.smallButtonPressed,
-                      busy && styles.disabled,
-                    ]}
-                  >
-                    <Text style={styles.smallButtonLabel}>Restore</Text>
-                  </Pressable>
-                </View>
-              ))}
-            </View>
-          )}
-        </Sheet>
-      )}
-
-      {preview && plan && (
-        <Sheet title="Review CSV Import" close={() => show(null)}>
-          <View style={styles.importGrid}>
-            <View style={styles.importStatTile}>
-              <Text style={styles.importStatValue}>{plan.sessions.length}</Text>
-              <Text style={styles.importStatLabel}>New sessions</Text>
-            </View>
-            <View style={styles.importStatTile}>
-              <Text style={styles.importStatValue}>{planSetCount}</Text>
-              <Text style={styles.importStatLabel}>Total sets</Text>
-            </View>
-            <View style={styles.importStatTile}>
-              <Text style={styles.importStatValue}>
-                {plan.customExercises.length}
-              </Text>
-              <Text style={styles.importStatLabel}>Custom exercises</Text>
-            </View>
-            <View style={styles.importStatTile}>
-              <Text style={styles.importStatValue}>{plan.duplicates}</Text>
-              <Text style={styles.importStatLabel}>Duplicates skipped</Text>
-            </View>
-          </View>
-
-          {plan.duplicates > 0 ? (
-            <Text style={ui.meta}>
-              {plan.duplicates}{' '}
-              {plan.duplicates === 1 ? 'duplicate' : 'duplicates'} will be
-              skipped automatically.
-            </Text>
-          ) : null}
-
-          {plan.customExercises.length > 0 ? (
-            <View style={styles.importList}>
-              <Text style={styles.importLabel}>NEW CUSTOM EXERCISES</Text>
-              {plan.customExercises.map((e, i) => (
-                <View
-                  key={e.id}
-                  style={[styles.importListRow, i > 0 && styles.hairlineTop]}
-                >
-                  <Text style={styles.rowTitle}>{e.name}</Text>
-                  <Text style={styles.rowSub}>{e.primaryMuscle}</Text>
-                </View>
-              ))}
-            </View>
-          ) : null}
-
-          <Action
-            label="Import history"
-            disabled={busy}
-            primary
-            onPress={() =>
-              void run(async () => {
-                const result = await repository.importCsv(preview.text, true);
-                await refreshActiveSession();
-                await loadAuxiliaryMeta();
-                show(null);
-                report(
-                  `${result.sessions.length} sessions imported · ${result.duplicates} duplicates skipped`
-                );
-                setAdded(result.customExercises);
-              })
+            try {
+              await rest.change({ type: 'skip' });
+              await rest.reload();
+              await refreshActiveSession({ resetDrafts: true });
+              await loadAuxiliaryMeta();
+              report('Native Backup restored.');
+              setAdded(backup.customExercises.filter((e) => !known.has(e.id)));
+            } catch (syncErr) {
+              triggerWarningHaptic(settings.hapticsEnabled);
+              setErrorMessage(
+                syncErr instanceof Error
+                  ? `Native Backup was restored, but screen sync failed: ${syncErr.message}`
+                  : 'Native Backup was restored, but screen sync failed. Reopen the app to view restored data.'
+              );
             }
-          />
-        </Sheet>
-      )}
+          });
+        }}
+      />
 
-      {added.length > 0 && (
-        <Sheet title="Import complete" close={() => setAdded([])}>
-          <View style={styles.importCompleteBanner}>
-            <CheckCircle2
-              color={colors.completeGreen}
-              size={16}
-              strokeWidth={2}
-            />
-            <Text style={ui.body}>{message}</Text>
-          </View>
-          <View style={styles.importList}>
-            <Text style={styles.importLabel}>
-              NEW CUSTOM EXERCISES · {added.length}
-            </Text>
-            <Text style={ui.meta}>
-              Review muscle groups or rename anytime with the pencil in
-              Exercises.
-            </Text>
-            {added.map((e, i) => (
-              <View
-                key={e.id}
-                style={[styles.importListRow, i > 0 && styles.hairlineTop]}
-              >
-                <Text style={styles.rowTitle}>{e.name}</Text>
-                <Text style={styles.rowSub}>
-                  {e.primaryMuscle}
-                  {e.archivedAt ? ' · Archived' : ''}
-                </Text>
-              </View>
-            ))}
-          </View>
-        </Sheet>
-      )}
+      <RestOverridesSheet
+        visible={restSheetOpen}
+        busy={busy}
+        defaultSeconds={seconds}
+        overrides={restOverrides}
+        onClose={() => setRestSheetOpen(false)}
+        onClearOne={(exerciseId) => {
+          triggerLightHaptic(settings.hapticsEnabled);
+          void run(async () => {
+            await rest.clearDuration(exerciseId);
+          });
+        }}
+        onClearAll={() => {
+          triggerLightHaptic(settings.hapticsEnabled);
+          void run(async () => {
+            await rest.clearAllDurations();
+            setRestSheetOpen(false);
+            report('Custom exercise rest timers reset to default.');
+          });
+        }}
+      />
+
+      <DeletedExercisesSheet
+        visible={deletedSheetOpen}
+        busy={busy}
+        metaError={metaError}
+        deletedBuiltins={deletedBuiltins}
+        archivedCustoms={archivedCustoms}
+        onClose={() => setDeletedSheetOpen(false)}
+        onRetry={() => void loadAuxiliaryMeta()}
+        onRestoreBuiltin={(id) => {
+          triggerLightHaptic(settings.hapticsEnabled);
+          void run(async () => {
+            await repository.restoreBuiltinExercise(id);
+            await loadAuxiliaryMeta();
+          });
+        }}
+        onRestoreCustom={(id) => {
+          triggerLightHaptic(settings.hapticsEnabled);
+          void run(async () => {
+            await repository.restoreCustomExercise(id);
+            await loadAuxiliaryMeta();
+          });
+        }}
+      />
+
+      <CsvImportSheets
+        preview={preview}
+        added={added}
+        message={message}
+        busy={busy}
+        onClosePreview={() => show(null)}
+        onCommitImport={() => {
+          if (!preview) return;
+          void run(async () => {
+            const result = await repository.importCsv(preview.text, true);
+            await refreshActiveSession();
+            await loadAuxiliaryMeta();
+            show(null);
+            report(
+              `${result.sessions.length} sessions imported · ${result.duplicates} duplicates skipped`
+            );
+            setAdded(result.customExercises);
+          });
+        }}
+        onCloseAdded={() => setAdded([])}
+      />
 
       <ConfirmDialog
         visible={confirmExitSim}
@@ -1845,48 +1444,11 @@ const styles = StyleSheet.create({
   dangerText: {
     color: colors.danger,
   },
-  dangerActionLabel: {
-    ...typography.bodyStrong,
-    color: colors.danger,
-    textAlign: 'center',
-  },
   unitSegment: {
     width: 96,
   },
   deleteSegment: {
     width: 124,
-  },
-  segmentTrack: {
-    flexDirection: 'row',
-    backgroundColor: colors.surfaceRecessed,
-    borderRadius: radii.input,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    padding: 2,
-    gap: 2,
-  },
-  segmentItem: {
-    flex: 1,
-    height: 30,
-    borderRadius: radii.badge + 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: spacing.xs,
-  },
-  segmentItemActive: {
-    backgroundColor: colors.surfaceInteractive,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-  },
-  segmentItemPressed: {
-    backgroundColor: colors.surfaceCard,
-  },
-  segmentLabel: {
-    ...typography.micro,
-    color: colors.inkSecondary,
-  },
-  segmentLabelActive: {
-    color: colors.inkPrimary,
   },
   restRow: {
     paddingVertical: spacing.sm,
@@ -2062,153 +1624,6 @@ const styles = StyleSheet.create({
     ...typography.micro,
     color: colors.inkMuted,
     fontVariant: ['tabular-nums'],
-  },
-  updateVersionLine: {
-    ...typography.bodyStrong,
-    color: colors.inkPrimary,
-    fontVariant: ['tabular-nums'],
-  },
-  updateProgressWrap: {
-    gap: spacing.xs,
-    marginTop: spacing.xs,
-  },
-  updateProgressTrack: {
-    height: 6,
-    borderRadius: radii.bar,
-    backgroundColor: colors.surfaceRecessed,
-    overflow: 'hidden',
-  },
-  updateProgressFill: {
-    height: '100%',
-    backgroundColor: colors.crimsonPrimary,
-  },
-  updateCta: {
-    backgroundColor: colors.crimsonPrimary,
-  },
-  updateCtaPressed: {
-    backgroundColor: colors.crimsonPressed,
-  },
-  updateCtaLabel: {
-    ...typography.bodyStrong,
-    color: colors.obsidianGround,
-    textAlign: 'center',
-  },
-  backupDateMeta: {
-    ...typography.meta,
-    color: colors.inkSecondary,
-    fontVariant: ['tabular-nums'],
-  },
-  compareTable: {
-    backgroundColor: colors.surfaceRecessed,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    borderRadius: radii.control,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-  },
-  compareRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 7,
-  },
-  compareHeader: {
-    ...typography.micro,
-    fontSize: 10,
-    color: colors.inkMuted,
-    flex: 1,
-  },
-  compareHeaderNum: {
-    ...typography.micro,
-    fontSize: 10,
-    color: colors.inkMuted,
-    width: 66,
-    textAlign: 'right',
-  },
-  compareMetric: {
-    ...typography.body,
-    fontSize: 13,
-    color: colors.inkPrimary,
-    flex: 1,
-  },
-  compareNum: {
-    ...typography.bodyStrong,
-    fontSize: 13,
-    color: colors.inkPrimary,
-    fontVariant: ['tabular-nums'],
-    width: 66,
-    textAlign: 'right',
-  },
-  backupFirstButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm,
-    minHeight: touchTargets.minimum,
-    borderRadius: radii.control,
-    backgroundColor: colors.surfaceElevated,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    paddingHorizontal: spacing.md,
-  },
-  backupFirstLabel: {
-    ...typography.bodyStrong,
-    fontSize: 13,
-    color: colors.inkPrimary,
-  },
-  sheetList: {
-    backgroundColor: colors.surfaceCard,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    borderRadius: radii.control,
-    paddingHorizontal: spacing.md,
-  },
-  sheetItemRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-    minHeight: 52,
-    paddingVertical: spacing.sm,
-  },
-  sheetItemInfo: {
-    flex: 1,
-    minWidth: 0,
-    gap: 1,
-  },
-  importGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-  },
-  importStatTile: {
-    flexGrow: 1,
-    flexBasis: 120,
-    backgroundColor: colors.surfaceElevated,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    borderRadius: radii.control,
-    padding: spacing.md,
-    gap: 2,
-  },
-  importStatValue: {
-    ...typography.metricLarge,
-    color: colors.inkPrimary,
-  },
-  importStatLabel: {
-    ...typography.meta,
-    color: colors.inkSecondary,
-  },
-  importCompleteBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  importList: {
-    gap: spacing.sm,
-  },
-  importListRow: {
-    paddingTop: spacing.sm,
-    gap: 2,
   },
   pressedOpacity: {
     opacity: 0.72,
