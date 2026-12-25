@@ -129,3 +129,12 @@ test('createSimulatedBackup works on early Monday morning and preserves imperial
   assert.ok(radar.plateau.length >= 2);
   assert.ok(radar.declining.length >= 2);
 });
+
+test('the first simulated workout stays inside the week at Monday midnight', () => {
+  const now = new Date(2026, 11, 21, 0, 0, 0);
+  const backup = createSimulatedBackup(DEFAULT_SETTINGS, now);
+  const [session] = weekSessions(backup.sessions, now);
+  assert.equal(session.startedAt, now.toISOString());
+  assert.equal(session.completedAt, now.toISOString());
+  assert.equal(session.durationSeconds, 0);
+});

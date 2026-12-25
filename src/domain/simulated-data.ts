@@ -593,14 +593,12 @@ export function createSimulatedBackup(
       if (completedAt.getTime() > nowMs) {
         if (isCurrentWeekMondayUpperA) {
           // Guarantee at least one completed session inside the current Mon-Sun week.
-          const earliestStart = currentWeekMondayMs;
-          const safeCompletedMs = Math.max(earliestStart + 60_000, nowMs - 60_000);
           const boundedDuration = Math.min(
             durationSeconds,
-            Math.max(60, Math.floor((safeCompletedMs - earliestStart) / 1000))
+            Math.floor((nowMs - currentWeekMondayMs) / 1000)
           );
-          completedAt = new Date(safeCompletedMs);
-          startedAt = new Date(safeCompletedMs - boundedDuration * 1000);
+          completedAt = new Date(nowMs);
+          startedAt = new Date(nowMs - boundedDuration * 1000);
           slots.push({
             weekIndex,
             routineIndex,
