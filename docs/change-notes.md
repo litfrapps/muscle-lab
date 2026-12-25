@@ -1,5 +1,137 @@
 # Muscle Lab change notes
 
+## 2026-12-25 — Polish 5 minor UX & reliability items from audit
+
+**User request.** Implement the 5 recommended minor polish items from the combined audit before committing and pushing.
+
+**Implemented.**
+- **Auto-scroll horizontal telemetry charts:** Added `ChartScroll` in `src/components/analytics/TelemetryCharts.tsx` so `WeeklyVolumeChart`, `ExerciseTelemetryChart`, and `MeasurementTrendChart` open scrolled to the latest (rightmost) point when loaded or when the dataset changes.
+- **Cancel interrupted routine drags:** Updated `src/components/Routines.tsx` so `onPanResponderTerminate` resets drag state without committing an accidental reorder (`onPanResponderRelease` still commits).
+- **Honest untimed duration display:** Returned `timedSessions` from `weeklyStats` (`src/domain/volume.ts`, tested in `src/domain/volume.test.ts`), showed `—` on Home's `Time trained` tile (and partial counts like `across 2 of 3 sessions` in its popup) when imported sessions lack duration (`src/app/(tabs)/index.tsx`), and omitted fake `00:00` durations in `src/components/SessionDetail.tsx`.
+- **Expandable overload radar list:** Added a `Show all (N)` / `Show top 6` toggle in `src/components/analytics/AnalyticsOverview.tsx` (resetting when switching Up/Flat/Down bands).
+- **Midnight / foreground date refresh:** Added `AppState` foreground listeners + minute timers in `src/app/(tabs)/progress.tsx` and `src/app/(tabs)/index.tsx` so Today/This Week boundaries stay current across midnight without switching tabs.
+
+**Verified.** `npm run type-check`, `npm run lint`, and `npm test` (140/140 tests) passed. Physical Android and browser checks remain manual.
+
+## 2026-12-25 — Fix 3 Nice-to-have audit items (#18–#20)
+
+**User request.** Implement the 3 Nice-to-have items (#18–#20) from the combined audit and summarize which remaining minor findings are worth fixing.
+
+**User preferences.**
+- Keep Body Measurements Compare strictly chronological (`Baseline` older than `Compared To`, blocking identical/reversed selections) and render deltas in neutral ink (bulking/cutting agnostic).
+
+**Implemented.**
+- **#18 Dead code & unused exports:** Deleted unused `nextSetCategory` (`src/domain/sessions.ts` + its test), unused `scrollEnabled` prop on `Sheet` (`src/components/Controls.tsx`), unused `waistDelta`/`chestDelta` (`src/components/analytics/AnalyticsOverview.tsx`), and unused `initialDrafts.date` (`src/app/measurements.tsx`); un-exported 5 internal-only declarations (`OverloadItem`, `SearchableExercise`, `ExerciseFilterOptions`, `CustomExerciseFormProps`, `bodyMeasurementSchema`).
+- **#19 Measurement Compare polish:** Updated `src/app/measurements.tsx` to enforce `olderIdx > newerIdx` with disabled invalid chips, append years when check-ins span multiple years and times on same-day check-ins, and display deltas in neutral `colors.inkPrimary` / `colors.inkMuted`.
+- **#20 Release notes & tag verification:** Updated `CHANGELOG.md` `## v1.0.0` to match the real feature set (removing 12 Starter Templates and documenting Analytics, Body Measurements, Swipe/Button set delete, per-exercise notes, E1RM calculator, and local-only privacy), and added a pre-publish tag-to-`GITHUB_SHA` check in `.github/workflows/release-apk.yml`.
+
+**Verified.** `npm run type-check`, `npm run lint`, and `npm test` (140/140 tests) passed. Physical Android and browser checks remain manual.
+
+## 2026-12-25 — Fix 9 Should-fix audit items (Ponytail + Codex)
+
+**User request.** Implement the 9 Should-fix findings (#9–#17) from the combined `/ponytail-audit` + Codex audit with Codex, asking clarifying questions on product decisions first and stopping before committing.
+
+**User preferences.**
+- Cap initial rendered rows to **10** with a `"Show more"` button across Analytics History, Exercise Session Log, and Body Measurements check-in history.
+- Allow blank `Weight` cells in Legacy CSV imports only for bodyweight exercises (infer `0`); reject blank `Weight` on weighted exercises.
+- Escape all spreadsheet formula prefixes (`=`, `+`, `-`, `@`, `\t`, `\r`) with a leading `'` in exported CSV text columns while leaving Native Backup JSON untouched.
+- Add a Settings toggle (`Set delete · Swipe / Button`, default `Swipe`) so users can opt into a visible delete button on set rows instead of swipe-to-delete.
+
+**Implemented.**
+- **#9 Imperial bodyweight precision (Codex + UI):** Added `toKg` in `src/domain/measurements.ts` (3-decimal kg precision for `lbs` inputs) and wired `src/app/measurements.tsx` to use it so `lbs` weigh-ins round-trip without display drift.
+- **#10 Monday streak preservation (Codex):** Updated `consistencyHeatmap` in `src/domain/analytics.ts` so an unstarted current week no longer resets `currentWeekStreak` to `0` on Monday morning.
+- **#11 Analytics math consistency (Codex + UI):** Added unrounded `convertWeightExact` in `src/domain/progression.ts` and `roundVolume` in `src/domain/volume.ts` across weekly volume, exercise telemetry, muscle coverage, and `AnalyticsHistory.tsx`; unified 4-week rolling-average denominators across `4W`/`12W`/`All`; compared rep brackets in unrounded canonical `kg` with deterministic tie-breakers; shared `compareSessionsChronologically` across `history.ts`, `analytics.ts`, and `volume.ts`; excluded zero-E1RM sessions from weighted overload radar trends.
+- **#12 10-row list paging:** Added 10-row initial paging with `"Show more (N remaining)"` buttons in `src/components/analytics/AnalyticsHistory.tsx`, `src/components/analytics/AnalyticsExercises.tsx`, and `src/app/measurements.tsx` (resetting to 10 on filter/exercise changes).
+- **#13 Scoped state refreshes:** Added `updateLocalSettings` and `refreshBodyMeasurements` in `src/data/ActiveSessionProvider.tsx` so non-unit Settings toggles (`src/app/settings.tsx`) and check-in edits/deletes (`src/app/measurements.tsx`) no longer re-hydrate the entire workout history.
+- **#14 Timestamp-instant session ordering (Codex):** Updated `listCompletedSessions` to sort by `julianday(COALESCE(completed_at, started_at)) DESC, id DESC` in SQLite and `Date.parse(...)` in memory so timezone-offset timestamps order accurately.
+- **#15 Legacy CSV import hardening (Codex):** Validated calendar dates strictly and parsed date-only `YYYY-MM-DD` strings at local midnight in `src/domain/legacy.ts`; allowed blank CSV weights only for bodyweight exercises; keyed new content dedupe signatures on normalized source exercise names while continuing to recognize legacy ID-based keys after custom-exercise renames.
+- **#16 CSV formula protection (Codex):** Escaped formula-leading text columns (`Session ID`, `Exercise ID`, `Exercise Name`, `Notes`) in `csvExport` (`src/domain/backup.ts`).
+- **#17 Visible set-delete toggle & TalkBack fallback (Codex + UI):** Added `showSetDeleteButton` (`AppSettings`, SQLite migration 10, backward-compatible Native Backup v2 default `false`), added `Set delete · Swipe / Button` in `src/app/settings.tsx`, updated `src/components/SetRow.tsx` and `src/components/ExerciseEntryCard.tsx` to render an aligned `Trash2` button and disable swipe when enabled, and moved the swipe-mode TalkBack `delete` accessibility action onto the focusable Set Type trigger with an error-handled callback.
+- Added regression tests across `measurements.test.ts`, `analytics.test.ts`, `volume.test.ts`, `backup.test.ts`, and `repository.contract.test.ts`.
+
+**Verified.** `npm run type-check`, `npm run lint`, and `npm test` (141/141 tests, including Los Angeles timezone check) passed. Physical Android and browser visual checks remain manual.
+
+## 2026-12-25 — Fix 8 Must-fix audit items (Ponytail + Codex)
+
+**User request.** Run `/ponytail-audit` alongside a read-only Codex audit before committing and pushing, then fix only the 8 Must-fix findings with Codex and stop before committing.
+
+**User preferences.**
+- When switching `kg`/`lbs` in Settings during an active workout, automatically convert existing active set weights to preserve physical load (instead of keeping old units or relabeling without conversion).
+- Set Android `allowBackup` to `false` in `app.json` to enforce strict local-only privacy (relying on manual Native Backup JSON).
+- Stop after verification and Codex review so the user can inspect changes before committing and pushing.
+
+**Implemented.**
+- **#1 Active unit conversion (Codex + UI):** Updated `updateExerciseEntryUnit` and `updateSettings` in `src/data/sqlite-repository.ts` and `src/data/memory-repository.ts` so changing `preferredUnit` converts all non-null set weights across the active session atomically inside one transaction (preserving `0` and `null`, rolling back cleanly on error); updated `src/app/settings.tsx` to call `updateSettings` directly and reset live drafts via `refreshActiveSession({ resetDrafts: true })`.
+- **#2 Active-session mutation guard (Codex):** Required parent session `status === 'in_progress'` across all 8 active entry/set mutation methods in both SQLite and memory repositories so stale callbacks cannot mutate completed workouts or break backup exports.
+- **#3 Finish guard for failed/in-flight set writes:** Updated `src/components/ActiveSessionView.tsx` to track in-flight set updates/deletes and unresolved failed set fields (`pendingUpdatesRef`, per-field `${setId}:${field}` keys in `failedMutationsRef`), blocking Finish until pending writes succeed or every failed field is re-saved/removed.
+- **#4 Stale drafts after restore/unit change:** Added `sessionRevision`, `getRestoreRevision()`, and `invalidateAfterRestore()` in `src/data/ActiveSessionProvider.tsx`, keyed `ActiveSessionView` on `${activeSession.id}:${sessionRevision}` in `src/app/(tabs)/workout.tsx`, skipped unmount note flushes when a restore invalidated the mounted session, and invoked `invalidateAfterRestore()` immediately after `restoreBackup` in `src/app/settings.tsx` so failed post-restore refreshes never leave stale workout UI mounted.
+- **#5 SQLite parameter-limit batching (Codex):** Batched `IN (...)` queries in `hydrateSessions` (`src/data/sqlite-repository.ts`) into 500-ID chunks so histories exceeding 32,766 entries hydrate and export cleanly in original order.
+- **#6 Disable Android cloud backup:** Changed `expo.android.allowBackup` to `false` in `app.json`.
+- **#7 Exportable legacy import timestamps (Codex):** Validated generated `startedAt` and `completedAt` against the Native Backup ISO-8601 datetime schema in `src/domain/legacy.ts`, rejecting overflowing durations before import.
+- **#8 Plain-English Body Measurement errors (Codex):** Replaced raw Zod `.parse()` errors in `src/domain/measurements.ts` and repository `saveBodyMeasurement` with `safeParse` and human-readable field/range error messages.
+- Added/updated regression tests in `src/data/repository.contract.test.ts`, `src/domain/backup.test.ts`, and `src/domain/measurements.test.ts`.
+
+**Verified.** `npm run type-check`, `npm run lint`, and `npm test` (128/128 tests) passed; Codex also verified 32,767-entry SQLite export and failed-conversion rollback. Physical Android testing and browser visual checks remain manual.
+
+## 2026-12-25 — Refresh the three-month demo backup
+
+**User request.** Populate Body Measurements and other new features in the existing simulation so they can be inspected after restore.
+
+**Implementation choices.** Updated the local, Git-ignored `.scratch/references/muscle-lab-demo-backup-3-months.json` in place. Added 14 weekly morning check-ins from September 24 through December 24 with weight, body fat, all 13 tape measurements and examples of left, right and even symmetry. Adjusted December sets to show all five bench press rep brackets and all three radar trends. Added five saved exercise notes. Kept all 52 workouts, 1,018 sets and four routines.
+
+**Verified.** Restored and re-exported the file in isolated memory and SQLite repositories. Checked metric and imperial trends, date comparisons, symmetry, 12 active weeks, rep and effort splits, muscle and routine filters, PRs and note reuse. The radar shows 20 progressing, two plateaued and two declining exercises. Device and visual checks remain manual. Export a personal backup before restoring the demo because restore replaces current data.
+
+## 2026-12-24 — Rename Progress tab to Analytics (3-segment telemetry) and add Body Measurements with visual tape guides
+
+**User request.** Decide whether to add an Analytics tab or expand Progress; rename the 4th tab to **Analytics** with a **3-segment bar** (`Overview` | `Exercises` | `History`), upgrade the tab to cleaner "scientific" telemetry visuals, implement all 10 proposed macro/micro/history analytics features, and add a **Body Measurements** tracker with visual guides on how to measure body parts, check-in logging, and over-time comparisons (splitting work with Codex and applying `/impeccable` design guidance).
+
+**User preferences.**
+- Keep 4 bottom tabs and rename the 4th tab from `Progress` to `Analytics`.
+- Organize `Analytics` with a 3-segment bar (`Overview`, `Exercises`, `History`) and cleaner precision-telemetry visuals.
+- Include all 10 proposed analytics capabilities (weekly volume/tonnage curve, muscle balance & antagonist ratios, 12-week consistency heatmap & density, rep-range/effort split, overload/stall radar, multi-metric exercise progression chart, rep-bracket bests, structured session log + smarter picker, compact intensity calendar, and routine/muscle-filterable archive).
+- Include Body Measurements with visual anatomical guides on how to measure parts, logging, and over-time comparisons.
+
+**Implemented.**
+- **Pure domain modules (Codex):**
+  - Added `src/domain/analytics.ts` and `src/domain/analytics.test.ts` (weekly volume & 4-week rolling average, antagonist effective-volume ratios, 12-week consistency heatmap & sets/hour density, rep-range & effort splits, overload/stall radar, multi-metric exercise telemetry with PR pins, 5 rep-bracket bests, picker summaries, monthly calendar totals, and session filtering).
+  - Added `src/domain/measurements.ts` and `src/domain/measurements.test.ts` (13 anatomical sites with SVG landmark coordinates and landmark/posture/tape cues, `cm`/`in` conversion, validation bounds, series sorting, two-date comparisons, and bilateral L/R symmetry).
+- **Persistence & Backup (Codex):**
+  - Added SQLite migration 9 (`body_measurements` table) in `src/data/migrations.ts`, repository CRUD (`listBodyMeasurements`, `saveBodyMeasurement`, `deleteBodyMeasurement`) across `src/data/types.ts`, `src/data/sqlite-repository.ts`, and `src/data/memory-repository.ts` (plus 3 seeded web check-ins), backward-compatible `bodyMeasurements` (default `[]`) in Native Backup v2 (`src/domain/backup.ts`), and `bodyMeasurements` state in `src/data/ActiveSessionProvider.tsx`, with contract and backup tests.
+- **Scientific Analytics & Body Measurements UI:**
+  - Renamed the 4th tab to `Analytics` (`Activity` icon) in `src/app/(tabs)/_layout.tsx` (preserving `/progress` route compatibility) and registered pushed route `measurements` in `src/app/_layout.tsx`.
+  - Built precision SVG telemetry primitives (`src/components/analytics/TelemetryCharts.tsx`) and 3 segments (`AnalyticsOverview.tsx`, `AnalyticsExercises.tsx`, `AnalyticsHistory.tsx`) wired into `src/app/(tabs)/progress.tsx` with a `Body` header trigger; deleted obsolete `src/components/ProgressChart.tsx`.
+  - Built `src/app/measurements.tsx` and `src/components/BodyMeasurementGuide.tsx` with `cm`/`in` unit switch, `Trends` / `Compare` / `Guide` views, SVG silhouette tape-line overlays + anatomical protocol cards, inline per-site visual guides inside the Log/Edit Check-in modal, bilateral symmetry breakdown, and two-date comparison table.
+  - Updated `DESIGN.md` and `GLOSSARY.md`.
+
+**Implementation choices.** Kept Body Measurements on a dedicated pushed screen (`/measurements`) reachable from both the `ANALYTICS` header and an `Overview` summary card so the 3-segment bar stays roomy on 320 px screens; stored body measurements canonically in `kg` and `cm` for lossless cross-unit comparisons; capped rendered SVG chart windows to the latest 40 points to bound Android SVG bitmap memory.
+
+**Pre-push review fixes (`codex exec review --uncommitted`).** Preserved unchanged canonical values and timestamps when editing a body check-in; used current time-of-day + ID tie-breakers for deterministic same-day check-in ordering; separated save and refresh error handling so a failed refresh never duplicates a newly saved check-in; included up to 3 preceding weeks when computing `4W`/`12W` rolling averages and aligned `periodSessions` `4W`/`12W` boundaries to the same Monday buckets; classified overload radar trends in canonical `kg` so unit switches cannot move radar bands; aligned PR pin chronological ordering with Home's `recentPRs`; passed Analytics' selected window into `MuscleCoverage` Breakdown; bounded chart SVG widths to 40 points; and restored 44 px minimum touch targets on segmented controls and heatmap day steppers.
+
+**Verified.** `npm run type-check`, `npm run lint`, and `npm test` (124 tests) passed. Visual inspection on web and physical Android testing remain manual.
+
+## 2026-12-24 — Redesign Home with Slash & Rule rails, Welcome Card, Time trained, centered stat popups, and active tab bar
+
+**User request.** Add red lines/accents similar to `hypertrophy-lab` v1 and a short welcome card at the top via 3 comparison designs (`/impeccable`). After reviewing A/B/C in `.scratch/home/index.html`, the user chose **Slash & Rule** with these adjustments:
+- Header shows only the logo, `MUSCLE LAB`, and Settings (move the date out of the header; remove the red line below `MUSCLE LAB`).
+- Welcome Card shows `Train Smarter. Build More.` + subtitle + today’s date and a full-width solid crimson `Start Workout` / `Resume Workout` CTA (remove `52 sessions logged`, top card red line, and bottom slashes).
+- Replace the weekly grid’s Start Workout slot with **Time trained**, and render weekly stat popups as centered modal dialogs rather than bottom sheets.
+- Use Design B’s flush top-border crimson indicator on the active bottom tab.
+
+**Implemented.**
+- Added `formatCompactDuration` in `src/domain/sessions.ts` and `totalDurationSeconds` to `weeklyStats` in `src/domain/volume.ts`, with unit tests in `src/domain/sessions.test.ts` and `src/domain/volume.test.ts`.
+- Updated `src/app/(tabs)/index.tsx`:
+  - Removed `subtitle` from `ScreenShell` so the Home header displays only the brand mark, `MUSCLE LAB`, and Settings button.
+  - Added the neutral Welcome Card with `TRAIN SMARTER. BUILD MORE.`, supporting line, moved live date, and full-width solid crimson `Start Workout` / `Resume Workout` CTA.
+  - Added `SectionRail` (connecting hairline ending in `#FF1E27` + crisp SVG `///` slashes) above `This week · Mon–Sun`, `Recent Personal Records`, `Recent Completed Sessions`, and the first-run card.
+  - Replaced the weekly grid’s Start Workout tile with `Time trained` (`formatCompactDuration`), paired with `Training days`, `Muscle coverage`, and `Working sets` (all with `#FF1E27` chevrons; crimson `Timer` icons on sessions).
+  - Converted `WeeklyStat` detail overlays (`Training days`, `Working sets`, `Time trained`) from opaque full-screen `Sheet` to centered dimmed-scrim popup modals (`colors.scrim`, `borderStrong`, tap-outside dismiss, `X` close button, scrollable body).
+- Updated `src/app/(tabs)/_layout.tsx` to display a flush `2px` crimson top-edge indicator bar above the active tab.
+- Updated `.scratch/home/` to reflect the centered popup modal and `Time trained` default.
+
+**Implementation choices.** Rendered the `///` section slashes via `react-native-svg` (`Polygon`) for consistent geometry across Android and web without transform clipping; kept `MuscleCoverage` on its existing interactive modal.
+
+**Verified.** `npm run type-check`, `npm run lint`, and `npm test` passed. Visual inspection on web and physical Android testing remain manual.
+
 ## 2026-12-24 — Ignore and untrack `.scratch/` and `.impeccable/`
 
 **User request.** Ignore files that don't need to be pushed to `main` and check the repo for any already-pushed unnecessary files.

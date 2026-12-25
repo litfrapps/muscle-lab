@@ -101,10 +101,13 @@ _Avoid_: Weekly sets, total sets
 **Direct set share**:
 The percentage of qualifying **Sets** in the selected period that target a **Muscle Group** as the **Primary Muscle**. Each set contributes once. Secondary work appears separately in the breakdown.
 
+**Body Measurement**:
+A dated anthropometric check-in storing optional bodyweight (canonical `kg`), body fat percentage, and up to 13 circumference tape sites (canonical `cm`, displayed in `cm` or `in`) with anatomical landmark guides, bilateral symmetry deltas, and over-time comparisons.
+
 ### Data Portability
 
 **Native Backup**:
-A versioned Muscle Lab v2 JSON archive containing all **Sessions**, **Routines**, **Custom Exercises**, favorites, per-**Exercise** rest durations, persistent per-**Exercise** notes, and settings; restoring performs a confirmed replace-all.
+A versioned Muscle Lab v2 JSON archive containing all **Sessions**, **Body Measurements**, **Routines**, **Custom Exercises**, favorites, per-**Exercise** rest durations, persistent per-**Exercise** notes, and settings; restoring performs a confirmed replace-all.
 _Avoid_: Full export, dump
 
 **Legacy Import**:
