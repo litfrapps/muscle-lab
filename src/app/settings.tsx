@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
@@ -10,6 +10,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -41,7 +42,6 @@ import {
 import {
   Action,
   AlertDialog,
-  ConfirmDialog,
   Sheet,
   ui,
 } from '@/components/Controls';
@@ -113,6 +113,22 @@ const SET_DELETE_OPTIONS: readonly { value: SetDeleteMode; label: string }[] = [
 
 const INSTALLED_VERSION = getInstalledVersion();
 const IS_ANDROID = Platform.OS === 'android';
+
+function formatShortDate(iso: string, includeTime = false): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const datePart = d.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+  if (!includeTime) return datePart;
+  const timePart = d.toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+  return `${datePart} · ${timePart}`;
+}
 
 function CompactSegment<T extends string>({
   options,
@@ -302,6 +318,7 @@ function ActionRow({
 export default function SettingsScreen() {
   const { repository } = useRepository();
   const {
+    activeSession,
     settings,
     rest,
     invalidateAfterRestore,
@@ -314,10 +331,12 @@ export default function SettingsScreen() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [backup, restore] = useState<Backup | null>(null);
+  const [preRestoreExported, setPreRestoreExported] = useState(false);
   const [added, setAdded] = useState<Exercise[]>([]);
   const [preview, show] = useState<{ text: string; plan: ImportPlan } | null>(
     null
   );
+  const [routineCount, setRoutineCount] = useState<number | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [upToDateVersion, setUpToDateVersion] = useState<string | null>(null);
   const [updateManifest, setUpdateManifest] = useState<UpdateManifest | null>(
@@ -326,6 +345,23 @@ export default function SettingsScreen() {
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
+
+  const loadAuxiliaryMeta = useCallback(async () => {
+    try {
+      const [routines] = await Promise.all([
+        repository.listRoutines(),
+      ]);
+      setRoutineCount(routines.length);
+    } catch {
+      setRoutineCount(null);
+    }
+  }, [repository]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadAuxiliaryMeta();
+    }, [loadAuxiliaryMeta])
+  );
 
   async function handleCheckForUpdate() {
     if (checkingUpdate || downloadingUpdate) return;
@@ -384,6 +420,7 @@ export default function SettingsScreen() {
         e instanceof Error ? e.message : 'Unable to access file.'
       );
       restore(null);
+      setPreRestoreExported(false);
       show(null);
     } finally {
       setBusy(false);
@@ -417,6 +454,27 @@ export default function SettingsScreen() {
     if (clamped === settings.defaultRestSeconds) return;
     update({ defaultRestSeconds: clamped });
   }
+
+  async function exportNativeBackupSnapshot() {
+    const rawSnapshot = await repository.exportBackup();
+    const exportedAt = new Date().toISOString();
+    const snapshot: Backup = {
+      ...rawSnapshot,
+      exportedAt,
+      settings: {
+        ...rawSnapshot.settings,
+        lastBackupAt: exportedAt,
+      },
+    };
+    await saveText(JSON.stringify(snapshot), 'json');
+    const next = await repository.updateSettings({
+      lastBackupAt: exportedAt,
+    });
+    updateLocalSettings(next);
+  }
+
+  const currentTotalSessions =
+    completedSessions.length + (activeSession ? 1 : 0);
 
   const seconds = settings.defaultRestSeconds;
   const setDeleteMode: SetDeleteMode = settings.showSetDeleteButton
@@ -694,13 +752,13 @@ export default function SettingsScreen() {
             <Download color={colors.inkSecondary} size={17} strokeWidth={1.9} />
           }
           title="Export Native Backup"
-          description="Full JSON snapshot of sessions, routines & settings"
-          disabled={busy}
-          onPress={() =>
-            void run(async () =>
-              saveText(JSON.stringify(await repository.exportBackup()), 'json')
-            )
+          description={
+            settings.lastBackupAt
+              ? `${IS_ANDROID ? 'Last shared' : 'Last exported'} ${formatShortDate(settings.lastBackupAt)}`
+              : 'Not exported yet · Full JSON snapshot'
           }
+          disabled={busy}
+          onPress={() => void run(exportNativeBackupSnapshot)}
         />
 
         <ActionRow
@@ -747,7 +805,9 @@ export default function SettingsScreen() {
             void run(async () => {
               const text = await pickText();
               if (text === undefined) return;
-              restore(validateBackup(JSON.parse(text)));
+              const parsed = validateBackup(JSON.parse(text));
+              setPreRestoreExported(false);
+              restore(parsed);
               triggerWarningHaptic(settings.hapticsEnabled);
             })
           }
@@ -920,35 +980,172 @@ export default function SettingsScreen() {
         </View>
       </Modal>
 
-      <ConfirmDialog
+      <Modal
         visible={backup !== null}
-        title="Replace all data?"
-        message={
-          backup
-            ? `This permanently replaces all current data, including your Active Session, and cancels your Rest Timer. The Native Backup contains ${backup.sessions.length} Sessions and ${backup.routines.length} Routines.`
-            : ''
-        }
-        confirmLabel={busy ? 'Replacing...' : 'Replace all data'}
-        disabled={busy}
-        onCancel={() => restore(null)}
-        onConfirm={() => {
-          if (!backup) return;
-          void run(async () => {
-            const existing = await repository.listCustomExercises({
-              includeArchived: true,
-            });
-            const known = new Set(existing.map((e) => e.id));
-            await repository.restoreBackup(backup);
-            invalidateAfterRestore();
-            await rest.change({ type: 'skip' });
-            await rest.reload();
-            await refreshActiveSession({ resetDrafts: true });
+        transparent
+        statusBarTranslucent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!busy) {
             restore(null);
-            report('Native Backup restored.');
-            setAdded(backup.customExercises.filter((e) => !known.has(e.id)));
-          });
+            setPreRestoreExported(false);
+          }
         }}
-      />
+      >
+        <View style={ui.dialogOverlay}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss restore confirmation"
+            disabled={busy}
+            onPress={() => {
+              restore(null);
+              setPreRestoreExported(false);
+            }}
+            style={StyleSheet.absoluteFill}
+          />
+          <View accessibilityViewIsModal style={ui.dialog}>
+            <ScrollView
+              style={ui.dialogBody}
+              contentContainerStyle={ui.dialogBodyContent}
+              bounces={false}
+            >
+              <Text style={ui.title}>Replace all data?</Text>
+              {backup ? (
+                <>
+                  <Text style={ui.confirmationCopy}>
+                    This permanently replaces all device data, including any
+                    Active Session, and cancels your Rest Timer.
+                  </Text>
+                  <Text style={styles.backupDateMeta}>
+                    Backup exported {formatShortDate(backup.exportedAt, true)}
+                  </Text>
+                  <View style={styles.compareTable}>
+                    <View style={styles.compareRow}>
+                      <Text style={styles.compareHeader}>DATA</Text>
+                      <Text style={styles.compareHeaderNum}>CURRENT</Text>
+                      <Text style={styles.compareHeaderNum}>BACKUP</Text>
+                    </View>
+                    <View style={[styles.compareRow, styles.hairlineTop]}>
+                      <Text style={styles.compareMetric}>Sessions</Text>
+                      <Text style={styles.compareNum}>
+                        {currentTotalSessions}
+                      </Text>
+                      <Text style={styles.compareNum}>
+                        {backup.sessions.length}
+                      </Text>
+                    </View>
+                    <View style={[styles.compareRow, styles.hairlineTop]}>
+                      <Text style={styles.compareMetric}>Routines</Text>
+                      <Text style={styles.compareNum}>
+                        {routineCount === null ? '—' : routineCount}
+                      </Text>
+                      <Text style={styles.compareNum}>
+                        {backup.routines.length}
+                      </Text>
+                    </View>
+                    <View style={[styles.compareRow, styles.hairlineTop]}>
+                      <Text style={styles.compareMetric}>Check-ins</Text>
+                      <Text style={styles.compareNum}>
+                        {bodyMeasurements.length}
+                      </Text>
+                      <Text style={styles.compareNum}>
+                        {backup.bodyMeasurements.length}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Export current device backup before replacing"
+                    disabled={busy}
+                    onPress={() =>
+                      void run(async () => {
+                        await exportNativeBackupSnapshot();
+                        setPreRestoreExported(true);
+                      })
+                    }
+                    style={({ pressed }) => [
+                      styles.backupFirstButton,
+                      pressed && !busy && ui.cancelPressed,
+                      busy && ui.disabled,
+                    ]}
+                  >
+                    <Download
+                      color={colors.inkPrimary}
+                      size={15}
+                      strokeWidth={2}
+                    />
+                    <Text style={styles.backupFirstLabel}>
+                      {preRestoreExported
+                        ? IS_ANDROID
+                          ? 'Share sheet opened · Tap to retry'
+                          : 'Current backup downloaded'
+                        : IS_ANDROID
+                          ? 'Share current backup first'
+                          : 'Export current data first'}
+                    </Text>
+                  </Pressable>
+                </>
+              ) : null}
+            </ScrollView>
+            <View style={ui.confirmationActions}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Cancel restore"
+                disabled={busy}
+                onPress={() => {
+                  restore(null);
+                  setPreRestoreExported(false);
+                }}
+                style={({ pressed }) => [
+                  ui.confirmationButton,
+                  ui.cancel,
+                  pressed && !busy && ui.cancelPressed,
+                  busy && ui.disabled,
+                ]}
+              >
+                <Text style={ui.label}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Confirm replace all data"
+                disabled={busy}
+                onPress={() => {
+                  if (!backup) return;
+                  void run(async () => {
+                    const existing = await repository.listCustomExercises({
+                      includeArchived: true,
+                    });
+                    const known = new Set(existing.map((e) => e.id));
+                    await repository.restoreBackup(backup);
+                    invalidateAfterRestore();
+                    await rest.change({ type: 'skip' });
+                    await rest.reload();
+                    await refreshActiveSession({ resetDrafts: true });
+                    await loadAuxiliaryMeta();
+                    restore(null);
+                    setPreRestoreExported(false);
+                    report('Native Backup restored.');
+                    setAdded(
+                      backup.customExercises.filter((e) => !known.has(e.id))
+                    );
+                  });
+                }}
+                style={({ pressed }) => [
+                  ui.confirmationButton,
+                  ui.cancel,
+                  pressed && !busy && ui.cancelPressed,
+                  busy && ui.disabled,
+                ]}
+              >
+                <Text style={styles.dangerActionLabel}>
+                  {busy ? 'Replacing…' : 'Replace all data'}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {preview && plan && (
         <Sheet title="Review CSV Import" close={() => show(null)}>
@@ -1004,6 +1201,7 @@ export default function SettingsScreen() {
               void run(async () => {
                 const result = await repository.importCsv(preview.text, true);
                 await refreshActiveSession();
+                await loadAuxiliaryMeta();
                 show(null);
                 report(
                   `${result.sessions.length} sessions imported · ${result.duplicates} duplicates skipped`
@@ -1130,6 +1328,11 @@ const styles = StyleSheet.create({
   },
   dangerText: {
     color: colors.danger,
+  },
+  dangerActionLabel: {
+    ...typography.bodyStrong,
+    color: colors.danger,
+    textAlign: 'center',
   },
   unitSegment: {
     width: 96,
@@ -1337,6 +1540,68 @@ const styles = StyleSheet.create({
     ...typography.bodyStrong,
     color: colors.obsidianGround,
     textAlign: 'center',
+  },
+  backupDateMeta: {
+    ...typography.meta,
+    color: colors.inkSecondary,
+    fontVariant: ['tabular-nums'],
+  },
+  compareTable: {
+    backgroundColor: colors.surfaceRecessed,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    borderRadius: radii.control,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+  },
+  compareRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 7,
+  },
+  compareHeader: {
+    ...typography.micro,
+    fontSize: 10,
+    color: colors.inkMuted,
+    flex: 1,
+  },
+  compareHeaderNum: {
+    ...typography.micro,
+    fontSize: 10,
+    color: colors.inkMuted,
+    width: 66,
+    textAlign: 'right',
+  },
+  compareMetric: {
+    ...typography.body,
+    fontSize: 13,
+    color: colors.inkPrimary,
+    flex: 1,
+  },
+  compareNum: {
+    ...typography.bodyStrong,
+    fontSize: 13,
+    color: colors.inkPrimary,
+    fontVariant: ['tabular-nums'],
+    width: 66,
+    textAlign: 'right',
+  },
+  backupFirstButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    minHeight: touchTargets.minimum,
+    borderRadius: radii.control,
+    backgroundColor: colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    paddingHorizontal: spacing.md,
+  },
+  backupFirstLabel: {
+    ...typography.bodyStrong,
+    fontSize: 13,
+    color: colors.inkPrimary,
   },
   importGrid: {
     flexDirection: 'row',
