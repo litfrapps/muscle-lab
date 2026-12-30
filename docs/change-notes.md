@@ -1,5 +1,236 @@
 # Muscle Lab change notes
 
+## 2026-12-31 — Bump app version to v1.8.2 and add user-friendly update log
+
+**User request.** Update Muscle Lab's version label from `1.0.0` to `1.8.2` to reflect the real milestones built since the initial core logger, and create a user-friendly update log in the repo covering all new features and updates without technical or minor bug-fix details.
+
+**Implemented.**
+- Bumped app version to `1.8.2` in `app.json`, `package.json`, `package-lock.json`, and the fallback constant in `src/utils/appUpdate.ts`.
+- Added the `## v1.8.2` release notes section to `CHANGELOG.md` (preserving `## v1.0.0` below) so `.github/workflows/release-apk.yml` extracts release metadata cleanly for `v1.8.2`.
+- Created `docs/update-log.md` summarizing user-facing features and milestones from `v1.0.0` through `v1.8.2` in plain language (including the Home Weekly Volume breakdown).
+
+**Pending.** Updating the private APK download badge in `README.md` once a new `v1.8.2` release artifact is built.
+
+## 2026-12-31 — Replace Home Training days with Weekly volume and session volume breakdown
+
+**User request.** Replace the `Training days` tile on Home with weekly volume done, and when pressed show the list of all exercises for that week along with each session's volume.
+
+**User preference.** Replace the `Training days` tile in the `This week · Mon–Sun` 2×2 grid (reversing the earlier 2026-12-21 / 2026-12-24 decision to show `Training days` there) with a `Weekly volume` metric whose detail popup lists the week's exercises and displays each session's volume.
+
+**Implemented.**
+- Updated `weeklyStats(week, unit)` in `src/domain/volume.ts` to replace `days` with `totalVolume` and per-session `sessions` breakdowns (`volume`, `workingSets`, and per-exercise `exercises` with `workingSets` and `volume` converted to `unit` via `convertWeightExact`, merging repeated exercise entries per session and excluding warmups). Updated `src/domain/volume.test.ts` to assert weekly totals, per-session volumes, mixed `kg`/`lbs` conversion, and duplicate exercise merging.
+- Updated `src/app/(tabs)/index.tsx`:
+  - Replaced `Training days` with `Weekly volume` (`formatWeeklyVolumeTile(totalVolume, settings.preferredUnit)`, single-line `adjustsFontSizeToFit` to stay clean on 320 px widths).
+  - Rendered the `Weekly volume` popup modal with total weekly tonnage across sessions, each session's title/date/volume header, and a recessed list of all exercises performed in each session with sets and exercise volume (`Warmup sets only` if a session had no qualifying sets).
+  - Added session volume (`tonnage > 0`) to `WorkoutSummary` in `Recent Completed Sessions` alongside duration so Home matches `Analytics → History`.
+- Updated `DESIGN.md` to reflect `Weekly volume` and session volume in Home's Information Architecture.
+
+**Implementation choices.** Grouped the week's exercises under each session block inside the `Weekly volume` popup (rather than two separate lists) so each session's volume and its exercises read together without duplication, omitted `0 kg` on pure bodyweight exercise rows while still listing their set counts, and compacted tile values only at `>= 100,000` so typical weekly totals stay exact on the card.
+
+**Verified.** `npm run type-check`, `npm run lint`, and `npm test` (`236/236`) passed. Visual inspection on `npm run web` and physical Android/iOS testing remain manual.
+
+## 2026-12-31 — Whole-repo Ponytail + Codex audit fixes (PWA storage, Active Session safety, CSV, Rest Timer, Body Lab & CI)
+
+**User request.** Run a combined Ponytail and Codex whole-repo audit, then fix all findings (Must-Fix, Should-Fix, Nice-to-Have, and CI/release hardening) in collaboration with Codex and verify everything.
+
+**Implemented.**
+- **Web/iOS PWA persistence & offline reliability (`src/data/web-storage-repository.ts`, `src/data/web-storage-repository.test.ts`, `src/domain/web-safeguards.ts`, `src/domain/web-safeguards.test.ts`, `src/components/WebSafeguardBanner.tsx`, `public/sw.js`, `scripts/generate-sw-precache.mjs`, `package.json`):**
+  - Blocked all web repository reads and mutations until `init()` succeeds, and gated interactive app screens behind `repoError` recovery in `ActiveSessionProvider.tsx` so failed storage loads cannot overwrite history.
+  - Added IndexedDB snapshot revision checking inside `readwrite` transactions to reject stale multi-tab overwrites, plus `onclose`/`onversionchange` reconnect handling and single-retry recovery for closed Safari/WebKit `IDBDatabase` handles.
+  - Split hot Active Session edits (`updateSet`, `addSet`, `deleteSet`, notes, entries, non-remembered rest timer) onto a lightweight `active_patch` IndexedDB record so keystrokes no longer export/validate full history; reads are queued behind pending mutations so rolled-back edits are never observed.
+  - Tracked committed data changes in `localStorage` (`recordWebDataChange`/`readWebLastDataChange`) so `WebSafeguardBanner` nudges after historical CSV imports or measurement edits even when no newer workout dates exist.
+  - Updated `public/sw.js` to delete only `muscle-lab-pwa-*` caches, wrap runtime `cache.put()` writes in `event.waitUntil()`, and added `scripts/generate-sw-precache.mjs` to `npm run build:web` so first-install offline launches precache all exported JS bundles and fonts.
+- **Active Session, Settings, Rest Timer & UI polish (`src/components/ActiveSessionView.tsx`, `src/components/RestToast.tsx`, `src/components/ScreenShell.tsx`, `src/app/(tabs)/workout.tsx`, `src/app/(tabs)/exercises.tsx`, `src/app/calculators.tsx`, `src/app/settings.tsx`, `src/data/useCatalog.ts`, `src/components/Routines.tsx`, `src/data/useRest.ts`):**
+  - Required authoritative repository checks after `Promise.allSettled` before confirming Exercise Swap, keyed `<ExerciseEntryCard>` on `${entry.id}:${entry.exerciseId}` to prevent stale note leakage across swaps, and added a `ConfirmDialog` before `Remove Exercise` deletes completed sets (preserving pending note drafts until removal succeeds).
+  - Separated `unitWriteIdRef` from `settingsWriteIdRef` in `settings.tsx` so rapid preference taps after a `kg`/`lbs` switch never skip `refreshActiveSession({ resetDrafts: true })`.
+  - Gated `useCatalog`, `Routines`, and `Settings` focus loads on repository `ready`.
+  - Updated `useRest.ts` to invalidate stale reloads when `change()` runs, persist before canceling existing OS alerts, and reload persisted timer state on write failure.
+  - Exposed `hasTopBanner` (`isSimulated || webBannerVisible`) so `WebSafeguardBanner` suppresses double top safe-area padding on notched iOS PWAs and offsets `RestToast`.
+- **Domain, SQLite, CSV & Body Lab fixes (`src/domain/warmups.ts`, `src/domain/exercises.ts`, `src/domain/csv-import.ts`, `src/components/SettingsModals.tsx`, `src/data/expo-sqlite-executor.ts`, `src/data/sqlite-repository.ts`, `src/data/memory-repository.ts`, `src/app/measurements.tsx`, `src/components/BodyMeasurementGuide.tsx`):**
+  - Stopped `findTargetSetForCalculator` from overwriting unchecked warm-ups when all working sets are complete, and counted only non-warm-up sets in `replaceExerciseEntry` so swapping after generating warm-ups does not inflate working set counts.
+  - Fixed `extractMovementPatterns` stem matching so substrings like `"narrow"` no longer match `"row"`.
+  - Added `unitAssumed` detection and `defaultUnit` selection in `Review CSV Import` for unitless Strong CSV files, and fixed Muscle Lab CSV round-trips for consecutive single-set `[1, 1]` entries with separate notes.
+  - Serialized all `expo-sqlite` queries through `txQueue` on the main connection with `BEGIN IMMEDIATE` so `PRAGMA foreign_keys = ON` (set outside transactions) actually applies to native transactions.
+  - Blocked closing the Body Lab check-in modal while `saving`, displayed distinct relaxed vs. flexed tape cues in `BodyMeasurementGuide`, and deleted obsolete `createSeededWebRepository()` (`-179` lines).
+- **CI & release workflows (`.github/workflows/ci.yml`, `.github/workflows/release-apk.yml`):**
+  - Added offline web bundle build and precache assertions to `ci.yml`, and separated `release-apk.yml` into `apk` (`contents: read`) and `publish` (`contents: write`) jobs using the verified artifact.
+
+**Verified.** `npm run type-check`, `npm run lint` (0 errors, 0 warnings), `npm test` (236/236), `npm run build:web` (including offline precache assertions for JS, fonts, `chime.wav`, and Home logo PNG), and a cross-model Codex diff review (fixing all 8 app-code review findings: bounded Rest Timer expiration failure suppression + orphaned alert cancellation, authoritative completed-set recheck in `executeSwapExercise`, background/`pagehide` note flushing, deferred SW activation without `skipWaiting()` mid-workout cache wipe, WAV/PNG precaching, preserving 5-workout/7-day backup nudge thresholds on `finishActiveSession`, scrollable `ExerciseActionsModal`, and 44×44 Home menu touch target) all passed. Physical Android/iPhone Safari testing and live GitHub Actions runs remain manual.
+
+## 2026-12-31 — Harden iOS PWA active session persistence on background and app exit
+
+**User request.** Verify whether the iOS PWA keeps an active workout session intact across app exits, switching apps, and clearing from Recently Used (and saves after finishing), then harden the two gaps found during review.
+
+**Implemented.**
+- **Flush debounced exercise notes on background/exit (`src/components/ActiveSessionView.tsx`):** Added an effect that flushes pending debounced exercise notes immediately on `AppState` leaving `'active'` and on web `document` `visibilitychange` (`hidden`) and `window` `pagehide`, preventing loss of notes typed within the 300 ms debounce window before switching apps or swiping away.
+- **Reconnect and retry async WebKit IndexedDB aborts (`src/data/web-storage-repository.ts`, `src/data/web-storage-repository.test.ts`):** Unified IndexedDB reconnection into `runTransaction()` so both synchronous `InvalidStateError` throws and asynchronous mid-transaction `tx.onabort` disconnects (`UnknownError`, `AbortError`, `InvalidStateError`, or silent null-error suspension aborts) clear the stale `dbPromise` and retry once on a fresh connection, while keeping `QuotaExceededError` and cross-tab revision conflicts non-retried. Added unit tests covering async `UnknownError`, silent `null` abort, repeated disconnect recovery, and non-retried `QuotaExceededError`.
+
+**Implementation choices.** Kept the PWA's `start_url` on `/` (landing on Home with the `ACTIVE SESSION` bar and `Resume Workout` tile after a cold relaunch) rather than adding unrequested auto-redirect to `/workout`.
+
+**Verified.** `npm run type-check`, `npm run lint` (0 errors), and `npm test` (`236/236`) passed. Live physical iPhone Safari Home Screen testing remains manual.
+
+## 2026-12-31 — In-session Active Session tools (Plate Calculator apply, Warm-up Generator, Smart Swap, and consolidated card menu)
+
+**User request.** Add practical in-session workout tools (Plate Calculator and others) after asking clarifying questions about scope, placement, calculator integration, and card header layout.
+
+**User preferences.**
+- Ship three Active Session tools: **In-session Plate & E1RM Calculator**, **Warm-up Set Generator** (ramped `W` sets rounded to gym plates), and **Swap / Replace Exercise** with smart similarity recommendations based on primary/secondary muscles and equipment/machine so custom exercises are recommended alongside built-ins.
+- Place global tool access in the sticky workout header and exercise-specific tools inside a per-exercise menu.
+- Pre-fill the Plate Calculator with the exercise's working weight when launched from a card and provide a button to write the built barbell weight back into the target set.
+- Keep the Note icon visible on each exercise card header and consolidate Move Up/Down, Remove, and the new exercise tools into a single `⋯` menu so card headers stay uncluttered on small screens.
+
+**Implemented.**
+- **Pure domain logic & tests (`src/domain/warmups.ts`, `src/domain/warmups.test.ts`, `src/domain/exercises.ts`, `src/domain/exercises.test.ts`, `src/domain/sessions.ts`):**
+  - Added `defaultWarmupBarWeight`, `generateWarmupSets` (`Standard (4)` and `Quick (3)` ramps snapped to `settings.availablePlates[unit]` or clean dumbbell/machine increments, deduplicated and strictly below target load), `resolveEntryTargetWeight`, and `findTargetSetForCalculator`.
+  - Added `rankSimilarExercises` scoring both built-in and custom exercises by primary muscle, shared/cross secondary muscles, canonical & custom equipment tokens, bodyweight match, movement pattern stems, and favorite tie-break, returning concise match reasons.
+  - Added shared `validateReplaceExerciseEntryInput` and `validateWarmupSetInputs` validators.
+- **Repository seam & contract tests (`src/data/types.ts`, `src/data/sqlite-repository.ts`, `src/data/memory-repository.ts`, `src/data/repository.contract.test.ts`):**
+  - Added atomic `replaceExerciseEntry` (swaps exercise in-place at the same `entryOrder`, loads the replacement's persistent `exercise_notes`, resets set slots with fresh IDs, and clears any attached rest timer) and `prependWarmupSets` (inserts `warmup` sets at top, shifts existing sets, and optionally replaces uncompleted warmups while keeping completed warmups intact).
+- **Plate Calculator active-session flow (`src/app/calculators.tsx`, `src/components/SetRow.tsx`):**
+  - Extended `/calculators` to read optional `entryId`, `weight`, `barWeight`, and `tab` params, pre-loading the barbell (and E1RM weight) and rendering a bottom `USE X KG/LBS` bar bound to the first uncompleted working set (or appending a new set if all are completed), converting back to the entry's unit if toggled.
+  - Added focus-guarded external `set.weight` sync in `SetRow` so calculator writes update the visible input immediately without clobbering active typing.
+- **In-session tools UI (`src/components/ExerciseToolsModals.tsx`, `src/components/ExercisePickerModal.tsx`, `src/components/ExerciseEntryCard.tsx`, `src/components/ActiveSessionView.tsx`):**
+  - Added a `Calculator` button in `ActiveSessionView`'s sticky header for one-tap access to `/calculators`.
+  - Consolidated `ExerciseEntryCard`'s header actions to `FileText` (Note) + `MoreHorizontal` (`⋯`), opening `ExerciseActionsModal` (Plate Calculator, Generate Warm-up Sets, Swap Exercise, Move Up/Down, Remove Exercise).
+  - Built `WarmupGeneratorModal` with working-weight pre-fill, `Standard (4)` / `Quick (3)` scheme switch, bar/equipment rounding presets, live `W` set preview, and an optional replace-existing-uncompleted-warmups toggle.
+  - Extended `ExercisePickerModal` with `swapContext` showing a `SIMILAR EXERCISES` section at the top (excluding exercises already in the session and recommending matching custom exercises without any extra badge), full search/filter + custom creation fallback, and a confirmation dialog in `ActiveSessionView` whenever swapping an exercise that already has completed sets.
+
+**Implementation choices.** Reused `/calculators` and `ExercisePickerModal` rather than duplicating barbell or search UI; hid Plate Calculator and Warm-up Generator inside the card menu for pure bodyweight exercises; left the database schema unchanged (no migration needed).
+
+**Review fixes (Codex read-only review).** Guarded `SetRow` external weight sync with `isWeightFocusedRef` so delayed async saves never overwrite active typing; awaited pending set writes and rechecked completed sets before confirming/executing swaps; aborted swap if flushing the old exercise's pending note fails; prioritized historical working weight over existing warmups in `resolveEntryTargetWeight`; added synchronous `swappingRef` double-tap protection; blocked Android hardware Back on `WarmupGeneratorModal` while saving; and guarded `router.back()` with `mountedRef` + disabled back button while Apply is saving in `/calculators`.
+
+**Verified.** `npm run lint` (0 errors, 0 warnings) and `npm test` passed, and `tsc --noEmit` reported zero errors in all files touched by this feature. Visual inspection on web and physical Android testing remain manual.
+
+## 2026-12-31 — iOS-ready PWA with IndexedDB persistence and data-loss safeguards
+
+**User request.** Let a handful of iOS users test and personally use Muscle Lab without paying for an Apple Developer account, while minimizing the risk of Safari clearing non-native browser data. After reviewing hosting options, the user chose **Cloudflare Pages / Vercel** (clean root URL `/`, free for private or public repos).
+
+**Implemented.**
+- **Persistent web storage (`src/data/web-storage-repository.ts`, `src/data/platform-repository.web.ts`):** Replaced the in-memory seeded web adapter with a zero-dependency `IndexedDB`-backed repository (`muscle-lab-db`) wrapping `createMemoryRepository()` behind a serialized write queue with automatic rollback on storage write failures, persisting full Native Backup v2 snapshots plus active rest timers and requesting `navigator.storage.persist()` on boot. Web starts empty for real users (Simulated Mode in Settings remains available for demo data).
+- **PWA shell & offline caching (`public/index.html`, `public/manifest.json`, `public/sw.js`, `public/apple-touch-icon.png`, `public/icon-192.png`, `public/icon-512.png`):** Added dark-themed iOS/Android standalone PWA metadata (`viewport-fit=cover`, `apple-mobile-web-app-capable`, `black-translucent` status bar), resized Home Screen icons from `assets/muscle_lab_logo_black.png`, and an offline-capable service worker (network-first navigation, cache-first hashed static assets, skipped on `localhost`).
+- **Deploy configs (`vercel.json`, `public/_redirects`, `public/_headers`, `package.json`):** Added `"build:web": "expo export --platform web"`, SPA fallback rewrites, and `Cache-Control: no-cache` headers for `/index.html`, `/sw.js`, and `/manifest.json` so Cloudflare Pages and Vercel deploy cleanly at `/`.
+- **iOS install & backup safeguards (`src/domain/web-safeguards.ts`, `src/components/WebSafeguardBanner.tsx`, `src/utils/files.ts`, `src/app/_layout.tsx`, `src/app/settings.tsx`):** Upgraded web exports to open the native iOS Share Sheet (`navigator.share({ files })`, saving straight to Files / iCloud Drive, with `<a download>` fallback and clean `AbortError` handling so canceled shares do not bump `lastBackupAt`). Mounted `WebSafeguardBanner` on web to instruct non-standalone iOS Safari/Brave users to install via **Share → Add to Home Screen** before logging, prompt third-party and in-app iOS browsers (`CriOS`, `FxiOS`, `EdgiOS`, Messenger, Instagram, WhatsApp, generic `WKWebView`) with **Open in Safari to install** + a 1-tap **Copy link** button, and remind web users to back up after 3+ unsaved workouts or 7+ days with new workouts.
+- **Tests (`src/data/web-storage-repository.test.ts`, `src/data/repository.contract.test.ts`, `src/domain/web-safeguards.test.ts`):** Added the web storage repository to the full repository contract suite plus reload persistence, write-failure rollback, CSV preview, iOS non-standalone detection, and backup-nudge unit tests.
+
+**Implementation choices.** Persisting validated backup snapshots + active `RestTimer` in `IndexedDB` reuses `createMemoryRepository()` and the existing v2 backup schema with zero new npm dependencies. Kept `createSeededWebRepository()` exported in `src/data/memory-repository.ts` for existing test coverage. Skipped adding an automated cloud sync backend to preserve Muscle Lab's local-only architecture.
+
+**Verified.** `npm run type-check`, `npm run lint`, `npm test` (`222/222`), and `npm run build:web` (`dist/` verified with manifest, icons, service worker, headers, and redirects) all passed. Visual inspection on `npm run web` and real iPhone Safari Home Screen install/offline/Share Sheet testing remain manual.
+
+## 2026-12-31 — Thinner top & bottom bars and matched Home logo/wordmark sizing
+
+**User request.** Make the top and bottom bars thinner and adjust the Muscle Lab logo mark and `"MUSCLE LAB"` text on Home so they are the same visual size.
+
+**Implemented.**
+- **Bottom tab bar (`src/app/(tabs)/_layout.tsx`):** Lowered tab slot `minHeight` from `52px` (`touchTargets.primaryCta`) to `44px` (`touchTargets.minimum`), trimmed `bottomPadding` floor from `8px` to `2px`, tightened vertical padding/gap (`gap: 1`), and scaled tab icons (`22` → `19`) and labels (`11/15` → `10/13`).
+- **Home top bar & matched brand lockup (`src/app/(tabs)/index.tsx`):** Paired the red `M` logo and `"MUSCLE LAB"` in a single `headerLeft` lockup. Kept `assets/muscle_lab_logo_transparent.png` untouched (required by Android adaptive icon/splash safe zones) and cropped its transparent padding in a `32×18` `overflow: 'hidden'` frame (`52×52` inner image at `left: -10, top: -17`) so the visible `M` (`17.3px` tall) matches `BarlowCondensed-Bold` `"MUSCLE LAB"` at `25px` (`17.5px` cap height, `includeFontPadding: false`) with `+1px` optical alignment. Compacted the right menu button visually to `36×36` (`Menu size={18}`) with `hitSlop={4}` to preserve the `44×44` touch target.
+- **Thinner top headers across tabs (`src/components/ScreenShell.tsx`, `src/app/(tabs)/workout.tsx`, `src/app/(tabs)/exercises.tsx`, `src/components/ActiveSessionView.tsx`):** Tightened top content padding from `16px` to `8px`, trimmed `ScreenShell`/`Workout`/`Exercises` header titles from `34px` to `26px` (`lineHeight: 28`, `includeFontPadding: false`) with tighter `header` bottom spacing, and reduced `ActiveSessionView` `stickyHeader` vertical padding from `12px` to `8px`.
+
+**Implementation choices.** Cropping the logo via an `overflow: 'hidden'` container avoids modifying the shared adaptive-icon PNG asset. Kept `touchTargets` tokens in `src/theme/tokens.ts` unchanged and left `MiniActiveSessionBar` and native Stack headers (`Settings`, `Body Measurements`) untouched.
+
+**Pending.** Visual inspection on web and physical Android device remains manual.
+
+## 2026-12-31 — Relaxed and flexed limb measurements in Body Lab
+
+**User request.** Add relaxed and flexed measurements for appropriate muscles in Body Lab's Log Check-in flow.
+
+**User preferences.**
+- Track both Relaxed and Flexed measurements on **Arms & Legs** only — Biceps, Forearms, Thighs, and Calves (Left & Right); keep Neck, Shoulders, Chest, Waist, and Hips as single fields.
+- Map existing saved check-ins to match the prior tape guides: existing `bicepLeft`/`bicepRight` values remain Flexed, and existing `forearmLeft`/`forearmRight`, `thighLeft`/`thighRight`, and `calfLeft`/`calfRight` values remain Relaxed.
+- Display two side-by-side inputs per muscle row (`RELAXED | FLEXED`) in the Log Check-in form.
+
+**Implemented.**
+- **Domain sites & locations (`src/domain/measurements.ts`):** Expanded `MEASUREMENT_SITE_KEYS` and `MEASUREMENT_SITES` from 13 to 21 by adding the 8 missing counterpart keys (`bicepLeftRelaxed`, `bicepRightRelaxed`, `forearmLeftFlexed`, `forearmRightFlexed`, `thighLeftFlexed`, `thighRightFlexed`, `calfLeftFlexed`, `calfRightFlexed`) with dedicated relaxed/flexed anatomical guides, `state` metadata, and separated bilateral symmetry pairs (`Bicep (relaxed)`, `Bicep (flexed)`, etc.). Added `MEASUREMENT_LOCATIONS` (13 anatomical locations: 5 single + 8 dual relaxed/flexed) as the shared source of truth for the check-in form and tape guide.
+- **Log Check-in form & Guide (`src/app/measurements.tsx`, `src/components/BodyMeasurementGuide.tsx`):** Updated Arms and Legs sections in the Log/Edit Check-in modal to render aligned `RELAXED` / `FLEXED` column headers and two side-by-side inputs (`78px` each) per limb row with explicit accessibility labels, while preserving Trends, Left/Right Symmetry (separate relaxed vs flexed pairs), Compare, and Measurements CSV export automatically via `MEASUREMENT_SITES`. Updated `BodyMeasurementGuide` to draw 13 non-overlapping SVG tape lines and show both `RELAXED` and `FLEXED` posture/landmark cues together for dual-state limbs.
+- **Seed/simulated data, tests & docs (`src/domain/simulated-data.ts`, `src/data/memory-repository.ts`, `src/domain/measurements.test.ts`, `src/domain/backup.test.ts`, `GLOSSARY.md`):** Populated relaxed and flexed limb readings in Simulated Data and the web seed repo, updated bilateral symmetry/guide/CSV tests to cover all 21 site keys and 13 locations (confirming relaxed and flexed sides never cross-compare), and updated `GLOSSARY.md`.
+
+**Implementation choices.** Kept all 13 original JSON keys in `measurements_cm_json` for their existing semantic state (`bicepLeft`/`bicepRight` as flexed; `forearm*`/`thigh*`/`calf*` as relaxed) instead of renaming existing keys so SQLite rows and Native Backup v2 files stay 100% backward-compatible with zero schema migration.
+
+**Verified.** `npm run type-check`, `npm run lint`, and `npm test` (`172/172`) passed. Visual layout check on `npm run web` (including 320 px narrow width) and physical Android testing remain manual.
+
+## 2026-12-31 — Floating top Rest complete toast with auto-dismiss
+
+**User request.** Fix the `"Rest complete"` notification popping up below the bottom navigation bar footer, make it a floating toast, and have it disappear automatically. After Q&A, the user chose a **top-of-screen floating toast** (below the status bar so it never collides with the tab bar, mini workout bar, or keyboard) with a **4-second auto-dismiss** (tap to dismiss early).
+
+**Implemented.**
+- Added `src/components/RestToast.tsx`: an absolutely positioned `pointerEvents="box-none"` top overlay (`insets.top + 8px`, offset downward by `48px` when `SimulatedDataBanner` is active) showing a compact neutral charcoal pill (`colors.surfaceElevated`, `colors.borderStrong`, `CheckCircle2` in `colors.completeGreen` for `"Rest complete"` or `AlertCircle` in `colors.danger` for timer errors, plus `X`) with Reanimated `FadeInUp`/`FadeOutUp` (reduced-motion safe) and `PressScale` tap-to-dismiss.
+- Added a `4000ms` auto-dismiss `useEffect` in `src/data/useRest.ts` that clears `message` automatically and cancels cleanly on manual dismiss, new rest actions, or unmount.
+- Replaced the inline `<Action>` rendered beneath `<Stack>` in `src/data/ActiveSessionProvider.tsx` with `<RestToast />`.
+
+**Implementation choices.** Keeping the `pointerEvents="box-none"` host view mounted while toggling the inner `<Animated.View>` ensures `FadeOutUp` plays smoothly without intercepting touches outside the toast; auto-dismissing all `rest.message` notifications prevents error toasts from sitting over screen headers indefinitely.
+
+**Verified.** `npm run type-check`, `npm run lint`, and `npm test` (`172/172`) passed. Visual inspection on web and physical Android device check remain manual.
+
+## 2026-12-26 — Pure 2D Swiss Noir Bento promo in new Resolve project (`fusion-promo-2d/`)
+
+**User direction.** Create a separate DaVinci Resolve Studio project with pure 2D motion graphics and zero camera movements, presenting Muscle Lab's features in a fresh, all-out way. After Q&A, the user chose: Precision Swiss Noir + Crimson Grid (`#08080A` obsidian + hairline architectural grid, `#FF1E27` crimson wipes, `#F5B841` gold PR accents), Morphing Modular Bento Grid choreography, `9:16` vertical (`1080×1920`, `24.00s @ 60fps`, 48 beats @ 120 BPM), highlighting the 12-Week Consistency Heatmap + Weekly Telemetry Bento Grid, Offline Manifesto & 1-Tap Hevy/Strong CSV Import, and a multi-exercise Push/Pull/Legs highlight reel inside a brand-new Resolve project `"Muscle Lab 2D"`.
+
+**Implementation.**
+- **Modular 2D Bento UI & PPL anatomy layers (`fusion-promo-2d/render_assets.mjs`):** Rasterizes 22 RGBA transparent PNG plates using real `Barlow Condensed` & `Plus Jakarta Sans` fonts, `DESIGN.md` tokens, and `promo/src/data/anatomyPaths.ts` (4 telemetry Bento tiles, PPL cycle strip, 12×7 Consistency Heatmap frame + 3 intensity/PR star layers, Push Bench / Pull Weighted Pull-Up / Legs Back Squat cards with `W`/`F`/`D` pills, Front/Back Push/Pull/Legs anatomy layers, Weekly Volume chart card, 4 offline manifesto Bento tiles, and 1-Tap CSV Import card).
+- **Pure-2D Fusion builder (`fusion-promo-2d/build_promo_2d.py`):** Creates/loads Resolve Studio project `"Muscle Lab 2D"` (`1080×1920 @ 60fps`), builds timeline `MuscleLab_2D_SwissBento` (`1440 frames = 24.00s`) with 7 color-coded pure-2D Fusion compositions (`S01_Grid_Hook` through `S07_Bento_Collapse_End`) using zero `Camera3D`/`Renderer3D` nodes—only locked Swiss blueprint grids, animated rounded-mask Bento expansions/morphs, 3-wave heatmap ignition, PPL accordion cards with gold sweeps & green rest bar, 6 baseline-up animated volume bars, live crimson→green CSV import progress bar, and contracting Bento finale—plus 37 beat-locked 120 BPM SFX cues on `A1`/`A2`, exported to `fusion-promo-2d/out/Muscle-Lab-Fusion-2D-Bento.mp4`.
+- **Repo hygiene (`.gitignore`, `eslint.config.js`):** Gitignored `fusion-promo-2d/out/` and `fusion-promo-2d/assets/`, and ignored `fusion-promo-2d/*` in ESLint.
+
+**Verified.** Watched and listened to the full 24-second `1080×1920 @ 60fps` MP4 (polishing Frame 0 text mask hide depth, Scene 02 Bento morph timing, Scene 05 volume bar baseline alignment, and Scene 06 CSV import completion hold) and verified main repo `npm run type-check`, `npm run lint`, and `npm test` (`172/172`). Adding a 120 BPM music track on `A3` remains for the user.
+
+## 2026-12-26 — Bold 3D DaVinci Resolve Studio Fusion promo (`fusion-promo/`)
+
+**User direction.** Create another Muscle Lab promo natively inside DaVinci Resolve Studio's Fusion tab with bolder, more elegant SaaS motion graphics. After Q&A, the user chose: Editorial Obsidian + 3D Depth (`#08080A` canvas, stepped charcoal cards, `#FF1E27` crimson & `#F5B841` PR gold), `9:16` vertical (`1080×1920`, `20.0s @ 60fps`, 120 BPM beat-locked), real Fusion `Camera3D` / `ImagePlane3D` 3D perspective tilts with optical motion blur and masked kinetic headlines, covering all 4 core feature pillars (Live Set Log → Gold PR & Auto Rest, Interactive Plate Calculator with full barbell reveal, Anatomical Muscle Coverage & E1RM Curve, and 100% Offline / Zero Accounts / Zero Subs / Hevy & Strong CSV import), built into a new timeline in open Resolve Studio project `test` with 120 BPM SFX and an exported MP4 preview.
+
+**Implementation.**
+- **Modular transparent UI & anatomy asset generator (`fusion-promo/render_assets.mjs`):** Uses Muscle Lab's real `Barlow Condensed` & `Plus Jakarta Sans` fonts, `DESIGN.md` tokens, and `promo/src/data/anatomyPaths.ts` silhouettes to rasterize 16 crisp RGBA transparent PNG layers (Workout Card, Set 3 PR Gold highlight, PR Banner, Rest Card, knurled Olympic barbell, IPF Red 25 / Blue 20 / Yellow 15 KG bumpers, 4 tiered Front/Back anatomy heat layers, E1RM card/curve/peak pin, and CSV import chips) into gitignored `fusion-promo/assets/`.
+- **Live DaVinci Resolve Studio 3D Fusion builder (`fusion-promo/build_promo.py`):** Connects via `ResolvePython.exe` to Resolve Studio 21.2.1, creates `MuscleLab_Fusion_3D_Promo` (`1080×1920 @ 60fps`, `1200 frames = 20.00s`), builds 6 color-coded editable Fusion compositions (`S01_Hook_Editorial`, `S02_LiveSet_PR_Rest`, `S03_Plate_Calc_3D`, `S04_Anatomy_E1RM`, `S05_ZeroBS_Slams`, `S06_Brand_Finale`) using `ImagePlane3D`, center-pivot `SceneOrbit_3D` (`Transform3D`), `Camera3D`, `RendererOpenGL` (`Sorted accurate` transparency + AA + 4-sample optical `MotionBlur`), custom `BezierSpline` exponential curves, native `TextPlus` masked reveals, native PR shockwave ring, animated rest progress bar & countdown, and left-to-right E1RM curve reveal. Places 27 beat-locked 120 BPM SFX cues from `promo/public/sfx/` onto Audio Tracks `A1`/`A2` and renders `fusion-promo/out/Muscle-Lab-Fusion-3D-Promo.mp4` (`H.264`, `AAC 48kHz`).
+- **Repo hygiene (`.gitignore`, `eslint.config.js`):** Gitignored `fusion-promo/out/` and `fusion-promo/assets/`, and ignored `fusion-promo/*` in ESLint.
+
+**Verified.** Visual & audio review of the full 20-second rendered MP4 (fixing `Renderer3D` portrait resolution, premultiplied clear alpha, non-numbered plate filenames, portrait camera distance, and center-pivot 3D orbit so headers stay uncropped), plus main repo `npm run type-check`, `npm run lint`, and `npm test` (`172/172` passing). Adding a 120 BPM background music track in Resolve's Edit tab remains for the user.
+
+## 2026-12-26 — Muscle Lab Mix follows one workout
+
+**User direction.** Combine the dark feature cards and short headlines from the second video with the deep red background and moving lines from the third. Keep the camera steady to avoid the repeated zooms in the third cut. Open with “Still guessing what you lifted?” and show one workout. Go directly from the muscle map to the logo, “If Gym 2 had an App” and “Free on Android”.
+
+**Implementation.** The new Remotion composition `Mix` shares the cards in `lift-film/motion.jsx` and the moving background in `lift-film/backdrop.jsx` with the previous cuts. The example push routine includes four bench sets, three shoulder press sets and two triceps sets. The dial reveals 100 kg, the plates slide into place, five reps roll to six and the gold record check becomes a 90-second timer. The map highlights the three muscle groups in order. From `lift-film/`, run `npm run studio:motion` and select `Mix`, or run `npm run render:mix` to export `out/Muscle-Lab-Mix.mp4`.
+
+**Verified.** Checked the plates, rep PR and nine direct sets with the app’s calculations. Lint passed. Reviewed exported scenes and transitions, listened to the effects and verified 720 frames at 1080×1920, 30 fps, with 24 seconds each of H.264 video and AAC audio. All three previous MP4 checksums stayed the same. The effects follow 120 BPM. Music remains for the user to add.
+
+## 2026-12-26 — Third promo with bold 2D number zooms
+
+**User direction.** Make a bolder, elegant Remotion cut with an app-appropriate nonwhite canvas, only 2D graphics and three or four features. Lead with “Your training. Your data.” and pull back from oversized numbers to show a whole training week. The final choice was simple bold type throughout, superseding an earlier preference for italic details.
+
+**Implementation.** Chose burgundy with cream and coral lettering. The four moments cover offline use without accounts, logging a squat PR, the weekly set and training day totals, and muscle coverage. The visuals use animated vector shapes, type, the existing logo and illustrative workout data. The 24-second vertical cut retains effects timed to 120 BPM and the requested tagline. From `lift-film/`, run `npm run studio:flow` to edit or `npm run render:flow` to export `out/Muscle-Lab-Flow.mp4`.
+
+**Verified.** Checked the PR and the totals of 48 sets across four training days, linted the composition, sampled the rendered transitions and listened to the effects. Verified matching 24-second H.264 and AAC streams, 720 frames at 1080×1920 and unchanged checksums for both earlier exports. Music remains for the user to add.
+
+## 2026-12-26 — Second Muscle Lab promo in 2D
+
+**User direction.** Keep the feature tour and ask about the look first. For this cut the user chose SaaS motion graphics in place of gym photography, a white canvas, dark controls, crisp red accents, generous whitespace and smooth transitions between controls. Open with “Still guessing what you lifted?”
+
+**Implementation.** The separate Remotion entry `lift-film/motion.jsx` follows an illustrative 100 kg bench press from five reps to six. The dial marker expands into the routine button, the PR check becomes the rest timer, and the strength chart leads into the muscle map. The cut keeps the 120 BPM effects and logo with “If Gym 2 had an App”. From `lift-film/`, use `npm run studio:motion` to preview or `npm run render:motion` to render `out/Muscle-Lab-Motion.mp4`.
+
+**Verified.** Lint, plate math, PR and estimated max checks passed. Reviewed frames from all ten scenes and transitions, listened to the effects and verified 24 seconds of 1080×1920 H.264 at 30 fps with matching AAC audio. The first MP4’s checksum is unchanged. Music remains for the user to add.
+
+## 2026-12-26 — Original 24-second gym film in `lift-film/`
+
+**User direction.** Make a separate vertical Remotion promo for regular lifters chasing PRs. The user expanded the original 15–20 seconds to 18–25 seconds so the full feature tour has room to read. Use cinematic gym close-ups, direct gym copy, effects only on a 120 BPM grid, and end with only the mark and “If Gym 2 had an App”.
+
+**Implementation.** A 140 kg deadlift moves from five reps to six across original generated stills and animated app details with illustrative data. The film shows a saved routine, plate math, previous values, set logging, a rep PR, auto rest, muscle coverage, estimated 1RM and offline storage. The composition imports the app’s anatomy paths and calculation functions. Existing promo compositions and renders were left untouched. Run `npm run render` in `lift-film/` to create `out/Muscle-Lab.mp4`.
+
+**Verified.** Checked frames from all ten scenes, listened to the export, linted the composition and verified the demo numbers, 720 frames, 1080×1920 at 30 fps and matching 24-second H.264/AAC streams. Automatic review blocked the transfer of the four generated effects even after approval. The cut uses edits of the app’s own chime. The user will add music.
+
+## 2026-12-26 — 20-second 120 BPM Remotion promo video (`promo/`)
+
+**User request.** Create a 15–20 second promo video for Muscle Lab using Remotion after asking questions to dial in taste, pacing, features, copy, and audio.
+
+**User preferences.**
+- **Format & style:** `9:16` vertical (`1080×1920`) for Reels/TikTok/Shorts with a **Kinetic Swiss / Poster Cut** aesthetic (obsidian `#08080A` + full-bleed crimson `#FF1E27` slams, `///` slash wipes, sharp UI beats).
+- **UI presentation & hero pillars:** Hybrid macro floating UI cards + clean phone reveal highlighting (1) Active Session + Gold PR Shockwave & Rest Timer, (2) Interactive Plate Calculator (IPF bumper drops + continuous symmetrical barbell zoom-out), (3) Anatomical Muscle Map & Analytics (weekly tonnage + E1RM curve), and (4) Zero-BS offline positioning (`100% offline`, `Zero accounts`, `Zero subs`, Hevy/Strong CSV import).
+- **Copy & end card:** Brand title `"Muscle Lab"`, tagline `"If Gym 2 had an App."`, end card showing Logo + `"If Gym 2 had an App."` + `"Free on Android"`.
+- **Audio & timing:** Built-in UI & impact SFX only, strictly timed to **120 BPM** (`0.5s`/beat) so the user can drop any 120 BPM music track underneath.
+
+**Implemented.**
+- **Isolated Remotion project (`promo/`):** Added standalone `promo/package.json`, `promo/tsconfig.json`, `promo/remotion.config.ts`, local `Barlow Condensed` & `Plus Jakarta Sans` font loading (`promo/src/fonts.ts`), brand logo, and Muscle Lab's real front/back SVG anatomy paths (`promo/src/data/anatomyPaths.ts`). Excluded `promo` from root `tsconfig.json`, `eslint.config.js`, and gitignored `promo/out/`.
+- **Procedural 120 BPM SFX (`promo/scripts/generate-sfx.mjs`):** Synthesized deterministic WAV effects (`kick-thump`, `ui-tap`, `plate-clack`, `slash-whoosh`, `barbell-zoom`, `rest-tick`) paired with Muscle Lab's real `src/utils/chime.wav` for PR hits.
+- **6 beat-locked scenes (`promo/src/scenes/`, `promo/src/MuscleLabPromo.tsx`):** Built `MuscleLabPromo` (`1080×1920`, `60 fps`, `1200 frames = 20.00s = 40 beats = 10 bars @ 120 BPM`) across Hook Slam (Bar 1), Active Session + Gold PR Shockwave & Rest Timer (Bars 2–3), Interactive Plate Calculator with 25/20/15 KG IPF bumper drops and symmetrical barbell zoom-out (Bars 4–5), Phone Reveal Muscle Coverage + Macro Weekly Tonnage & E1RM Curve (Bars 6–7), 4-beat Zero-BS poster slams (Bar 8), and End Card (Bars 9–10).
+
+**Verified.** `promo/` `tsc --noEmit`, visual inspection of 8 rendered keyframe stills (fixing logo left-edge alignment and receding phone framing), full HQ MP4 render (`promo/out/muscle-lab-promo.mp4`, 1200/1200 frames, 2.6 MB), and main repo `npm run type-check`, `npm run lint`, and `npm test` (172/172) all passed. Audio mix and final pacing with a user-chosen 120 BPM music track remain for manual playback review.
+
 ## 2026-12-26 — Finish Nice-to-Have and remaining minor audit fixes
 
 **User request.** Fix all Nice-to-Have items (`#20`) and the 14 smaller issues left out of the `/ponytail-audit` report, verify everything, commit each change into its own unique commit, and push.

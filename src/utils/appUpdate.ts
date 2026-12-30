@@ -25,7 +25,7 @@ export type UpdateCheckResult =
   | { status: 'error'; message: string };
 
 export function getInstalledVersion(): InstalledVersion {
-  const version = Constants.expoConfig?.version ?? '1.0.0';
+  const version = Constants.expoConfig?.version ?? '1.8.2';
   // CI sets expo.android.versionCode via app.config.js before prebuild.
   const versionCode = resolveInstalledVersionCode(
     Constants.expoConfig?.android?.versionCode
