@@ -11,6 +11,7 @@ import { useFonts } from 'expo-font';
 import { appFontAssets } from '@/theme/fonts';
 import { colors, typography } from '@/theme/tokens';
 import { SimulatedDataBanner } from '@/components/SimulatedDataBanner';
+import { WebSafeguardBanner } from '@/components/WebSafeguardBanner';
 import { ActiveSessionProvider } from '@/data/ActiveSessionProvider';
 import { RepositoryProvider } from '@/data/RepositoryProvider';
 
@@ -53,6 +54,7 @@ export default function RootLayout() {
             <ThemeProvider value={navigationTheme}>
               <StatusBar style="light" />
               <SimulatedDataBanner />
+              <WebSafeguardBanner />
               <Stack
                 screenOptions={{
                   headerShown: false,

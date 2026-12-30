@@ -1,6 +1,9 @@
-import { createSeededWebRepository } from './memory-repository';
+import {
+  createIndexedDbSnapshotStore,
+  createWebStorageRepository,
+} from './web-storage-repository';
 import type { MuscleLabRepository } from './types';
 
 export function createPlatformRepository(): MuscleLabRepository {
-  return createSeededWebRepository();
+  return createWebStorageRepository(createIndexedDbSnapshotStore());
 }
