@@ -30,6 +30,11 @@ yarn-error.*
 .scratch/
 .impeccable/
 graphify-out/
+promo/out/
+fusion-promo/out/
+fusion-promo/assets/
+fusion-promo-2d/out/
+fusion-promo-2d/assets/
 .DS_Store
 Thumbs.db
 

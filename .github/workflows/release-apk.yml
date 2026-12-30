@@ -15,7 +15,7 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: android-release
@@ -24,6 +24,9 @@ concurrency:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
+      code: ${{ steps.metadata.outputs.code }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,6 +37,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Validate version and extract release notes
+        id: metadata
         env:
           REF_VERSION: ${{ inputs.version || github.ref_name }}
         run: |
@@ -41,8 +45,11 @@ jobs:
           [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
           awk -v section="## v$version" '/^## / { if (found) exit; found=($0==section); next } found { print }' CHANGELOG.md > notes.md
           grep -q '[^[:space:]]' notes.md
+          code=$(($(date +%s) - 1577836800))
           echo "APK_VERSION=$version" >> "$GITHUB_ENV"
-          echo "APK_CODE=$(($(date +%s) - 1577836800))" >> "$GITHUB_ENV"
+          echo "APK_CODE=$code" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
       - run: npm run type-check
       - run: npm run lint
       - run: npm test
@@ -89,13 +96,28 @@ jobs:
           grep -F "name='com.litfrapps.musclelab' versionCode='$APK_CODE' versionName='$APK_VERSION'" manifest.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: muscle-lab-${{ env.APK_CODE }}
-          path: muscle-lab.apk
+          name: muscle-lab-${{ steps.metadata.outputs.code }}
+          path: |
+            muscle-lab.apk
+            notes.md
           if-no-files-found: error
+
+  publish:
+    needs: apk
+    if: github.event_name == 'push' || inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: muscle-lab-${{ needs.apk.outputs.code }}
       - name: Publish versioned release
-        if: github.event_name == 'push' || inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          APK_VERSION: ${{ needs.apk.outputs.version }}
+          APK_CODE: ${{ needs.apk.outputs.code }}
         run: |
           set -euo pipefail
           tag="v$APK_VERSION"

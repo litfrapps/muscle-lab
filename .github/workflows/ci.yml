@@ -28,3 +28,27 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+      - name: Build and verify offline web bundle
+        run: |
+          npm run build:web
+          cd dist
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const html = fs.readFileSync('index.html', 'utf8');
+          const sw = fs.readFileSync('sw.js', 'utf8');
+          assert.match(sw, /muscle-lab-pwa-[a-f0-9]{12}/);
+          const assets = JSON.parse(sw.match(/const PRECACHE_ASSETS = (\[[\s\S]*?\]);/)[1]);
+          const scripts = Array.from(html.matchAll(/<script[^>]* src="([^"]+\.js)"/g), m => m[1]);
+          assert(scripts.some(src => src.includes('/entry-')), 'Missing Expo entry script');
+          assert(assets.some(url => url.endsWith('.wav')), 'Missing precached audio chime');
+          assert(assets.some(url => url.includes('muscle_lab_logo_transparent') && url.endsWith('.png')), 'Missing precached Home logo');
+          for (const url of ['/index.html', '/manifest.json', '/apple-touch-icon.png',
+                             '/icon-192.png', '/icon-512.png', ...scripts]) {
+            assert(assets.includes(url), 'Missing precache URL ' + url);
+          }
+          for (const url of assets) {
+            if (url !== '/') assert(fs.statSync('.' + url).size > 0, 'Empty asset ' + url);
+          }
+          NODE
