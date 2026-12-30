@@ -12,6 +12,8 @@ import { useChime } from '@/utils/useChime';
 import { scheduleAlert, cancelAlert } from '@/utils/restAlert';
 import { useRepository } from './RepositoryProvider';
 
+const REST_MESSAGE_TIMEOUT_MS = 4000;
+
 export function useRest(settings: AppSettings) {
   const { repository, ready } = useRepository();
   const [timer, setTimer] = useState<RestTimer | null>(null);
@@ -20,6 +22,8 @@ export function useRest(settings: AppSettings) {
   const current = useRef<RestTimer | null>(null);
   const chime = useChime();
   const reloadReqIdRef = useRef(0);
+  const changeGenRef = useRef(0);
+  const failedExpireKeyRef = useRef<string | null>(null);
   const reload = useCallback(async () => {
     const reqId = ++reloadReqIdRef.current;
     const [saved, prefs] = await Promise.all([
@@ -51,35 +55,65 @@ export function useRest(settings: AppSettings) {
 
   const change = useCallback(
     async (action: RestAction) => {
+      reloadReqIdRef.current += 1;
+      const gen = ++changeGenRef.current;
       const old = current.current;
+      if (action.type !== 'expire') {
+        failedExpireKeyRef.current = null;
+      }
       const { next, intent } = transition(old, action, Date.now());
       current.current = next;
       setTimer(next);
       setMessage('');
+      let newlyScheduled: RestTimer | null = null;
       try {
         const remember =
           (action.type === 'start' || action.type === 'reset') &&
           action.remember !== false;
-        const saving = repository.setRestTimer(next, remember);
+        await repository.setRestTimer(next, remember);
         if (intent !== 'schedule') void cancelAlert(old);
-        await saving;
-        if (remember) setDurations(await repository.restDurations());
+        if (remember && gen === changeGenRef.current) {
+          setDurations(await repository.restDurations());
+        }
         if (next && current.current === next) {
           const notificationId = await scheduleAlert(next, settings);
           if (notificationId) {
             const scheduled = { ...next, notificationId };
             if (current.current !== next) return cancelAlert(scheduled);
+            newlyScheduled = scheduled;
             current.current = scheduled;
             setTimer(scheduled);
             await repository.setRestTimer(scheduled);
+            newlyScheduled = null;
           }
         }
         if (action.type === 'expire' && !current.current) {
+          failedExpireKeyRef.current = null;
           setMessage('Rest complete');
           triggerSuccessHaptic(settings.hapticsEnabled);
           if (settings.soundEnabled) void chime();
         }
       } catch {
+        if (newlyScheduled) {
+          void cancelAlert(newlyScheduled);
+        }
+        if (action.type === 'expire' && old) {
+          failedExpireKeyRef.current = `${old.entryId}:${old.endTime}`;
+        }
+        if (gen === changeGenRef.current) {
+          try {
+            const persisted = await repository.getRestTimer();
+            if (gen === changeGenRef.current) {
+              current.current = persisted;
+              setTimer(persisted);
+            }
+          } catch {
+            if (gen === changeGenRef.current) {
+              current.current = old;
+              setTimer(old);
+            }
+          }
+        }
         setMessage('Unable to save Rest Timer.');
       }
     },
@@ -87,17 +121,30 @@ export function useRest(settings: AppSettings) {
   );
 
   useEffect(() => {
+    if (!message) return;
+    const timeout = setTimeout(() => setMessage(''), REST_MESSAGE_TIMEOUT_MS);
+    return () => clearTimeout(timeout);
+  }, [message]);
+
+  useEffect(() => {
     if (!timer) return;
+    const timerKey = `${timer.entryId}:${timer.endTime}`;
     const check = () => {
       if (
         current.current === timer &&
+        failedExpireKeyRef.current !== timerKey &&
         !remaining(timer, Date.now()) &&
         AppState.currentState !== 'background'
       )
         void change({ type: 'expire' });
     };
     const timeout = setTimeout(check, Math.max(0, timer.endTime - Date.now()));
-    const subscription = AppState.addEventListener('change', check);
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        failedExpireKeyRef.current = null;
+        check();
+      }
+    });
     return () => {
       clearTimeout(timeout);
       subscription.remove();

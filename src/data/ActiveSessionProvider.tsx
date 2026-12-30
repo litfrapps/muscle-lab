@@ -2,6 +2,7 @@ import { Text } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRest } from './useRest';
 import { Action, ui } from '@/components/Controls';
+import { RestToast } from '@/components/RestToast';
 import type { BodyMeasurementEntry } from '@/domain/measurements';
 import {
   createContext,
@@ -33,6 +34,8 @@ interface ActiveSessionContextValue {
   loading: boolean;
   error: Error | null;
   isSimulated: boolean;
+  hasTopBanner: boolean;
+  setWebBannerVisible: (visible: boolean) => void;
   loadSimulatedData: () => Promise<void>;
   exitSimulatedData: () => Promise<void>;
   invalidateAfterRestore: () => void;
@@ -76,8 +79,10 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
   const { change, resetForRepositorySwitch } = rest;
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<Error | null>(null);
+  const [webBannerVisible, setWebBannerVisible] = useState(false);
   const startPromiseRef = useRef<Promise<Session> | null>(null);
   const storageError = repoError ?? loadError;
+  const hasTopBanner = isSimulated || webBannerVisible;
 
   useEffect(() => {
     if (repoError || !ready) return;
@@ -250,6 +255,8 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
         loading: loading && !repoError,
         error: storageError,
         isSimulated,
+        hasTopBanner,
+        setWebBannerVisible,
         loadSimulatedData,
         exitSimulatedData,
         invalidateAfterRestore,
@@ -263,31 +270,51 @@ export function ActiveSessionProvider({ children }: { children: ReactNode }) {
         dismissLastCompleted,
       }}
     >
-      {children}
-      {storageError ? (
-        <SafeAreaView edges={['bottom']} style={ui.stack}>
+      {repoError ? (
+        <SafeAreaView
+          edges={['top', 'bottom']}
+          style={[
+            ui.stack,
+            {
+              flex: 1,
+              justifyContent: 'center',
+              paddingHorizontal: 20,
+              backgroundColor: '#08080A',
+            },
+          ]}
+        >
           <Text accessibilityRole="alert" style={ui.error}>
-            Storage unavailable: {storageError.message}
+            Storage unavailable: {repoError.message}
           </Text>
-          <Action
-            label="Retry"
-            onPress={() => {
-              if (repoError) {
-                retry();
-              } else {
-                void refreshActiveSession().catch((err) => {
-                  setLoadError(
-                    err instanceof Error ? err : new Error(String(err))
-                  );
-                });
-              }
-            }}
-          />
+          <Action label="Retry" onPress={retry} />
         </SafeAreaView>
-      ) : null}
-      {!!rest.message && (
-        <Action label={rest.message} onPress={() => rest.setMessage('')} />
+      ) : (
+        <>
+          {children}
+          {loadError ? (
+            <SafeAreaView edges={['bottom']} style={ui.stack}>
+              <Text accessibilityRole="alert" style={ui.error}>
+                Storage unavailable: {loadError.message}
+              </Text>
+              <Action
+                label="Retry"
+                onPress={() => {
+                  void refreshActiveSession().catch((err) => {
+                    setLoadError(
+                      err instanceof Error ? err : new Error(String(err))
+                    );
+                  });
+                }}
+              />
+            </SafeAreaView>
+          ) : null}
+        </>
       )}
+      <RestToast
+        message={rest.message}
+        hasTopBanner={hasTopBanner}
+        onDismiss={() => rest.setMessage('')}
+      />
     </ActiveSessionContext.Provider>
   );
 }
