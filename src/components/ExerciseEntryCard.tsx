@@ -5,7 +5,7 @@ import Animated, {
   LinearTransition,
   useReducedMotion,
 } from 'react-native-reanimated';
-import { ArrowDown, ArrowUp, FileText, Plus, Trash2 } from 'lucide-react-native';
+import { FileText, MoreHorizontal, Plus } from 'lucide-react-native';
 import { PressScale } from '@/components/Motion';
 import type { ExerciseEntry, SetUpdatePatch } from '@/domain/types';
 import { MOTION_DURATION, MOTION_EASING } from '@/theme/motion';
@@ -36,11 +36,7 @@ interface ExerciseEntryCardProps {
   entry: ExerciseEntry;
   primaryMuscle?: string;
   isBodyweight: boolean;
-  canMoveUp: boolean;
-  canMoveDown: boolean;
-  onMoveUp: (entryId: string) => void;
-  onMoveDown: (entryId: string) => void;
-  onRemoveEntry: (entryId: string) => void;
+  onOpenActions: (entryId: string) => void;
   onAddSet: (entryId: string) => void;
   onUpdateSet: (
     setId: string,
@@ -56,11 +52,7 @@ export const ExerciseEntryCard = memo(function ExerciseEntryCard({
   entry,
   primaryMuscle,
   isBodyweight,
-  canMoveUp,
-  canMoveDown,
-  onMoveUp,
-  onMoveDown,
-  onRemoveEntry,
+  onOpenActions,
   onAddSet,
   onUpdateSet,
   onDeleteSet,
@@ -179,47 +171,19 @@ export const ExerciseEntryCard = memo(function ExerciseEntryCard({
           <PressScale
             scaleDown={0.92}
             accessibilityRole="button"
-            accessibilityLabel={`Move ${entry.exerciseName} up`}
-            disabled={!canMoveUp}
+            accessibilityLabel={`More tools and actions for ${entry.exerciseName}`}
             hitSlop={6}
-            onPress={() => onMoveUp(entry.id)}
-            style={({ pressed }) => [
-              styles.iconButton,
-              !canMoveUp && styles.iconButtonDisabled,
-              pressed && canMoveUp && styles.pressedSurface,
-            ]}
-          >
-            <ArrowUp color={colors.inkSecondary} size={15} strokeWidth={2} />
-          </PressScale>
-
-          <PressScale
-            scaleDown={0.92}
-            accessibilityRole="button"
-            accessibilityLabel={`Move ${entry.exerciseName} down`}
-            disabled={!canMoveDown}
-            hitSlop={6}
-            onPress={() => onMoveDown(entry.id)}
-            style={({ pressed }) => [
-              styles.iconButton,
-              !canMoveDown && styles.iconButtonDisabled,
-              pressed && canMoveDown && styles.pressedSurface,
-            ]}
-          >
-            <ArrowDown color={colors.inkSecondary} size={15} strokeWidth={2} />
-          </PressScale>
-
-          <PressScale
-            scaleDown={0.92}
-            accessibilityRole="button"
-            accessibilityLabel={`Remove ${entry.exerciseName}`}
-            hitSlop={6}
-            onPress={() => onRemoveEntry(entry.id)}
+            onPress={() => onOpenActions(entry.id)}
             style={({ pressed }) => [
               styles.iconButton,
               pressed && styles.pressedSurface,
             ]}
           >
-            <Trash2 color={colors.danger} size={15} strokeWidth={2} />
+            <MoreHorizontal
+              color={colors.inkSecondary}
+              size={18}
+              strokeWidth={2}
+            />
           </PressScale>
         </View>
       </View>
@@ -347,17 +311,14 @@ const styles = StyleSheet.create({
   headerControls: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
+    gap: 4,
   },
   iconButton: {
-    width: 30,
-    height: 30,
+    width: 34,
+    height: 34,
     borderRadius: radii.badge,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  iconButtonDisabled: {
-    opacity: 0.28,
   },
   pressedSurface: {
     backgroundColor: colors.surfaceInteractive,

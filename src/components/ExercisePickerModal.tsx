@@ -21,22 +21,29 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ui } from './Controls';
 import { CustomExerciseForm } from './CustomExerciseModal';
 import { DraggableSheetContainer, PressScale } from './Motion';
-import { Plus, Search, Star, X } from 'lucide-react-native';
+import { ArrowLeftRight, Plus, Search, Star, X } from 'lucide-react-native';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import {
   MUSCLE_GROUPS,
   filterExercises,
   mergeExerciseCatalog,
+  rankSimilarExercises,
 } from '@/domain/exercises';
 import type { CustomExerciseInput, Exercise, MuscleGroup } from '@/domain/types';
 import { colors, radii, spacing, touchTargets, typography } from '@/theme/tokens';
 import { triggerLightHaptic, triggerSelectionHaptic } from '@/utils/haptics';
+
+export interface ExercisePickerSwapContext {
+  source: Exercise;
+  inSessionIds: ReadonlySet<string>;
+}
 
 interface ExercisePickerModalProps {
   visible: boolean;
   customExercises: readonly Exercise[];
   deletedBuiltinIds?: readonly string[];
   favoriteIds: readonly string[];
+  swapContext?: ExercisePickerSwapContext | null;
   onClose: () => void;
   onSelect: (exercise: Exercise) => void;
   onCreateExercise?: (input: CustomExerciseInput) => Promise<Exercise>;
@@ -47,6 +54,7 @@ export function ExercisePickerModal({
   customExercises,
   deletedBuiltinIds = [],
   favoriteIds,
+  swapContext = null,
   onClose,
   onSelect,
   onCreateExercise,
@@ -70,6 +78,7 @@ export function ExercisePickerModal({
             customExercises={customExercises}
             deletedBuiltinIds={deletedBuiltinIds}
             favoriteIds={favoriteIds}
+            swapContext={swapContext}
             backHandlerRef={backHandlerRef}
             onClose={onClose}
             onSelect={onSelect}
@@ -83,6 +92,7 @@ export function ExercisePickerModal({
 
 type PickerContentProps = Omit<ExercisePickerModalProps, 'visible'> & {
   deletedBuiltinIds: readonly string[];
+  swapContext: ExercisePickerSwapContext | null;
   backHandlerRef: MutableRefObject<(() => boolean) | null>;
 };
 
@@ -90,6 +100,7 @@ function ExercisePickerContent({
   customExercises,
   deletedBuiltinIds,
   favoriteIds,
+  swapContext,
   backHandlerRef,
   onClose,
   onSelect,
@@ -120,16 +131,55 @@ function ExercisePickerContent({
     [customExercises, deletedBuiltinIds]
   );
 
-  const filtered = useMemo(
+  const isSwapping = swapContext !== null;
+  const swapSource = swapContext?.source ?? null;
+
+  const similarMatches = useMemo(() => {
+    if (!swapContext) return [];
+    return rankSimilarExercises(swapContext.source, allActive, {
+      excludeIds: swapContext.inSessionIds,
+      favoriteIds: favoriteSet,
+      limit: 6,
+    });
+  }, [allActive, favoriteSet, swapContext]);
+
+  const showSimilarSection =
+    isSwapping &&
+    similarMatches.length > 0 &&
+    query.trim().length === 0 &&
+    selectedMuscle === null &&
+    !favoritesOnly;
+
+  const similarIdSet = useMemo(
     () =>
-      filterExercises(allActive, {
-        query,
-        muscleGroup: selectedMuscle,
-        favoritesOnly,
-        favoriteIds: favoriteSet,
-      }),
-    [allActive, query, selectedMuscle, favoritesOnly, favoriteSet]
+      showSimilarSection
+        ? new Set(similarMatches.map((m) => m.exercise.id))
+        : null,
+    [showSimilarSection, similarMatches]
   );
+
+  const filtered = useMemo(() => {
+    const base = filterExercises(allActive, {
+      query,
+      muscleGroup: selectedMuscle,
+      favoritesOnly,
+      favoriteIds: favoriteSet,
+    });
+    if (!swapSource) return base;
+    return base.filter(
+      (ex) =>
+        ex.id !== swapSource.id &&
+        (!similarIdSet || !similarIdSet.has(ex.id))
+    );
+  }, [
+    allActive,
+    query,
+    selectedMuscle,
+    favoritesOnly,
+    favoriteSet,
+    swapSource,
+    similarIdSet,
+  ]);
 
   if (creating && onCreateExercise) {
     return (
@@ -137,8 +187,10 @@ function ExercisePickerContent({
         key={`picker-new:${query.trim()}`}
         editingExercise={null}
         initialName={query.trim()}
-        initialPrimaryMuscle={selectedMuscle ?? undefined}
-        submitLabel="CREATE & ADD"
+        initialPrimaryMuscle={
+          selectedMuscle ?? swapSource?.primaryMuscle ?? undefined
+        }
+        submitLabel={isSwapping ? 'CREATE & SWAP' : 'CREATE & ADD'}
         backHandlerRef={formBackRef}
         onClose={() => setCreating(false)}
         onSave={async (input) => {
@@ -162,7 +214,16 @@ function ExercisePickerContent({
         panelStyle={styles.sheet}
         header={
           <View style={styles.header}>
-            <Text style={styles.title}>ADD EXERCISE</Text>
+            <View style={styles.headerTitleBlock}>
+              <Text style={styles.title}>
+                {isSwapping ? 'SWAP EXERCISE' : 'ADD EXERCISE'}
+              </Text>
+              {swapSource ? (
+                <Text style={styles.headerSubtitle} numberOfLines={1}>
+                  Replacing {swapSource.name}
+                </Text>
+              ) : null}
+            </View>
             <View style={styles.headerActions}>
               {onCreateExercise ? (
                 <PressScale
@@ -206,13 +267,21 @@ function ExercisePickerContent({
             <TextInput
               value={query}
               onChangeText={setQuery}
-              placeholder="Search exercises or aliases (e.g. bench, rdl)"
+              placeholder={
+                isSwapping
+                  ? 'Search replacement or pick similar below'
+                  : 'Search exercises or aliases (e.g. bench, rdl)'
+              }
               placeholderTextColor={colors.inkSecondary}
               style={styles.searchInput}
-              autoFocus
+              autoFocus={!isSwapping}
               autoCorrect={false}
               returnKeyType="search"
-              accessibilityLabel="Search Exercises to Add"
+              accessibilityLabel={
+                isSwapping
+                  ? 'Search replacement Exercise'
+                  : 'Search Exercises to Add'
+              }
             />
             {query.length > 0 ? (
               <Pressable
@@ -316,12 +385,74 @@ function ExercisePickerContent({
           initialNumToRender={20}
           maxToRenderPerBatch={20}
           windowSize={9}
+          ListHeaderComponent={
+            showSimilarSection ? (
+              <View style={styles.similarSection}>
+                <Text style={styles.sectionLabel}>SIMILAR EXERCISES</Text>
+                {similarMatches.map(({ exercise, reasons }) => {
+                  const isFav = favoriteSet.has(exercise.id);
+                  const detail = [
+                    ...reasons,
+                    exercise.equipment,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+                  return (
+                    <Pressable
+                      key={exercise.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Swap to ${exercise.name}`}
+                      onPress={() => onSelect(exercise)}
+                      style={({ pressed }) => [
+                        styles.row,
+                        styles.similarRow,
+                        pressed && styles.pressedSurface,
+                      ]}
+                    >
+                      <View style={styles.rowCopy}>
+                        <View style={styles.nameRow}>
+                          <Text style={styles.name} numberOfLines={1}>
+                            {exercise.name}
+                          </Text>
+                          {isFav ? (
+                            <Star
+                              color={colors.prGold}
+                              fill={colors.prGold}
+                              size={14}
+                              strokeWidth={2}
+                            />
+                          ) : null}
+                        </View>
+                        <Text style={styles.meta} numberOfLines={1}>
+                          {detail}
+                        </Text>
+                      </View>
+                      <View style={styles.addBadge}>
+                        <ArrowLeftRight
+                          color={colors.inkPrimary}
+                          size={16}
+                          strokeWidth={2.2}
+                        />
+                      </View>
+                    </Pressable>
+                  );
+                })}
+                {filtered.length > 0 ? (
+                  <Text style={[styles.sectionLabel, styles.allSectionLabel]}>
+                    ALL EXERCISES
+                  </Text>
+                ) : null}
+              </View>
+            ) : undefined
+          }
           renderItem={({ item }) => {
             const isFav = favoriteSet.has(item.id);
             return (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`Add ${item.name}`}
+                accessibilityLabel={
+                  isSwapping ? `Swap to ${item.name}` : `Add ${item.name}`
+                }
                 onPress={() => onSelect(item)}
                 style={({ pressed }) => [
                   styles.row,
@@ -347,7 +478,19 @@ function ExercisePickerContent({
                   </Text>
                 </View>
                 <View style={styles.addBadge}>
-                  <Plus color={colors.inkPrimary} size={18} strokeWidth={2.2} />
+                  {isSwapping ? (
+                    <ArrowLeftRight
+                      color={colors.inkPrimary}
+                      size={16}
+                      strokeWidth={2.2}
+                    />
+                  ) : (
+                    <Plus
+                      color={colors.inkPrimary}
+                      size={18}
+                      strokeWidth={2.2}
+                    />
+                  )}
                 </View>
               </Pressable>
             );
@@ -408,15 +551,40 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
     paddingHorizontal: spacing.card,
     paddingVertical: spacing.md,
     backgroundColor: colors.surfaceRecessed,
     borderBottomWidth: 1,
     borderBottomColor: colors.borderSubtle,
   },
+  headerTitleBlock: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
   title: {
     ...typography.screenTitle,
     color: colors.inkPrimary,
+  },
+  headerSubtitle: {
+    ...typography.meta,
+    color: colors.inkSecondary,
+  },
+  similarSection: {
+    gap: spacing.sm,
+    marginBottom: spacing.xs,
+  },
+  sectionLabel: {
+    ...typography.micro,
+    color: colors.inkSecondary,
+    letterSpacing: 0.8,
+  },
+  allSectionLabel: {
+    marginTop: spacing.sm,
+  },
+  similarRow: {
+    borderColor: colors.borderStrong,
   },
   headerActions: {
     flexDirection: 'row',

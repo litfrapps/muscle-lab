@@ -9,6 +9,7 @@ import {
   isBuiltinExerciseId,
   matchesExerciseSearch,
   mergeExerciseCatalog,
+  rankSimilarExercises,
   validateCustomExerciseInput,
 } from './exercises.ts';
 import { MUSCLE_GROUPS, type CustomExerciseInput, type Exercise } from './types.ts';
@@ -241,4 +242,102 @@ test('custom exercise validation defaults empty equipment based on bodyweight', 
     equipment: 'Bodyweight',
     isBodyweight: true,
   });
+});
+
+test('rankSimilarExercises recommends matching built-in and custom exercises by muscle, equipment, and pattern', () => {
+  const bench = builtIn('flat-barbell-bench-press');
+  const customChestPress: Exercise = {
+    id: 'custom-hammer-chest',
+    name: 'Hammer Strength Chest Press',
+    primaryMuscle: 'Chest',
+    secondaryMuscles: ['Triceps'],
+    equipment: 'Barbell, Flat Bench',
+    isBodyweight: false,
+    isCustom: true,
+    archivedAt: null,
+  };
+  const customArchived: Exercise = {
+    ...customChestPress,
+    id: 'custom-archived-press',
+    archivedAt: '2026-12-01T00:00:00.000Z',
+  };
+  const unrelated: Exercise = builtIn('barbell-squat');
+
+  const ranked = rankSimilarExercises(bench, [
+    bench,
+    unrelated,
+    customArchived,
+    builtIn('cable-flyes'),
+    builtIn('dumbbell-flat-bench-press'),
+    customChestPress,
+  ]);
+
+  assert.equal(ranked.some((m) => m.exercise.id === bench.id), false);
+  assert.equal(ranked.some((m) => m.exercise.id === customArchived.id), false);
+  assert.equal(ranked.some((m) => m.exercise.id === unrelated.id), false);
+  assert.equal(ranked[0].exercise.id, customChestPress.id);
+  assert.equal(ranked[1].exercise.id, 'dumbbell-flat-bench-press');
+  assert.ok(ranked[0].reasons.includes('Chest'));
+  assert.ok(ranked[0].reasons.includes('Same equipment'));
+});
+
+test('rankSimilarExercises respects excludeIds and matches custom equipment strings', () => {
+  const customA: Exercise = {
+    id: 'custom-a',
+    name: 'Pendulum Squat',
+    primaryMuscle: 'Quads',
+    secondaryMuscles: ['Glutes'],
+    equipment: 'Pendulum Machine',
+    isBodyweight: false,
+    isCustom: true,
+    archivedAt: null,
+  };
+  const customB: Exercise = {
+    id: 'custom-b',
+    name: 'Single-Leg Pendulum Squat',
+    primaryMuscle: 'Quads',
+    secondaryMuscles: ['Glutes'],
+    equipment: 'Pendulum Machine',
+    isBodyweight: false,
+    isCustom: true,
+    archivedAt: null,
+  };
+  const ranked = rankSimilarExercises(
+    customA,
+    [customA, customB, builtIn('barbell-squat'), builtIn('leg-extension')],
+    { excludeIds: new Set(['barbell-squat']), limit: 3 }
+  );
+  assert.equal(ranked.some((m) => m.exercise.id === 'barbell-squat'), false);
+  assert.equal(ranked[0].exercise.id, customB.id);
+});
+
+test('rankSimilarExercises does not match unrelated substrings like narrow as row', () => {
+  const widePulldown: Exercise = {
+    id: 'custom-wide-pulldown',
+    name: 'Wide Grip Pulldown',
+    primaryMuscle: 'Back',
+    secondaryMuscles: ['Biceps'],
+    equipment: 'Cable Machine',
+    isBodyweight: false,
+    isCustom: true,
+    archivedAt: null,
+  };
+  const narrowPulldown: Exercise = {
+    ...widePulldown,
+    id: 'custom-narrow-pulldown',
+    name: 'Narrow Grip Pulldown',
+  };
+  const cableRow: Exercise = {
+    id: 'custom-cable-row',
+    name: 'Seated Cable Row',
+    primaryMuscle: 'Back',
+    secondaryMuscles: ['Biceps'],
+    equipment: 'Cable Machine',
+    isBodyweight: false,
+    isCustom: true,
+    archivedAt: null,
+  };
+  const wideScore = rankSimilarExercises(widePulldown, [cableRow])[0].score;
+  const narrowScore = rankSimilarExercises(narrowPulldown, [cableRow])[0].score;
+  assert.equal(narrowScore, wideScore);
 });

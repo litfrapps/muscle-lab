@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { useRouter } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -12,7 +12,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ArrowLeft, SlidersHorizontal, X } from 'lucide-react-native';
+import { ArrowLeft, Check, SlidersHorizontal, X } from 'lucide-react-native';
 import { SegmentedBar, ui } from '@/components/Controls';
 import {
   AnimatedDialogCard,
@@ -28,6 +28,7 @@ import {
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { useRepository } from '@/data/RepositoryProvider';
 import {
+  BAR_WEIGHT_PRESETS,
   MAX_INTERACTIVE_PLATES_PER_SIDE,
   STANDARD_PLATES,
   calculatePlates,
@@ -37,12 +38,14 @@ import {
   totalWeightFromStack,
   type AvailablePlates,
 } from '@/domain/plates';
-import { calculateE1RM } from '@/domain/progression';
+import { calculateE1RM, convertWeight } from '@/domain/progression';
 import { parseRepsInput, parseWeightInput } from '@/domain/sessions';
+import { findTargetSetForCalculator } from '@/domain/warmups';
 import type { WeightUnit } from '@/domain/types';
 import { colors, radii, spacing, touchTargets, typography } from '@/theme/tokens';
 import {
   triggerLightHaptic,
+  triggerSetCompleteHaptic,
   triggerWarningHaptic,
 } from '@/utils/haptics';
 
@@ -92,13 +95,48 @@ const LOAD_SPLITS = [
   { pct: 0.75, label: '75%' },
 ] as const;
 
+function firstParam(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
+
 export default function CalculatorsScreen() {
   const router = useRouter();
-  const { repository, isSimulated } = useRepository();
-  const { settings, updateLocalSettings } = useActiveSession();
+  const params = useLocalSearchParams<{
+    tab?: string | string[];
+    weight?: string | string[];
+    entryId?: string | string[];
+    barWeight?: string | string[];
+  }>();
+  const { repository } = useRepository();
+  const {
+    activeSession,
+    setActiveSession,
+    settings,
+    hasTopBanner,
+    updateLocalSettings,
+  } = useActiveSession();
+
+  const paramEntryId = firstParam(params.entryId);
+  const paramWeight = firstParam(params.weight);
+  const paramBarWeight = firstParam(params.barWeight);
+  const paramTab = firstParam(params.tab);
+
+  const boundEntry = useMemo(
+    () =>
+      paramEntryId && activeSession
+        ? activeSession.entries.find((entry) => entry.id === paramEntryId) ??
+        null
+        : null,
+    [activeSession, paramEntryId]
+  );
+  const targetSet = useMemo(
+    () => (boundEntry ? findTargetSetForCalculator(boundEntry) : null),
+    [boundEntry]
+  );
 
   const preferredUnit = settings.preferredUnit;
-  const [unit, setUnit] = useState<WeightUnit>(preferredUnit);
+  const initialUnit: WeightUnit = boundEntry?.unit ?? preferredUnit;
+  const [unit, setUnit] = useState<WeightUnit>(initialUnit);
   const [previousPreferredUnit, setPreviousPreferredUnit] =
     useState<WeightUnit>(preferredUnit);
 
@@ -112,26 +150,60 @@ export default function CalculatorsScreen() {
   );
   const hasCustomPlates = enabledPlates.length < standardPlates.length;
 
-  const [activeTab, setActiveTab] = useState<CalculatorTab>('plates');
+  const [activeTab, setActiveTab] = useState<CalculatorTab>(() =>
+    paramTab === 'e1rm' ? 'e1rm' : 'plates'
+  );
   const [gymPlatesOpen, setGymPlatesOpen] = useState(false);
   const [plateSaveError, setPlateSaveError] = useState<string | null>(null);
+  const [applyingWeight, setApplyingWeight] = useState(false);
+  const applyingRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const plateWriteIdRef = useRef(0);
   const plateIdCounterRef = useRef(1);
 
+  const initialWeightText = useMemo(() => {
+    if (!paramWeight) return '';
+    const parsed = parseWeightInput(paramWeight);
+    return parsed.kind === 'valid' && parsed.value > 0 ? String(parsed.value) : '';
+  }, [paramWeight]);
+
   // E1RM calculator state
-  const [calcWeight, setCalcWeight] = useState('');
+  const [calcWeight, setCalcWeight] = useState(initialWeightText);
   const [calcReps, setCalcReps] = useState('');
 
   // Interactive Plate calculator state
   const [barWeights, setBarWeights] = useState<Record<WeightUnit, number>>(
-    () => ({
-      kg: defaultBarWeight('kg'),
-      lbs: defaultBarWeight('lbs'),
-    })
+    () => {
+      const defaults: Record<WeightUnit, number> = {
+        kg: defaultBarWeight('kg'),
+        lbs: defaultBarWeight('lbs'),
+      };
+      if (paramBarWeight !== undefined) {
+        const parsedBar = Number(paramBarWeight);
+        if (BAR_WEIGHT_PRESETS[initialUnit].includes(parsedBar)) {
+          defaults[initialUnit] = parsedBar;
+        }
+      }
+      return defaults;
+    }
   );
   const barWeight = barWeights[unit];
-  const [workbench, setWorkbench] =
-    useState<PlateWorkbenchState>(INITIAL_WORKBENCH);
+  const [workbench, setWorkbench] = useState<PlateWorkbenchState>(() =>
+    initialWeightText
+      ? {
+        mode: 'target',
+        stack: [],
+        targetInput: initialWeightText,
+        sleeveFull: false,
+      }
+      : INITIAL_WORKBENCH
+  );
 
   // Sync if global Settings preferredUnit changes while mounted.
   if (preferredUnit !== previousPreferredUnit) {
@@ -481,9 +553,108 @@ export default function CalculatorsScreen() {
     setWorkbench(INITIAL_WORKBENCH);
   }, []);
 
+  const currentTotalWeight = useMemo(() => {
+    if (workbench.mode === 'target' && targetBreakdown?.valid) {
+      return targetBreakdown.achievableWeight;
+    }
+    return totalWeightFromStack(
+      effectiveStack.map((item) => item.weight),
+      barWeight
+    );
+  }, [barWeight, effectiveStack, targetBreakdown, workbench.mode]);
+
+  const applyWeightForEntry = useMemo(() => {
+    if (!boundEntry) return 0;
+    return unit === boundEntry.unit
+      ? currentTotalWeight
+      : convertWeight(currentTotalWeight, unit, boundEntry.unit);
+  }, [boundEntry, currentTotalWeight, unit]);
+
+  const canApplyToEntry =
+    boundEntry !== null &&
+    !applyingWeight &&
+    applyWeightForEntry > 0 &&
+    !(workbench.mode === 'target' && parsedTarget.kind === 'invalid');
+
+  const handleApplyToSession = useCallback(async () => {
+    if (!boundEntry || !activeSession || applyingRef.current) return;
+    if (applyWeightForEntry <= 0) return;
+
+    applyingRef.current = true;
+    setApplyingWeight(true);
+    setPlateSaveError(null);
+    const sessionId = activeSession.id;
+
+    try {
+      if (targetSet) {
+        const updated = await repository.updateSet(targetSet.id, {
+          weight: applyWeightForEntry,
+        });
+        setActiveSession((prev) =>
+          prev && prev.id === sessionId
+            ? {
+              ...prev,
+              entries: prev.entries.map((entry) =>
+                entry.id === boundEntry.id
+                  ? {
+                    ...entry,
+                    sets: entry.sets.map((s) =>
+                      s.id === updated.id ? updated : s
+                    ),
+                  }
+                  : entry
+              ),
+            }
+            : prev
+        );
+      } else {
+        const added = await repository.addSet(boundEntry.id, {
+          weight: applyWeightForEntry,
+        });
+        setActiveSession((prev) =>
+          prev && prev.id === sessionId
+            ? {
+              ...prev,
+              entries: prev.entries.map((entry) =>
+                entry.id === boundEntry.id
+                  ? { ...entry, sets: [...entry.sets, added] }
+                  : entry
+              ),
+            }
+            : prev
+        );
+      }
+      triggerSetCompleteHaptic(hapticsEnabled);
+      if (mountedRef.current) {
+        router.back();
+      }
+    } catch (err) {
+      triggerWarningHaptic(hapticsEnabled);
+      if (mountedRef.current) {
+        setPlateSaveError(
+          err instanceof Error ? err.message : 'Unable to apply weight to Set.'
+        );
+      }
+    } finally {
+      applyingRef.current = false;
+      if (mountedRef.current) {
+        setApplyingWeight(false);
+      }
+    }
+  }, [
+    activeSession,
+    applyWeightForEntry,
+    boundEntry,
+    hapticsEnabled,
+    repository,
+    router,
+    setActiveSession,
+    targetSet,
+  ]);
+
   return (
     <SafeAreaView
-      edges={isSimulated ? ['bottom'] : ['top', 'bottom']}
+      edges={hasTopBanner ? ['bottom'] : ['top', 'bottom']}
       style={styles.screen}
     >
       {/* Compact Header matching Thumb-Zone Bumper Dock */}
@@ -493,10 +664,12 @@ export default function CalculatorsScreen() {
             scaleDown={0.94}
             accessibilityRole="button"
             accessibilityLabel="Go back"
+            disabled={applyingWeight}
             onPress={() => router.back()}
             style={({ pressed }) => [
               styles.iconBtn,
               pressed && styles.iconBtnPressed,
+              applyingWeight && styles.applyCtaDisabled,
             ]}
           >
             <ArrowLeft size={20} color={colors.inkPrimary} strokeWidth={2.2} />
@@ -605,6 +778,45 @@ export default function CalculatorsScreen() {
             onClear={handleClearBar}
             onOpenGymPlates={() => setGymPlatesOpen(true)}
           />
+          {boundEntry ? (
+            <View style={styles.applyBar}>
+              <View style={styles.applyContext}>
+                <Text numberOfLines={1} style={styles.applyExerciseName}>
+                  {boundEntry.exerciseName}
+                </Text>
+                <Text numberOfLines={1} style={styles.applySetMeta}>
+                  {targetSet ? `Set ${targetSet.setOrder}` : 'Add new Set'}
+                </Text>
+              </View>
+              <PressScale
+                scaleDown={0.96}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  targetSet
+                    ? `Apply ${applyWeightForEntry} ${boundEntry.unit} to Set ${targetSet.setOrder}`
+                    : `Add Set with ${applyWeightForEntry} ${boundEntry.unit}`
+                }
+                disabled={!canApplyToEntry}
+                onPress={() => void handleApplyToSession()}
+                style={({ pressed }) => [
+                  styles.applyCta,
+                  pressed && styles.applyCtaPressed,
+                  !canApplyToEntry && styles.applyCtaDisabled,
+                ]}
+              >
+                <Check
+                  size={16}
+                  color={colors.obsidianGround}
+                  strokeWidth={2.5}
+                />
+                <Text style={styles.applyCtaText}>
+                  {applyingWeight
+                    ? 'SAVING...'
+                    : `USE ${applyWeightForEntry} ${boundEntry.unit.toUpperCase()}`}
+                </Text>
+              </PressScale>
+            </View>
+          ) : null}
         </View>
       ) : (
         <KeyboardAvoidingView
@@ -969,6 +1181,58 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingHorizontal: spacing.screen,
     paddingBottom: spacing.md,
+    gap: spacing.sm,
+  },
+  applyBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    backgroundColor: colors.surfaceCard,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.control,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+  },
+  applyContext: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  applyExerciseName: {
+    ...typography.bodyStrong,
+    fontSize: 13,
+    lineHeight: 16,
+    color: colors.inkPrimary,
+  },
+  applySetMeta: {
+    ...typography.micro,
+    fontSize: 11,
+    color: colors.inkSecondary,
+    fontVariant: ['tabular-nums'],
+  },
+  applyCta: {
+    minHeight: touchTargets.minimum,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.control,
+    backgroundColor: colors.crimsonPrimary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.xs,
+  },
+  applyCtaPressed: {
+    backgroundColor: colors.crimsonPressed,
+  },
+  applyCtaDisabled: {
+    opacity: 0.45,
+  },
+  applyCtaText: {
+    ...typography.ctaLabel,
+    fontSize: 13,
+    color: colors.obsidianGround,
+    fontVariant: ['tabular-nums'],
   },
   e1rmContent: {
     paddingHorizontal: spacing.screen,

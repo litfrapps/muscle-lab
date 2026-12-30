@@ -12,10 +12,12 @@ import {
   type AppSettings,
   type Exercise,
   type MuscleGroup,
+  type ReplaceExerciseEntryInput,
   type Session,
   type SessionSet,
   type SetCategory,
   type SetUpdatePatch,
+  type WarmupSetInput,
   type WeightUnit,
 } from './types.ts';
 
@@ -42,6 +44,42 @@ export function validateAddExerciseEntryInput(input: AddExerciseEntryInput) {
     });
   }
   return { exerciseId, exerciseName, initialSetCount, defaultWeight };
+}
+
+export function validateReplaceExerciseEntryInput(
+  input: ReplaceExerciseEntryInput
+) {
+  const exerciseId = input.exerciseId.trim();
+  const exerciseName = input.exerciseName.trim();
+  if (!exerciseId || !exerciseName) {
+    throw new Error('Exercise ID and name are required.');
+  }
+  return { exerciseId, exerciseName };
+}
+
+export function validateWarmupSetInputs(
+  warmups: readonly WarmupSetInput[]
+): WarmupSetInput[] {
+  if (!Array.isArray(warmups) || warmups.length === 0) {
+    throw new Error('At least one Warmup Set is required.');
+  }
+  return warmups.map((item) => {
+    validateSetState({
+      weight: item.weight,
+      reps: item.reps,
+      category: 'warmup',
+      completed: false,
+    });
+    if (
+      typeof item.weight !== 'number' ||
+      !Number.isFinite(item.weight) ||
+      typeof item.reps !== 'number' ||
+      !Number.isInteger(item.reps)
+    ) {
+      throw new Error('Warmup Sets require a valid weight and rep count.');
+    }
+    return { weight: item.weight, reps: item.reps };
+  });
 }
 
 export function validateReorderEntryIds(

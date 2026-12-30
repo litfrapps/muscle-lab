@@ -175,6 +175,27 @@ export const SetRow = memo(function SetRow({
   const [repsText, setRepsText] = useState(
     set.reps !== null ? String(set.reps) : ''
   );
+  const isWeightFocusedRef = useRef(false);
+  const prevWeightRef = useRef(set.weight);
+  useEffect(() => {
+    if (set.weight !== prevWeightRef.current) {
+      prevWeightRef.current = set.weight;
+      if (isWeightFocusedRef.current) return;
+      setWeightText((current) => {
+        const parsed = parseWeightInput(current);
+        const alreadyMatches =
+          (set.weight === null && parsed.kind === 'empty') ||
+          (set.weight !== null &&
+            parsed.kind === 'valid' &&
+            parsed.value === set.weight);
+        return alreadyMatches
+          ? current
+          : set.weight !== null
+            ? String(set.weight)
+            : '';
+      });
+    }
+  }, [set.weight]);
   const [missingHighlight, setMissingHighlight] = useState(false);
   const [menuAnchor, setMenuAnchor] = useState<MenuAnchor | null>(null);
   const categoryTriggerRef = useRef<ComponentRef<typeof View>>(null);
@@ -674,7 +695,13 @@ export const SetRow = memo(function SetRow({
             <TextInput
               value={weightText}
               onChangeText={handleWeightChange}
-              onBlur={syncWeightText}
+              onFocus={() => {
+                isWeightFocusedRef.current = true;
+              }}
+              onBlur={() => {
+                isWeightFocusedRef.current = false;
+                syncWeightText();
+              }}
               keyboardType="decimal-pad"
               inputMode="decimal"
               placeholder={

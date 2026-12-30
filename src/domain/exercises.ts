@@ -344,3 +344,205 @@ export function validateCustomExerciseInput(
     isBodyweight: Boolean(input.isBodyweight),
   };
 }
+
+const PRIMARY_EQUIPMENT_IDS = [
+  'barbell',
+  'dumbbells',
+  'cables',
+  'machines',
+  'smith-machine',
+  'kettlebell',
+  'bodyweight',
+  'suspension-rings',
+  'pull-up-dip',
+  'bands',
+  'plates',
+  'specialty-bars',
+] as const;
+
+const SUPPORT_EQUIPMENT_IDS = ['flat-bench', 'adjustable-bench'] as const;
+
+const MOVEMENT_PATTERN_STEMS = [
+  ['press', 'press'],
+  ['flye', 'fly'],
+  ['fly', 'fly'],
+  ['pulldown', 'pulldown'],
+  ['pullover', 'pullover'],
+  ['pushdown', 'pushdown'],
+  ['pull', 'pull'],
+  ['row', 'row'],
+  ['curl', 'curl'],
+  ['extension', 'extension'],
+  ['squat', 'squat'],
+  ['lunge', 'lunge'],
+  ['split', 'lunge'],
+  ['deadlift', 'hinge'],
+  ['rdl', 'hinge'],
+  ['hinge', 'hinge'],
+  ['raise', 'raise'],
+  ['shrug', 'shrug'],
+  ['dip', 'dip'],
+  ['calf', 'calf'],
+  ['crunch', 'core'],
+  ['plank', 'core'],
+  ['thrust', 'thrust'],
+  ['bridge', 'thrust'],
+  ['kickback', 'kickback'],
+] as const;
+
+function extractCustomEquipmentTokens(equipment: string): Set<string> {
+  const tokens = new Set<string>();
+  for (const part of equipment.split(/[,/|]+/)) {
+    const normalized = normalizeSearchText(part);
+    if (normalized && normalized !== 'other') {
+      tokens.add(normalized);
+    }
+  }
+  return tokens;
+}
+
+function matchesMovementStem(word: string, stem: string): boolean {
+  return (
+    word.startsWith(stem) ||
+    (stem.endsWith('e') && word.startsWith(`${stem.slice(0, -1)}ing`)) ||
+    (stem === 'calf' && word === 'calves')
+  );
+}
+
+function extractMovementPatterns(name: string): Set<string> {
+  const patterns = new Set<string>();
+  const words = normalizeSearchText(name).split(' ').filter(Boolean);
+  for (const word of words) {
+    for (const [stem, group] of MOVEMENT_PATTERN_STEMS) {
+      if (matchesMovementStem(word, stem)) {
+        patterns.add(group);
+        break;
+      }
+    }
+  }
+  return patterns;
+}
+
+export interface SimilarExerciseMatch {
+  exercise: Exercise;
+  score: number;
+  reasons: string[];
+}
+
+export interface SimilarExerciseOptions {
+  excludeIds?: ReadonlySet<string>;
+  favoriteIds?: ReadonlySet<string>;
+  limit?: number;
+}
+
+export function rankSimilarExercises(
+  source: Exercise,
+  candidates: readonly Exercise[],
+  options: SimilarExerciseOptions = {}
+): SimilarExerciseMatch[] {
+  const { excludeIds, favoriteIds, limit = 8 } = options;
+  const sourceSecondary = new Set(source.secondaryMuscles);
+  const sourcePrimaryEquip = new Set(
+    PRIMARY_EQUIPMENT_IDS.filter((id) => exerciseUsesEquipment(source, id))
+  );
+  const sourceSupportEquip = new Set(
+    SUPPORT_EQUIPMENT_IDS.filter((id) => exerciseUsesEquipment(source, id))
+  );
+  const sourceRawEquip = extractCustomEquipmentTokens(source.equipment);
+  const sourceEquipNorm = normalizeSearchText(source.equipment);
+  const sourcePatterns = extractMovementPatterns(source.name);
+
+  const scored: SimilarExerciseMatch[] = [];
+
+  for (const candidate of candidates) {
+    if (candidate.archivedAt !== null) continue;
+    if (candidate.id === source.id) continue;
+    if (excludeIds?.has(candidate.id)) continue;
+
+    const samePrimary = candidate.primaryMuscle === source.primaryMuscle;
+    const sharedSecondary = candidate.secondaryMuscles.filter((m) =>
+      sourceSecondary.has(m)
+    );
+    const crossMuscle =
+      !samePrimary &&
+      (sourceSecondary.has(candidate.primaryMuscle) ||
+        candidate.secondaryMuscles.includes(source.primaryMuscle));
+
+    if (!samePrimary && !crossMuscle) continue;
+
+    let score = 0;
+    const reasons: string[] = [];
+
+    if (samePrimary) {
+      score += 50;
+      reasons.push(candidate.primaryMuscle);
+    } else if (crossMuscle) {
+      score += 18;
+      reasons.push(candidate.primaryMuscle);
+    }
+
+    if (sharedSecondary.length > 0) {
+      score += Math.min(30, sharedSecondary.length * 15);
+      if (reasons.length < 3) {
+        reasons.push(`+${sharedSecondary[0]}`);
+      }
+    }
+
+    const candEquipNorm = normalizeSearchText(candidate.equipment);
+    const exactEquip =
+      sourceEquipNorm.length > 0 &&
+      sourceEquipNorm !== 'other' &&
+      candEquipNorm === sourceEquipNorm;
+
+    const sharedPrimaryEquip = PRIMARY_EQUIPMENT_IDS.some(
+      (id) => sourcePrimaryEquip.has(id) && exerciseUsesEquipment(candidate, id)
+    );
+    const candRawEquip = extractCustomEquipmentTokens(candidate.equipment);
+    const sharedCustomEquip = [...sourceRawEquip].some((tok) =>
+      candRawEquip.has(tok)
+    );
+    const sharedSupportEquip = SUPPORT_EQUIPMENT_IDS.some(
+      (id) => sourceSupportEquip.has(id) && exerciseUsesEquipment(candidate, id)
+    );
+
+    if (exactEquip) {
+      score += 24;
+      reasons.push('Same equipment');
+    } else if (sharedPrimaryEquip || sharedCustomEquip) {
+      score += 20;
+      reasons.push('Similar equipment');
+    } else if (sharedSupportEquip) {
+      score += 8;
+    }
+
+    if (candidate.isBodyweight === source.isBodyweight) {
+      score += 6;
+    }
+
+    const candPatterns = extractMovementPatterns(candidate.name);
+    let patternMatches = 0;
+    for (const pattern of sourcePatterns) {
+      if (candPatterns.has(pattern)) patternMatches += 1;
+    }
+    if (patternMatches > 0) {
+      score += Math.min(20, patternMatches * 14);
+    }
+
+    if (favoriteIds?.has(candidate.id)) {
+      score += 4;
+    }
+
+    scored.push({
+      exercise: candidate,
+      score,
+      reasons: reasons.slice(0, 3),
+    });
+  }
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return a.exercise.name.localeCompare(b.exercise.name);
+  });
+
+  return limit > 0 ? scored.slice(0, limit) : scored;
+}

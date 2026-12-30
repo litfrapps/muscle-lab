@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
 import {
   activateKeepAwakeAsync,
   deactivateKeepAwake,
 } from 'expo-keep-awake';
 import {
+  AppState,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
@@ -19,7 +20,7 @@ import Animated, {
   LinearTransition,
   useReducedMotion,
 } from 'react-native-reanimated';
-import { Pencil, Plus, Trash2 } from 'lucide-react-native';
+import { Calculator, Pencil, Plus, Trash2 } from 'lucide-react-native';
 import {
   AlertDialog,
   ConfirmDialog,
@@ -27,12 +28,17 @@ import {
 } from '@/components/Controls';
 import { ExerciseEntryCard } from '@/components/ExerciseEntryCard';
 import { ExercisePickerModal } from '@/components/ExercisePickerModal';
+import {
+  ExerciseActionsModal,
+  WarmupGeneratorModal,
+} from '@/components/ExerciseToolsModals';
 import { PressScale } from '@/components/Motion';
 import { SaveRoutine } from '@/components/Routines';
 import { SurfaceCard } from '@/components/ScreenShell';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { useRepository } from '@/data/RepositoryProvider';
-import { isBodyweightExercise } from '@/domain/exercises';
+import { importedExercise, isBodyweightExercise } from '@/domain/exercises';
+import { exerciseHistory } from '@/domain/progression';
 import { shouldAutoStartRest } from '@/domain/rest';
 import {
   formatElapsedDuration,
@@ -40,11 +46,16 @@ import {
   sessionAutoTitle,
   sessionDisplayTitle,
 } from '@/domain/sessions';
+import {
+  defaultWarmupBarWeight,
+  resolveEntryTargetWeight,
+} from '@/domain/warmups';
 import type {
   CustomExerciseInput,
   Exercise,
   Session,
   SetUpdatePatch,
+  WarmupSetInput,
 } from '@/domain/types';
 import { MOTION_DURATION, MOTION_EASING } from '@/theme/motion';
 import {
@@ -110,12 +121,15 @@ export function ActiveSessionView({
       return () => setIsFocused(false);
     }, [])
   );
+  const router = useRouter();
   const reduced = useReducedMotion();
   const chime = useChime();
-  const { repository, isSimulated } = useRepository();
+  const { repository } = useRepository();
   const {
+    completedSessions,
     rest,
     settings,
+    hasTopBanner,
     getRestoreRevision,
     setActiveSession,
     finishActiveSession,
@@ -123,6 +137,22 @@ export function ActiveSessionView({
   } = useActiveSession();
 
   const [pickerVisible, setPickerVisible] = useState(false);
+  const [actionEntryId, setActionEntryId] = useState<string | null>(null);
+  const [warmupEntryId, setWarmupEntryId] = useState<string | null>(null);
+  const [swapEntryId, setSwapEntryId] = useState<string | null>(null);
+  const [pendingSwap, setPendingSwap] = useState<{
+    entryId: string;
+    fromName: string;
+    completedCount: number;
+    replacement: Exercise;
+  } | null>(null);
+  const [swapping, setSwapping] = useState(false);
+  const [pendingRemove, setPendingRemove] = useState<{
+    entryId: string;
+    name: string;
+    completedCount: number;
+  } | null>(null);
+  const [removing, setRemoving] = useState(false);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [savingName, setSavingName] = useState(false);
@@ -137,6 +167,8 @@ export function ActiveSessionView({
     sessionRef.current = session;
   }, [session]);
   const finalizingRef = useRef(false);
+  const swappingRef = useRef(false);
+  const removingRef = useRef(false);
   const reorderingRef = useRef(false);
   const pendingDeletesRef = useRef(new Set<Promise<void>>());
   const pendingUpdatesRef = useRef(new Set<Promise<void>>());
@@ -223,6 +255,32 @@ export function ActiveSessionView({
     ]);
     await Promise.all([...entryIds].map((id) => flushEntryNote(id)));
   }, [flushEntryNote]);
+
+  useEffect(() => {
+    const flushOnBackground = () => {
+      if (!finalizingRef.current) {
+        void flushAllNotes().catch(() => {});
+      }
+    };
+    const appSub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') flushOnBackground();
+    });
+    if (Platform.OS === 'web' && typeof document !== 'undefined' && typeof window !== 'undefined') {
+      const onVisibility = () => {
+        if (document.visibilityState === 'hidden') flushOnBackground();
+      };
+      document.addEventListener('visibilitychange', onVisibility);
+      window.addEventListener('pagehide', flushOnBackground);
+      return () => {
+        appSub.remove();
+        document.removeEventListener('visibilitychange', onVisibility);
+        window.removeEventListener('pagehide', flushOnBackground);
+      };
+    }
+    return () => {
+      appSub.remove();
+    };
+  }, [flushAllNotes]);
 
   useEffect(() => {
     const mountedRestoreRevision = getRestoreRevision();
@@ -378,19 +436,11 @@ export function ActiveSessionView({
     [handleReorder]
   );
 
-  const handleRemoveEntry = useCallback(
+  const executeRemoveEntry = useCallback(
     async (entryId: string) => {
-      if (finalizingRef.current) return;
-      const timer = noteTimersRef.current.get(entryId);
-      if (timer) {
-        clearTimeout(timer);
-        noteTimersRef.current.delete(entryId);
-      }
-      pendingNotesRef.current.delete(entryId);
-      const inFlight = inFlightNotesRef.current.get(entryId);
-      if (inFlight) {
-        await inFlight.catch(() => { });
-      }
+      if (finalizingRef.current || removingRef.current) return;
+      removingRef.current = true;
+      setRemoving(true);
       const targetEntry = sessionRef.current.entries.find(
         (entry) => entry.id === entryId
       );
@@ -401,7 +451,17 @@ export function ActiveSessionView({
         deletedSetIdsRef.current.add(id);
       }
       try {
+        const inFlight = inFlightNotesRef.current.get(entryId);
+        if (inFlight) {
+          await inFlight.catch(() => {});
+        }
         await repository.removeExerciseEntry(entryId);
+        const timer = noteTimersRef.current.get(entryId);
+        if (timer) {
+          clearTimeout(timer);
+          noteTimersRef.current.delete(entryId);
+        }
+        pendingNotesRef.current.delete(entryId);
         if (rest.timer?.entryId === entryId) void rest.change({ type: 'skip' });
         for (const id of targetSetIds) {
           for (const key of [...failedMutationsRef.current]) {
@@ -430,6 +490,7 @@ export function ActiveSessionView({
               .map((entry, idx) => ({ ...entry, entryOrder: idx })),
           };
         });
+        setPendingRemove(null);
       } catch (err) {
         for (const id of targetSetIds) {
           deletedSetIdsRef.current.delete(id);
@@ -440,16 +501,49 @@ export function ActiveSessionView({
           message:
             err instanceof Error ? err.message : 'Unable to remove Exercise.',
         });
+      } finally {
+        removingRef.current = false;
+        setRemoving(false);
       }
     },
     [repository, rest, sessionId, setActiveSession]
   );
 
   const handleRemoveEntryPress = useCallback(
-    (entryId: string) => {
-      void handleRemoveEntry(entryId);
+    async (entryId: string) => {
+      if (finalizingRef.current || removingRef.current) return;
+      removingRef.current = true;
+      setRemoving(true);
+      let completedCount = 0;
+      let entryName = '';
+      try {
+        await Promise.allSettled([
+          ...pendingUpdatesRef.current,
+          ...pendingDeletesRef.current,
+        ]);
+        const latest = await repository.getActiveSession().catch(() => null);
+        const authoritative =
+          latest?.entries.find((entry) => entry.id === entryId) ??
+          sessionRef.current.entries.find((entry) => entry.id === entryId);
+        if (!authoritative) return;
+        entryName = authoritative.exerciseName;
+        completedCount = authoritative.sets.filter((set) => set.completed).length;
+      } finally {
+        removingRef.current = false;
+        setRemoving(false);
+      }
+      if (completedCount > 0) {
+        triggerWarningHaptic(settings.hapticsEnabled);
+        setPendingRemove({
+          entryId,
+          name: entryName,
+          completedCount,
+        });
+        return;
+      }
+      await executeRemoveEntry(entryId);
     },
-    [handleRemoveEntry]
+    [executeRemoveEntry, repository, settings.hapticsEnabled]
   );
 
   const handleAddSet = useCallback(
@@ -703,6 +797,317 @@ export function ActiveSessionView({
     }
   }
 
+  const handleOpenActions = useCallback(
+    (entryId: string) => {
+      if (finalizingRef.current) return;
+      Keyboard.dismiss();
+      triggerLightHaptic(settings.hapticsEnabled);
+      setActionEntryId(entryId);
+    },
+    [settings.hapticsEnabled]
+  );
+
+  const handleOpenGlobalCalculators = useCallback(() => {
+    if (finalizingRef.current) return;
+    Keyboard.dismiss();
+    triggerLightHaptic(settings.hapticsEnabled);
+    router.push('/calculators');
+  }, [router, settings.hapticsEnabled]);
+
+  const handleOpenPlateCalcForEntry = useCallback(
+    (entryId: string) => {
+      if (finalizingRef.current) return;
+      const entry = sessionRef.current.entries.find((e) => e.id === entryId);
+      if (!entry) return;
+      const catalogMatch = exerciseById.get(entry.exerciseId);
+      const lastHistory = exerciseHistory(completedSessions, entry.exerciseId)[0];
+      const suggestedWeight = resolveEntryTargetWeight(entry, lastHistory);
+      const barWeight = defaultWarmupBarWeight(catalogMatch, entry.unit);
+      setActionEntryId(null);
+      Keyboard.dismiss();
+      router.push({
+        pathname: '/calculators',
+        params: {
+          tab: 'plates',
+          entryId: entry.id,
+          barWeight: String(barWeight),
+          ...(suggestedWeight !== null ? { weight: String(suggestedWeight) } : {}),
+        },
+      });
+    },
+    [completedSessions, exerciseById, router]
+  );
+
+  const handleInsertWarmups = useCallback(
+    async (
+      entryId: string,
+      warmups: readonly WarmupSetInput[],
+      replaceExistingWarmups: boolean
+    ) => {
+      if (finalizingRef.current) return;
+      const currentEntry = sessionRef.current.entries.find(
+        (e) => e.id === entryId
+      );
+      const removedWarmupIds =
+        replaceExistingWarmups && currentEntry
+          ? currentEntry.sets
+              .filter((s) => s.category === 'warmup' && !s.completed)
+              .map((s) => s.id)
+          : [];
+      for (const id of removedWarmupIds) {
+        deletedSetIdsRef.current.add(id);
+      }
+      try {
+        const updatedEntry = await repository.prependWarmupSets(
+          entryId,
+          warmups,
+          { replaceExistingWarmups }
+        );
+        for (const id of removedWarmupIds) {
+          for (const key of [...failedMutationsRef.current]) {
+            if (key.startsWith(`${id}:`)) {
+              failedMutationsRef.current.delete(key);
+            }
+          }
+        }
+        setActiveSession((prev) =>
+          prev && prev.id === sessionId
+            ? {
+                ...prev,
+                entries: prev.entries.map((entry) =>
+                  entry.id === entryId ? updatedEntry : entry
+                ),
+              }
+            : prev
+        );
+        setWarmupEntryId(null);
+        triggerSetCompleteHaptic(settings.hapticsEnabled);
+      } catch (err) {
+        for (const id of removedWarmupIds) {
+          deletedSetIdsRef.current.delete(id);
+        }
+        throw err;
+      }
+    },
+    [repository, sessionId, setActiveSession, settings.hapticsEnabled]
+  );
+
+  const executeSwapExercise = useCallback(
+    async (entryId: string, replacement: Exercise, confirmed = false) => {
+      if (finalizingRef.current || swappingRef.current) return;
+      swappingRef.current = true;
+      setSwapping(true);
+      try {
+        const settled = await Promise.allSettled([
+          ...pendingUpdatesRef.current,
+          ...pendingDeletesRef.current,
+        ]);
+        if (settled.some((r) => r.status === 'rejected')) {
+          throw new Error(
+            'A pending Set change failed. Retry or fix it before swapping.'
+          );
+        }
+        await flushEntryNote(entryId);
+        const latest = await repository.getActiveSession();
+        const targetEntry =
+          latest?.entries.find((entry) => entry.id === entryId) ??
+          sessionRef.current.entries.find((entry) => entry.id === entryId);
+        if (!targetEntry) {
+          setSwapEntryId(null);
+          setPendingSwap(null);
+          return;
+        }
+        if (!confirmed) {
+          const completedCount = targetEntry.sets.filter((s) => s.completed).length;
+          if (completedCount > 0) {
+            triggerWarningHaptic(settings.hapticsEnabled);
+            setPendingSwap({
+              entryId: targetEntry.id,
+              fromName: targetEntry.exerciseName,
+              completedCount,
+              replacement,
+            });
+            return;
+          }
+        }
+        const oldSetIds = targetEntry.sets.map((set) => set.id);
+        for (const id of oldSetIds) {
+          deletedSetIdsRef.current.add(id);
+        }
+        try {
+          const swapped = await repository.replaceExerciseEntry(entryId, {
+            exerciseId: replacement.id,
+            exerciseName: replacement.name,
+          });
+          if (rest.timer?.entryId === entryId) {
+            void rest.change({ type: 'skip' });
+          }
+          for (const id of oldSetIds) {
+            for (const key of [...failedMutationsRef.current]) {
+              if (key.startsWith(`${id}:`)) {
+                failedMutationsRef.current.delete(key);
+              }
+            }
+          }
+          setActiveSession((prev) =>
+            prev && prev.id === sessionId
+              ? {
+                  ...prev,
+                  entries: prev.entries.map((entry) =>
+                    entry.id === entryId ? swapped : entry
+                  ),
+                }
+              : prev
+          );
+          setSwapEntryId(null);
+          setPendingSwap(null);
+          triggerSetCompleteHaptic(settings.hapticsEnabled);
+        } catch (err) {
+          for (const id of oldSetIds) {
+            deletedSetIdsRef.current.delete(id);
+          }
+          throw err;
+        }
+      } catch (err) {
+        Keyboard.dismiss();
+        setAlert({
+          title: "Couldn't Swap Exercise",
+          message:
+            err instanceof Error ? err.message : 'Unable to swap Exercise.',
+        });
+      } finally {
+        swappingRef.current = false;
+        setSwapping(false);
+      }
+    },
+    [flushEntryNote, repository, rest, sessionId, setActiveSession, settings.hapticsEnabled]
+  );
+
+  const handleSelectSwapReplacement = useCallback(
+    async (replacement: Exercise) => {
+      if (!swapEntryId || finalizingRef.current || swappingRef.current) return;
+      const targetId = swapEntryId;
+      setSwapEntryId(null);
+      swappingRef.current = true;
+      setSwapping(true);
+      let shouldSwapDirectly = false;
+      try {
+        const settled = await Promise.allSettled([
+          ...pendingUpdatesRef.current,
+          ...pendingDeletesRef.current,
+        ]);
+        if (settled.some((r) => r.status === 'rejected')) {
+          Keyboard.dismiss();
+          setAlert({
+            title: "Couldn't Swap Exercise",
+            message:
+              'A pending Set change failed. Retry or fix it before swapping.',
+          });
+          return;
+        }
+        const latest = await repository.getActiveSession();
+        const entry = latest?.entries.find((item) => item.id === targetId);
+        if (!entry) return;
+        const entryHasFailedMutation = entry.sets.some((set) =>
+          [...failedMutationsRef.current].some((key) =>
+            key.startsWith(`${set.id}:`)
+          )
+        );
+        if (entryHasFailedMutation) {
+          Keyboard.dismiss();
+          setAlert({
+            title: "Couldn't Swap Exercise",
+            message:
+              'One or more Set edits on this Exercise failed to save. Fix or delete them before swapping.',
+          });
+          return;
+        }
+        const completedCount = entry.sets.filter((set) => set.completed).length;
+        if (completedCount > 0) {
+          triggerWarningHaptic(settings.hapticsEnabled);
+          setPendingSwap({
+            entryId: entry.id,
+            fromName: entry.exerciseName,
+            completedCount,
+            replacement,
+          });
+          return;
+        }
+        shouldSwapDirectly = true;
+      } catch (err) {
+        Keyboard.dismiss();
+        setAlert({
+          title: "Couldn't Swap Exercise",
+          message:
+            err instanceof Error ? err.message : 'Unable to swap Exercise.',
+        });
+        return;
+      } finally {
+        swappingRef.current = false;
+        setSwapping(false);
+      }
+      if (shouldSwapDirectly) {
+        await executeSwapExercise(targetId, replacement);
+      }
+    },
+    [executeSwapExercise, repository, settings.hapticsEnabled, swapEntryId]
+  );
+
+  const actionEntryIndex = actionEntryId
+    ? session.entries.findIndex((e) => e.id === actionEntryId)
+    : -1;
+  const actionEntry =
+    actionEntryIndex >= 0 ? session.entries[actionEntryIndex] : null;
+  const actionCatalog = actionEntry
+    ? exerciseById.get(actionEntry.exerciseId)
+    : undefined;
+  const actionIsBw = actionEntry
+    ? isBodyweightExercise(
+        actionCatalog ?? {
+          id: actionEntry.exerciseId,
+          name: actionEntry.exerciseName,
+        }
+      )
+    : false;
+  const actionSuggestedWeight = useMemo(() => {
+    if (!actionEntryId || actionIsBw) return null;
+    const entry = session.entries.find((e) => e.id === actionEntryId);
+    if (!entry) return null;
+    const lastHistory = exerciseHistory(completedSessions, entry.exerciseId)[0];
+    return resolveEntryTargetWeight(entry, lastHistory);
+  }, [actionEntryId, actionIsBw, completedSessions, session.entries]);
+
+  const warmupEntry = warmupEntryId
+    ? session.entries.find((e) => e.id === warmupEntryId) ?? null
+    : null;
+  const warmupCatalog = warmupEntry
+    ? exerciseById.get(warmupEntry.exerciseId)
+    : undefined;
+  const warmupInitialWeight = useMemo(() => {
+    if (!warmupEntryId) return null;
+    const entry = session.entries.find((e) => e.id === warmupEntryId);
+    if (!entry) return null;
+    const lastHistory = exerciseHistory(completedSessions, entry.exerciseId)[0];
+    return resolveEntryTargetWeight(entry, lastHistory);
+  }, [completedSessions, session.entries, warmupEntryId]);
+  const warmupInitialBarWeight = warmupEntry
+    ? defaultWarmupBarWeight(warmupCatalog, warmupEntry.unit)
+    : 0;
+
+  const swapEntry = swapEntryId
+    ? session.entries.find((e) => e.id === swapEntryId) ?? null
+    : null;
+  const swapContext = useMemo(() => {
+    if (!swapEntryId) return null;
+    const entry = session.entries.find((e) => e.id === swapEntryId);
+    if (!entry) return null;
+    const source =
+      exerciseById.get(entry.exerciseId) ??
+      importedExercise(entry.exerciseId, entry.exerciseName);
+    const inSessionIds = new Set(session.entries.map((e) => e.exerciseId));
+    return { source, inSessionIds };
+  }, [exerciseById, session.entries, swapEntryId]);
+
   const autoTitle = sessionAutoTitle(session, exerciseById);
   const displayTitle = sessionDisplayTitle(session, exerciseById);
 
@@ -733,7 +1138,7 @@ export function ActiveSessionView({
   }
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={isSimulated ? [] : ['top']}>
+    <SafeAreaView style={styles.safeArea} edges={hasTopBanner ? [] : ['top']}>
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -766,6 +1171,21 @@ export function ActiveSessionView({
             </View>
 
             <View style={styles.headerActions}>
+              <PressScale
+                scaleDown={0.93}
+                accessibilityRole="button"
+                accessibilityLabel="Open Plate and E1RM Calculators"
+                disabled={finalizing}
+                onPress={handleOpenGlobalCalculators}
+                style={({ pressed }) => [
+                  styles.discardButton,
+                  pressed && styles.pressedSurface,
+                  finalizing && styles.disabledControl,
+                ]}
+              >
+                <Calculator color={colors.inkPrimary} size={18} strokeWidth={2} />
+              </PressScale>
+
               <PressScale
                 scaleDown={0.93}
                 accessibilityRole="button"
@@ -815,7 +1235,7 @@ export function ActiveSessionView({
               </Text>
             </SurfaceCard>
           ) : (
-            session.entries.map((entry, index) => {
+            session.entries.map((entry) => {
               const catalogMatch = exerciseById.get(entry.exerciseId);
               const isBw = isBodyweightExercise(
                 catalogMatch ?? {
@@ -830,14 +1250,11 @@ export function ActiveSessionView({
                   layout={reduced ? undefined : ENTRY_LAYOUT}
                 >
                   <ExerciseEntryCard
+                    key={`${entry.id}:${entry.exerciseId}`}
                     entry={entry}
                     primaryMuscle={catalogMatch?.primaryMuscle}
                     isBodyweight={isBw}
-                    canMoveUp={index > 0}
-                    canMoveDown={index < session.entries.length - 1}
-                    onMoveUp={handleMoveUp}
-                    onMoveDown={handleMoveDown}
-                    onRemoveEntry={handleRemoveEntryPress}
+                    onOpenActions={handleOpenActions}
                     onAddSet={handleAddSetPress}
                     onUpdateSet={handleUpdateSet}
                     onDeleteSet={handleDeleteSet}
@@ -869,13 +1286,128 @@ export function ActiveSessionView({
       </KeyboardAvoidingView>
 
       <ExercisePickerModal
-        visible={pickerVisible}
+        visible={pickerVisible || swapEntry !== null}
         customExercises={customExercises}
         deletedBuiltinIds={deletedBuiltinIds}
         favoriteIds={favoriteIds}
-        onClose={() => setPickerVisible(false)}
-        onSelect={(exercise) => void handleAddExercise(exercise)}
+        swapContext={swapContext}
+        onClose={() => {
+          setPickerVisible(false);
+          setSwapEntryId(null);
+        }}
+        onSelect={(exercise) => {
+          if (swapEntry) {
+            void handleSelectSwapReplacement(exercise);
+          } else {
+            void handleAddExercise(exercise);
+          }
+        }}
         onCreateExercise={onCreateExercise}
+      />
+
+      <ExerciseActionsModal
+        visible={actionEntry !== null}
+        entry={actionEntry}
+        primaryMuscle={actionCatalog?.primaryMuscle}
+        isBodyweight={actionIsBw}
+        suggestedWeight={actionSuggestedWeight}
+        canMoveUp={actionEntryIndex > 0}
+        canMoveDown={
+          actionEntryIndex >= 0 && actionEntryIndex < session.entries.length - 1
+        }
+        hapticsEnabled={settings.hapticsEnabled}
+        onClose={() => setActionEntryId(null)}
+        onOpenPlateCalculator={() => {
+          if (actionEntry) handleOpenPlateCalcForEntry(actionEntry.id);
+        }}
+        onOpenWarmupGenerator={() => {
+          if (actionEntry) {
+            setActionEntryId(null);
+            setWarmupEntryId(actionEntry.id);
+          }
+        }}
+        onOpenSwapExercise={() => {
+          if (actionEntry) {
+            setActionEntryId(null);
+            setSwapEntryId(actionEntry.id);
+          }
+        }}
+        onMoveUp={() => {
+          if (actionEntry) handleMoveUp(actionEntry.id);
+        }}
+        onMoveDown={() => {
+          if (actionEntry) handleMoveDown(actionEntry.id);
+        }}
+        onRemoveEntry={() => {
+          if (actionEntry) void handleRemoveEntryPress(actionEntry.id);
+        }}
+      />
+
+      <WarmupGeneratorModal
+        visible={warmupEntry !== null}
+        entry={warmupEntry}
+        initialWorkingWeight={warmupInitialWeight}
+        initialBarWeight={warmupInitialBarWeight}
+        availablePlates={
+          warmupEntry
+            ? settings.availablePlates[warmupEntry.unit]
+            : settings.availablePlates[settings.preferredUnit]
+        }
+        hapticsEnabled={settings.hapticsEnabled}
+        onClose={() => setWarmupEntryId(null)}
+        onInsert={async (warmups, replaceExistingWarmups) => {
+          if (warmupEntry) {
+            await handleInsertWarmups(
+              warmupEntry.id,
+              warmups,
+              replaceExistingWarmups
+            );
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        visible={pendingSwap !== null}
+        title="Swap Exercise?"
+        message={
+          pendingSwap
+            ? `Replace ${pendingSwap.fromName} with ${pendingSwap.replacement.name}? ${pendingSwap.completedCount} completed ${pendingSwap.completedCount === 1 ? 'Set' : 'Sets'} will be cleared.`
+            : ''
+        }
+        cancelLabel="Keep Current"
+        confirmLabel={swapping ? 'Swapping...' : 'Swap Exercise'}
+        disabled={swapping}
+        onCancel={() => setPendingSwap(null)}
+        onConfirm={() => {
+          if (pendingSwap) {
+            void executeSwapExercise(
+              pendingSwap.entryId,
+              pendingSwap.replacement,
+              true
+            );
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        visible={pendingRemove !== null}
+        title="Remove Exercise?"
+        message={
+          pendingRemove
+            ? `Remove ${pendingRemove.name}? ${pendingRemove.completedCount} completed ${pendingRemove.completedCount === 1 ? 'Set' : 'Sets'} will be permanently deleted.`
+            : ''
+        }
+        cancelLabel="Keep Exercise"
+        confirmLabel={removing ? 'Removing...' : 'Remove Exercise'}
+        disabled={removing}
+        onCancel={() => {
+          if (!removing) setPendingRemove(null);
+        }}
+        onConfirm={() => {
+          if (pendingRemove) {
+            void executeRemoveEntry(pendingRemove.entryId);
+          }
+        }}
       />
 
       <ConfirmDialog
@@ -941,7 +1473,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: colors.borderSubtle,
     paddingHorizontal: spacing.screen,
-    paddingVertical: spacing.md,
+    paddingVertical: spacing.sm,
     gap: spacing.sm,
   },
   stickyHeaderInner: {

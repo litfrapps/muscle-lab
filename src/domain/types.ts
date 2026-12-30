@@ -134,6 +134,20 @@ export interface AddExerciseEntryInput {
   defaultWeight?: number | null;
 }
 
+export interface ReplaceExerciseEntryInput {
+  exerciseId: string;
+  exerciseName: string;
+}
+
+export interface WarmupSetInput {
+  weight: number;
+  reps: number;
+}
+
+export interface PrependWarmupSetsOptions {
+  replaceExistingWarmups?: boolean;
+}
+
 export interface AddSetInput {
   weight?: number | null;
   reps?: number | null;
