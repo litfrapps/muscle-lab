@@ -8,7 +8,7 @@ import {
   View,
 } from 'react-native';
 import { CheckCircle2, Download } from 'lucide-react-native';
-import { Action, Sheet, ui } from '@/components/Controls';
+import { Action, SegmentedBar, Sheet, ui } from '@/components/Controls';
 import {
   AnimatedDialogCard,
   AnimatedScrim,
@@ -18,7 +18,7 @@ import type { UpdateManifest } from '@/domain/appUpdate';
 import type { Backup } from '@/domain/backup';
 import type { ImportPlan } from '@/domain/csv-import';
 import { formatElapsedDuration } from '@/domain/sessions';
-import type { Exercise } from '@/domain/types';
+import type { Exercise, WeightUnit } from '@/domain/types';
 import {
   colors,
   radii,
@@ -472,19 +472,26 @@ export function DeletedExercisesSheet({
   );
 }
 
+const CSV_UNIT_OPTIONS: readonly { value: WeightUnit; label: string }[] = [
+  { value: 'kg', label: 'KG' },
+  { value: 'lbs', label: 'LBS' },
+];
+
 export function CsvImportSheets({
   preview,
   added,
   message,
   busy,
+  onChangeUnit,
   onClosePreview,
   onCommitImport,
   onCloseAdded,
 }: {
-  preview: { text: string; plan: ImportPlan } | null;
+  preview: { text: string; plan: ImportPlan; defaultUnit: WeightUnit } | null;
   added: readonly Exercise[];
   message: string;
   busy: boolean;
+  onChangeUnit: (unit: WeightUnit) => void;
   onClosePreview: () => void;
   onCommitImport: () => void;
   onCloseAdded: () => void;
@@ -521,6 +528,23 @@ export function CsvImportSheets({
               <Text style={styles.importStatLabel}>Duplicates skipped</Text>
             </View>
           </View>
+
+          {plan.unitAssumed ? (
+            <View style={styles.unitAssumedBox}>
+              <Text style={styles.rowTitle}>CSV weight unit not specified</Text>
+              <Text style={ui.meta}>
+                This file has a plain Weight column with no unit label. Confirm
+                the unit used when these workouts were logged:
+              </Text>
+              <SegmentedBar
+                compact
+                disabled={busy}
+                value={preview.defaultUnit}
+                onChange={onChangeUnit}
+                options={CSV_UNIT_OPTIONS}
+              />
+            </View>
+          ) : null}
 
           {plan.duplicates > 0 ? (
             <Text style={ui.meta}>
@@ -744,6 +768,14 @@ const styles = StyleSheet.create({
   importGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  unitAssumedBox: {
+    backgroundColor: colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.control,
+    padding: spacing.md,
     gap: spacing.sm,
   },
   importStatTile: {

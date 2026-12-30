@@ -24,8 +24,10 @@ import {
   validateAddExerciseEntryInput,
   validateIsoTimestamp,
   validateReorderEntryIds,
+  validateReplaceExerciseEntryInput,
   validateSetState,
   validateSettingsUpdate,
+  validateWarmupSetInputs,
   validateWeightUnit,
 } from '../domain/sessions.ts';
 import {
@@ -36,10 +38,13 @@ import {
   type CustomExerciseInput,
   type Exercise,
   type ExerciseEntry,
+  type PrependWarmupSetsOptions,
+  type ReplaceExerciseEntryInput,
   type Session,
   type SessionSet,
   type SetUpdatePatch,
   type StartSessionInput,
+  type WarmupSetInput,
   type WeightUnit,
 } from '../domain/types.ts';
 import type {
@@ -238,11 +243,15 @@ export function createMemoryRepository(
       for (const r of data.routines) routines.set(r.id, r);
       importKeys = data.importKeys;
     },
-    async importCsv(text, commit = false) {
-      const plan = planCsvImport(text, {
-        customExercises: customOrder.map((id) => customExercises.get(id)!),
-        importKeys,
-      });
+    async importCsv(text, commit = false, defaultUnit?: WeightUnit) {
+      const plan = planCsvImport(
+        text,
+        {
+          customExercises: customOrder.map((id) => customExercises.get(id)!),
+          importKeys,
+        },
+        defaultUnit
+      );
       if (commit) {
         customOrder.unshift(...plan.customExercises.map((e) => e.id));
         for (const e of plan.customExercises) {
@@ -586,6 +595,72 @@ export function createMemoryRepository(
       return cloneEntry(entry);
     },
 
+    async replaceExerciseEntry(
+      entryId: string,
+      input: ReplaceExerciseEntryInput
+    ) {
+      const { exerciseId, exerciseName } =
+        validateReplaceExerciseEntryInput(input);
+      const ctx = requireActiveEntry(entryId);
+      if (timer?.entryId === entryId) timer = null;
+
+      const workingCount = ctx.entry.sets.filter(
+        (set) => set.category !== 'warmup'
+      ).length;
+      const setCount = Math.max(1, workingCount);
+      const sets: SessionSet[] = [];
+      for (let i = 1; i <= setCount; i += 1) {
+        sets.push({
+          id: nextMemoryId('set'),
+          exerciseEntryId: entryId,
+          setOrder: i,
+          weight: null,
+          reps: null,
+          category: 'working',
+          completed: false,
+        });
+      }
+
+      const savedNote = exerciseNotes.get(exerciseId);
+      ctx.entry.exerciseId = exerciseId;
+      ctx.entry.exerciseName = exerciseName;
+      if (savedNote) {
+        ctx.entry.note = savedNote;
+      } else {
+        delete ctx.entry.note;
+      }
+      ctx.entry.sets = sets;
+      return cloneEntry(ctx.entry);
+    },
+
+    async prependWarmupSets(
+      entryId: string,
+      warmups: readonly WarmupSetInput[],
+      options: PrependWarmupSetsOptions = {}
+    ) {
+      const validated = validateWarmupSetInputs(warmups);
+      const ctx = requireActiveEntry(entryId);
+      const surviving = options.replaceExistingWarmups
+        ? ctx.entry.sets.filter((s) => !(s.category === 'warmup' && !s.completed))
+        : ctx.entry.sets;
+
+      const inserted: SessionSet[] = validated.map((item, i) => ({
+        id: nextMemoryId('set'),
+        exerciseEntryId: entryId,
+        setOrder: i + 1,
+        weight: item.weight,
+        reps: item.reps,
+        category: 'warmup',
+        completed: false,
+      }));
+      const renumbered = surviving.map((set, i) => ({
+        ...set,
+        setOrder: inserted.length + i + 1,
+      }));
+      ctx.entry.sets = [...inserted, ...renumbered];
+      return cloneEntry(ctx.entry);
+    },
+
     async removeExerciseEntry(entryId: string) {
       const ctx = requireActiveEntry(entryId);
       if (timer?.entryId === entryId) timer = null;
@@ -736,178 +811,4 @@ export function createMemoryRepository(
       sessions.delete(sessionId);
     },
   };
-}
-
-export function createSeededWebRepository(): MuscleLabRepository {
-  const now = Date.now();
-  const twoDaysAgoStart = new Date(now - 2 * 86_400_000).toISOString();
-  const twoDaysAgoEnd = new Date(now - 2 * 86_400_000 + 3120_000).toISOString();
-
-  return createMemoryRepository({
-    bodyMeasurements: [
-      {
-        id: 'seed-measurement-1',
-        measuredAt: new Date(now - 42 * 86_400_000).toISOString(),
-        bodyweightKg: 81.6,
-        bodyFatPercent: 18.5,
-        measurementsCm: {
-          chest: 103, waist: 86, shoulders: 119,
-          bicepLeft: 35, bicepRight: 35.5,
-          thighLeft: 57.5, thighRight: 58,
-          calfLeft: 37, calfRight: 37.5,
-        },
-        note: '',
-      },
-      {
-        id: 'seed-measurement-2',
-        measuredAt: new Date(now - 21 * 86_400_000).toISOString(),
-        bodyweightKg: 80.9,
-        bodyFatPercent: 17.8,
-        measurementsCm: {
-          chest: 103.5, waist: 85, shoulders: 119.5,
-          bicepLeft: 35.3, bicepRight: 35.7,
-          thighLeft: 58, thighRight: 58.3,
-          calfLeft: 37.2, calfRight: 37.5,
-        },
-        note: '',
-      },
-      {
-        id: 'seed-measurement-3',
-        measuredAt: twoDaysAgoStart,
-        bodyweightKg: 80.2,
-        bodyFatPercent: 17.1,
-        measurementsCm: {
-          chest: 104, waist: 84, shoulders: 120,
-          bicepLeft: 35.6, bicepRight: 36,
-          thighLeft: 58.4, thighRight: 58.7,
-          calfLeft: 37.4, calfRight: 37.7,
-        },
-        note: '',
-      },
-    ],
-    favoriteExerciseIds: [
-      'flat-barbell-bench-press',
-      'incline-dumbbell-press',
-      'barbell-squat',
-      'pull-ups',
-      'romanian-deadlift',
-    ],
-    exerciseNotes: {
-      'flat-barbell-bench-press':
-        'Top set moved fast; ready for +2.5 kg next push Session.',
-    },
-    customExercises: [
-      {
-        id: 'custom-pendulum-squat',
-        name: 'Pendulum Squat Machine',
-        primaryMuscle: 'Quads',
-        secondaryMuscles: ['Glutes'],
-        equipment: 'Pendulum Squat Machine',
-        isBodyweight: false,
-        isCustom: true,
-        archivedAt: null,
-      },
-      {
-        id: 'custom-chest-supported-tbar',
-        name: 'Plate-Loaded Chest-Supported Row',
-        primaryMuscle: 'Back',
-        secondaryMuscles: ['Biceps', 'Traps'],
-        equipment: 'Row Machine, Weight Plates',
-        isBodyweight: false,
-        isCustom: true,
-        archivedAt: null,
-      },
-      {
-        id: 'custom-archived-old-press',
-        name: 'Old Gym Converging Press',
-        primaryMuscle: 'Chest',
-        secondaryMuscles: ['Triceps'],
-        equipment: 'Chest Press Machine',
-        isBodyweight: false,
-        isCustom: true,
-        archivedAt: '2026-11-15T08:00:00.000Z',
-      },
-    ],
-    sessions: [
-      {
-        id: 'seed-earlier',
-        status: 'completed',
-        startedAt: new Date(now - 9 * 86400000).toISOString(),
-        completedAt: new Date(now - 9 * 86400000 + 1200000).toISOString(),
-        durationSeconds: 1200,
-        note: '',
-        routineName: null,
-        entries: [
-          {
-            id: 'earlier-bench',
-            sessionId: 'seed-earlier',
-            exerciseId: 'flat-barbell-bench-press',
-            exerciseName: 'Flat Barbell Bench Press',
-            unit: 'kg',
-            entryOrder: 0,
-            sets: [
-              {
-                id: 'earlier-set',
-                exerciseEntryId: 'earlier-bench',
-                setOrder: 1,
-                weight: 80,
-                reps: 8,
-                completed: true,
-                category: 'working',
-              },
-            ],
-          },
-        ],
-      },
-      {
-        id: 'seed-session-push-1',
-        status: 'completed',
-        startedAt: twoDaysAgoStart,
-        completedAt: twoDaysAgoEnd,
-        durationSeconds: 3120,
-        note: '',
-        routineName: 'Gym Push (Chest, Shoulders & Triceps)',
-        entries: [
-          {
-            id: 'seed-entry-bench',
-            sessionId: 'seed-session-push-1',
-            exerciseId: 'flat-barbell-bench-press',
-            exerciseName: 'Flat Barbell Bench Press',
-            note: 'Top set moved fast; ready for +2.5 kg next push Session.',
-            unit: 'kg',
-            entryOrder: 0,
-            sets: [
-              {
-                id: 'seed-set-bench-1',
-                exerciseEntryId: 'seed-entry-bench',
-                setOrder: 1,
-                weight: 60,
-                reps: 10,
-                category: 'warmup',
-                completed: true,
-              },
-              {
-                id: 'seed-set-bench-2',
-                exerciseEntryId: 'seed-entry-bench',
-                setOrder: 2,
-                weight: 85,
-                reps: 8,
-                category: 'working',
-                completed: true,
-              },
-              {
-                id: 'seed-set-bench-3',
-                exerciseEntryId: 'seed-entry-bench',
-                setOrder: 3,
-                weight: 85,
-                reps: 7,
-                category: 'failure',
-                completed: true,
-              },
-            ],
-          },
-        ],
-      },
-    ],
-  });
 }

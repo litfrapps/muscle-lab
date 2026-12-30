@@ -46,44 +46,56 @@ export function createExpoSqliteExecutor(dbName: string = 'muscle-lab.db'): SqlE
     return dbPromise;
   }
 
+  function enqueue<T>(task: (db: SQLite.SQLiteDatabase) => Promise<T>): Promise<T> {
+    const run = async (): Promise<T> => {
+      const db = await getDb();
+      return task(db);
+    };
+    const next = txQueue.then(run, run);
+    txQueue = next.then(
+      () => undefined,
+      () => undefined
+    );
+    return next;
+  }
+
   return {
-    async exec(sql: string) {
-      const db = await getDb();
-      await db.execAsync(sql);
+    exec(sql: string) {
+      return enqueue((db) => db.execAsync(sql));
     },
-    async run(sql: string, params: readonly SqlBindValue[] = []) {
-      const db = await getDb();
-      const result = await db.runAsync(sql, [...params]);
-      return { changes: result.changes };
+    run(sql: string, params: readonly SqlBindValue[] = []) {
+      return enqueue(async (db) => {
+        const result = await db.runAsync(sql, [...params]);
+        return { changes: result.changes };
+      });
     },
-    async getFirst<T>(sql: string, params: readonly SqlBindValue[] = []) {
-      const db = await getDb();
-      const row = await db.getFirstAsync<T>(sql, [...params]);
-      return row ?? null;
+    getFirst<T>(sql: string, params: readonly SqlBindValue[] = []) {
+      return enqueue(async (db) => {
+        const row = await db.getFirstAsync<T>(sql, [...params]);
+        return row ?? null;
+      });
     },
-    async getAll<T>(sql: string, params: readonly SqlBindValue[] = []) {
-      const db = await getDb();
-      return db.getAllAsync<T>(sql, [...params]);
+    getAll<T>(sql: string, params: readonly SqlBindValue[] = []) {
+      return enqueue((db) => db.getAllAsync<T>(sql, [...params]));
     },
     withTransaction<T>(fn: (txn: SqlQueryExecutor) => Promise<T>): Promise<T> {
-      const run = async (): Promise<T> => {
-        const db = await getDb();
-        let result!: T;
-        await db.withExclusiveTransactionAsync(async (txn) => {
-          await txn.execAsync(
-            'PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;'
-          );
-          result = await fn(wrapTarget(txn));
-        });
-        return result;
-      };
-
-      const next = txQueue.then(run, run);
-      txQueue = next.then(
-        () => undefined,
-        () => undefined
-      );
-      return next;
+      return enqueue(async (db) => {
+        // Run on the main connection where PRAGMA foreign_keys = ON was set before BEGIN
+        // (SQLite ignores PRAGMA foreign_keys inside an already-open transaction).
+        await db.execAsync('BEGIN IMMEDIATE');
+        try {
+          const result = await fn(wrapTarget(db));
+          await db.execAsync('COMMIT');
+          return result;
+        } catch (error) {
+          try {
+            await db.execAsync('ROLLBACK');
+          } catch {
+            // Preserve the original failure if SQLite already rolled back.
+          }
+          throw error;
+        }
+      });
     },
   };
 }

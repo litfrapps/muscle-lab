@@ -4,11 +4,12 @@ import { mergeExerciseCatalog } from '@/domain/exercises';
 import type { Exercise } from '@/domain/types';
 import { useRepository } from './RepositoryProvider';
 export function useCatalog() {
-  const { repository } = useRepository();
+  const { repository, ready } = useRepository();
   const [custom, setCustom] = useState<Exercise[]>([]);
   const [deletedBuiltins, setDeletedBuiltins] = useState<string[]>([]);
   useFocusEffect(
     useCallback(() => {
+      if (!ready) return;
       let mounted = true;
       void Promise.all([
         repository.listCustomExercises({ includeArchived: true }),
@@ -23,7 +24,7 @@ export function useCatalog() {
       return () => {
         mounted = false;
       };
-    }, [repository])
+    }, [ready, repository])
   );
   return useMemo(
     () =>

@@ -34,6 +34,18 @@ test('Muscle Lab CSV retains duration, original exercise ID and distinct repeate
     planCsvImport(separate, empty).sessions[0].entries.map((e) => e.note),
     ['Evening', 'Tempo']
   );
+
+  const consecutiveOneSet = [
+    header,
+    `${date},B,120,dragon-flag,Dragon Flag,1,0,kg,8,working,First cue`,
+    `${date},B,120,dragon-flag,Dragon Flag,1,0,kg,6,working,Second cue`,
+  ].join('\n');
+  const oneSetEntries = planCsvImport(consecutiveOneSet, empty).sessions[0].entries;
+  assert.equal(oneSetEntries.length, 2);
+  assert.deepEqual(
+    oneSetEntries.map((e) => e.note),
+    ['First cue', 'Second cue']
+  );
 });
 
 test('CSV dates reject calendar overflow and keep date-only workouts at local midnight', () => {
@@ -126,7 +138,7 @@ test('measurements CSV converts each unit independently and protects multiline n
   assert.deepEqual(row.slice(0, 3), [date, '220.5', '18.5']);
   assert.equal(row[columns.indexOf('Chest (in)')], '40');
   assert.equal(row[columns.indexOf('Waist (in)')], '');
-  assert.equal(row[columns.indexOf('Right calf (in)')], '15');
+  assert.equal(row[columns.indexOf('Right calf (relaxed) (in)')], '15');
   assert.equal(row.at(-1), "'" + entry.note);
 
   const [, metric, sparse] = csvRows(measurementsCsvExport([
@@ -253,7 +265,14 @@ test('Hevy and Strong headers, alias matching, RFC 4180 quoting and scoped dupli
     date +
     ',Push,Bench Press,1,60,10,1h 5m';
   assert.equal(planCsvImport(strong, a).duplicates, 1);
-  assert.equal(planCsvImport(strong, empty).sessions[0].durationSeconds, 3900);
+  const strongPlan = planCsvImport(strong, empty);
+  assert.equal(strongPlan.sessions[0].durationSeconds, 3900);
+  assert.equal(strongPlan.unitAssumed, true);
+  assert.equal(strongPlan.sessions[0].entries[0].unit, 'kg');
+  const strongLbs = planCsvImport(strong, empty, 'lbs');
+  assert.equal(strongLbs.unitAssumed, true);
+  assert.equal(strongLbs.sessions[0].entries[0].unit, 'lbs');
+  assert.equal(a.unitAssumed, false);
   assert.throws(() => csvRows('"bad'));
 });
 test('CSV normalizes uppercase units, rejects unknown units cleanly, and rounds/clamps end-time durations', () => {

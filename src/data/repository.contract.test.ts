@@ -11,10 +11,12 @@ import type {
   SessionSet,
   WeightUnit,
 } from '../domain/types.ts';
+import { createSimulatedBackup } from '../domain/simulated-data.ts';
+import { createMemoryRepository } from './memory-repository.ts';
 import {
-  createMemoryRepository,
-  createSeededWebRepository,
-} from './memory-repository.ts';
+  createWebStorageRepository,
+  type WebSnapshot,
+} from './web-storage-repository.ts';
 import { createNodeSqliteExecutor } from './node-sqlite-executor.ts';
 import { createSqliteRepository } from './sqlite-repository.ts';
 import type { MuscleLabRepository } from './types.ts';
@@ -1166,6 +1168,145 @@ function repositoryContract(
       );
       assert.equal((await repo.exportBackup()).sessions.length, 2);
     });
+
+    test('replaceExerciseEntry swaps an active entry in-place, loads persistent note, and clears its rest timer', async (context) => {
+      const repo = createRepository(context);
+      const active = await repo.startActiveSession({ startedAt });
+      const first = await repo.addExerciseEntry(active.id, {
+        ...benchPress,
+        initialSetCount: 3,
+      });
+      const second = await repo.addExerciseEntry(active.id, squat);
+
+      // Save persistent note for bench press and for the replacement exercise
+      await repo.updateExerciseEntryNote(first.id, 'Bench cue');
+      const tempDb = await repo.addExerciseEntry(active.id, {
+        exerciseId: 'dumbbell-flat-bench-press',
+        exerciseName: 'Dumbbell Flat Bench Press',
+      });
+      await repo.updateExerciseEntryNote(tempDb.id, 'DB bench cue');
+      await repo.removeExerciseEntry(tempDb.id);
+
+      await repo.updateSet(first.sets[0].id, {
+        weight: 80,
+        reps: 8,
+        completed: true,
+      });
+      await repo.setRestTimer({
+        entryId: first.id,
+        seconds: 90,
+        endTime: Date.now() + 90_000,
+        notificationId: null,
+      });
+
+      const swapped = await repo.replaceExerciseEntry(first.id, {
+        exerciseId: 'dumbbell-flat-bench-press',
+        exerciseName: 'Dumbbell Flat Bench Press',
+      });
+      assert.equal(swapped.id, first.id);
+      assert.equal(swapped.entryOrder, 0);
+      assert.equal(swapped.exerciseId, 'dumbbell-flat-bench-press');
+      assert.equal(swapped.exerciseName, 'Dumbbell Flat Bench Press');
+      assert.equal(swapped.note, 'DB bench cue');
+      assert.equal(swapped.sets.length, 3);
+      assert.ok(swapped.sets.every((s) => s.weight === null && s.reps === null && !s.completed && s.category === 'working'));
+      assert.equal(
+        swapped.sets.some((s) => first.sets.some((old) => old.id === s.id)),
+        false
+      );
+      assert.equal(await repo.getRestTimer(), null);
+
+      const reloaded = await repo.getActiveSession();
+      assert.deepEqual(
+        reloaded?.entries.map((e) => e.exerciseId),
+        ['dumbbell-flat-bench-press', second.exerciseId]
+      );
+
+      // Original exercise's persistent note remains untouched
+      const readded = await repo.addExerciseEntry(active.id, benchPress);
+      assert.equal(readded.note, 'Bench cue');
+
+      await assert.rejects(
+        repo.replaceExerciseEntry(first.id, { exerciseId: ' ', exerciseName: 'X' }),
+        /required/i
+      );
+
+      // Swapping after generated warmups should keep only the working set count (not turn warmups into working sets)
+      const withWarmups = await repo.prependWarmupSets(first.id, [
+        { weight: 40, reps: 10 },
+        { weight: 60, reps: 6 },
+        { weight: 80, reps: 3 },
+      ]);
+      assert.equal(withWarmups.sets.length, 6);
+      const swappedAfterWarmups = await repo.replaceExerciseEntry(first.id, {
+        exerciseId: 'incline-dumbbell-press',
+        exerciseName: 'Incline Dumbbell Press',
+      });
+      assert.equal(swappedAfterWarmups.sets.length, 3);
+      assert.ok(swappedAfterWarmups.sets.every((s) => s.category === 'working'));
+    });
+
+    test('prependWarmupSets inserts warmups at top, shifts working sets, and optionally replaces uncompleted warmups', async (context) => {
+      const repo = createRepository(context);
+      const active = await repo.startActiveSession({ startedAt });
+      const entry = await repo.addExerciseEntry(active.id, {
+        ...benchPress,
+        initialSetCount: 2,
+      });
+      const working1 = await repo.updateSet(entry.sets[0].id, {
+        weight: 100,
+        reps: 8,
+      });
+
+      const withWarmups = await repo.prependWarmupSets(entry.id, [
+        { weight: 40, reps: 10 },
+        { weight: 70, reps: 4 },
+      ]);
+      assert.equal(withWarmups.sets.length, 4);
+      assert.deepEqual(
+        withWarmups.sets.map((s) => ({
+          order: s.setOrder,
+          weight: s.weight,
+          reps: s.reps,
+          cat: s.category,
+        })),
+        [
+          { order: 1, weight: 40, reps: 10, cat: 'warmup' },
+          { order: 2, weight: 70, reps: 4, cat: 'warmup' },
+          { order: 3, weight: working1.weight, reps: working1.reps, cat: 'working' },
+          { order: 4, weight: null, reps: null, cat: 'working' },
+        ]
+      );
+
+      // Complete the first warmup, then regenerate with replaceExistingWarmups: true
+      await repo.updateSet(withWarmups.sets[0].id, { completed: true });
+      const replaced = await repo.prependWarmupSets(
+        entry.id,
+        [{ weight: 60, reps: 5 }],
+        { replaceExistingWarmups: true }
+      );
+      // Completed warmup (40) stays, uncompleted warmup (70) was replaced
+      assert.equal(replaced.sets.length, 4);
+      assert.deepEqual(
+        replaced.sets.map((s) => ({
+          order: s.setOrder,
+          weight: s.weight,
+          cat: s.category,
+          completed: s.completed,
+        })),
+        [
+          { order: 1, weight: 60, cat: 'warmup', completed: false },
+          { order: 2, weight: 40, cat: 'warmup', completed: true },
+          { order: 3, weight: 100, cat: 'working', completed: false },
+          { order: 4, weight: null, cat: 'working', completed: false },
+        ]
+      );
+
+      await assert.rejects(
+        repo.prependWarmupSets(entry.id, []),
+        /at least one warmup/i
+      );
+    });
   });
 }
 
@@ -1176,15 +1317,23 @@ repositoryContract(
 repositoryContract('Memory repository contract', () =>
   createMemoryRepository()
 );
+repositoryContract('Web storage repository contract', () => {
+  let snapshot: WebSnapshot | null = null;
+  return createWebStorageRepository({
+    async load() {
+      return snapshot ? structuredClone(snapshot) : null;
+    },
+    async save(next) {
+      snapshot = structuredClone(next);
+    },
+  });
+});
 
-test('web preview includes three dated body measurements for comparison', async () => {
-  const repo = createSeededWebRepository();
+test('simulated backup includes dated body measurements for comparison', async () => {
+  const repo = createMemoryRepository();
+  await repo.restoreBackup(createSimulatedBackup(defaultSettings, new Date(startedAt)));
   const entries = await repo.listBodyMeasurements();
-  assert.equal(entries.length, 3);
-  assert.equal(
-    Date.parse(entries[0].measuredAt) - Date.parse(entries[2].measuredAt),
-    40 * 86_400_000
-  );
+  assert.ok(entries.length >= 3);
   assert.deepEqual((await repo.exportBackup()).bodyMeasurements, entries);
 });
 

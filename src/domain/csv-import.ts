@@ -2,7 +2,12 @@ import { z } from 'zod';
 import { HEVY_ALIASES } from './aliases.ts';
 import { RETIRED_EXERCISES } from './builtin-exercises.ts';
 import { BUILTIN_EXERCISES, importedExercise } from './exercises.ts';
-import { SET_CATEGORIES, type Session, type Exercise } from './types.ts';
+import {
+  SET_CATEGORIES,
+  type Session,
+  type Exercise,
+  type WeightUnit,
+} from './types.ts';
 import type { Backup } from './backup.ts';
 
 const name = z.string().trim().min(1);
@@ -116,7 +121,8 @@ function timestamp(value: string) {
 
 function fromCsv(
   text: string,
-  isBodyweight: (label: string, id?: string) => boolean
+  isBodyweight: (label: string, id?: string) => boolean,
+  defaultUnit: WeightUnit = 'kg'
 ) {
   const [head, ...rows] = csvRows(text);
   const header = head?.map((v) => normalize(v).replace(/_/g, ' '));
@@ -124,6 +130,7 @@ function fromCsv(
   const muscleLabCsv =
     header.includes('exercise id') && header.includes('duration (seconds)');
   const sessions = new Map<string, SourceSession>();
+  let unitAssumed = false;
   for (const line of rows) {
     if (line.length !== header.length)
       throw Error('CSV column count does not match the header.');
@@ -172,20 +179,25 @@ function fromCsv(
           : 'working';
     const weightCol = header.findIndex((v) => /^weight( |$)/.test(v));
     if (weightCol < 0) throw Error('Missing weight column.');
+    const explicitUnit = get('unit').toLowerCase().replace(/^lb$/, 'lbs');
+    const headerHasLbs = /\blbs?\b/.test(header[weightCol]);
+    const headerHasKg = /\bkg\b/.test(header[weightCol]);
+    if (!explicitUnit && !headerHasLbs && !headerHasKg) {
+      unitAssumed = true;
+    }
     const parsedUnit = unit.safeParse(
-      get('unit').toLowerCase().replace(/^lb$/, 'lbs') ||
-        (header[weightCol].includes('lb') ? 'lbs' : 'kg')
+      explicitUnit || (headerHasLbs ? 'lbs' : headerHasKg ? 'kg' : defaultUnit)
     );
     if (!parsedUnit.success) throw Error('Invalid CSV weight unit.');
     const loggedUnit = parsedUnit.data;
     let log = s.logs.at(-1);
-    // shortcut: CSV has no entry IDs; consecutive one-set logs of the same exercise merge unless set order resets.
+    // shortcut: external CSVs have no entry IDs; consecutive same-exercise logs merge unless Muscle Lab CSV resets Set Order to 1.
     if (
       !log ||
       log.exerciseName !== exerciseName ||
       log.exerciseId !== exerciseId ||
       log.unit !== loggedUnit ||
-      (muscleLabCsv && order === '1' && (log.sets.at(-1)?.setNumber ?? 0) > 1)
+      (muscleLabCsv && order === '1' && log.sets.length > 0)
     ) {
       log = {
         exerciseId,
@@ -216,7 +228,7 @@ function fromCsv(
       }
     }
   }
-  return { sessions: [...sessions.values()] };
+  return { sessions: [...sessions.values()], unitAssumed };
 }
 
 export type ImportContext = Pick<Backup, 'importKeys'> & {
@@ -227,10 +239,12 @@ export interface ImportPlan {
   customExercises: Exercise[];
   importKeys: [string, string][];
   duplicates: number;
+  unitAssumed: boolean;
 }
 export function planCsvImport(
   text: string,
-  current: ImportContext
+  current: ImportContext,
+  defaultUnit: WeightUnit = 'kg'
 ): ImportPlan {
   const raw = text.trim();
   if (raw.startsWith('{') || raw.startsWith('['))
@@ -243,6 +257,7 @@ export function planCsvImport(
     customExercises: [],
     importKeys: [],
     duplicates: 0,
+    unitAssumed: false,
   };
   const existing = new Set(current.importKeys.map(([key]) => key));
   const catalog = new Map(
@@ -291,7 +306,9 @@ export function planCsvImport(
     if (oldId) catalog.set(oldId, ex);
     return ex;
   }
-  const parsed = csvSchema.safeParse(fromCsv(raw, isBodyweight));
+  const extracted = fromCsv(raw, isBodyweight, defaultUnit);
+  plan.unitAssumed = extracted.unitAssumed;
+  const parsed = csvSchema.safeParse(extracted);
   if (!parsed.success)
     throw Error(
       'Invalid CSV import field — ' + parsed.error.issues[0].path.join('.')

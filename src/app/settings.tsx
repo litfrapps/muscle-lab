@@ -97,7 +97,7 @@ import {
   downloadAndInstallUpdate,
   getInstalledVersion,
 } from '@/utils/appUpdate';
-import { pickText, saveText } from '@/utils/files';
+import { exportNativeBackup, pickText, saveText } from '@/utils/files';
 import {
   triggerLightHaptic,
   triggerWarningHaptic,
@@ -285,7 +285,7 @@ function ActionRow({
 
 export default function SettingsScreen() {
   const router = useRouter();
-  const { repository } = useRepository();
+  const { repository, ready } = useRepository();
   const {
     activeSession,
     settings,
@@ -306,9 +306,11 @@ export default function SettingsScreen() {
   const [backup, restore] = useState<Backup | null>(null);
   const [preRestoreExported, setPreRestoreExported] = useState(false);
   const [added, setAdded] = useState<Exercise[]>([]);
-  const [preview, show] = useState<{ text: string; plan: ImportPlan } | null>(
-    null
-  );
+  const [preview, show] = useState<{
+    text: string;
+    plan: ImportPlan;
+    defaultUnit: WeightUnit;
+  } | null>(null);
   const [restSheetOpen, setRestSheetOpen] = useState(false);
   const [deletedSheetOpen, setDeletedSheetOpen] = useState(false);
   const [customExercises, setCustomExercises] = useState<Exercise[]>([]);
@@ -332,8 +334,10 @@ export default function SettingsScreen() {
   }, [settings]);
   const settingsWriteQueueRef = useRef(Promise.resolve());
   const settingsWriteIdRef = useRef(0);
+  const unitWriteIdRef = useRef(0);
 
   const loadAuxiliaryMeta = useCallback(async () => {
+    if (!ready) return;
     try {
       const [custom, deletedIds, routines] = await Promise.all([
         repository.listCustomExercises({ includeArchived: true }),
@@ -349,7 +353,7 @@ export default function SettingsScreen() {
         e instanceof Error ? e.message : 'Unable to load exercise & routine info.'
       );
     }
-  }, [repository]);
+  }, [ready, repository]);
 
   useFocusEffect(
     useCallback(() => {
@@ -438,7 +442,7 @@ export default function SettingsScreen() {
     }
   }
 
-  async function run(action: () => Promise<void>) {
+  async function run(action: () => Promise<unknown>) {
     if (busy) return;
     setBusy(true);
     report('');
@@ -498,11 +502,15 @@ export default function SettingsScreen() {
     triggerLightHaptic(optimistic.hapticsEnabled);
     updateLocalSettings(optimistic);
     const writeId = ++settingsWriteIdRef.current;
+    const unitWriteId = ++unitWriteIdRef.current;
     settingsWriteQueueRef.current = settingsWriteQueueRef.current
       .then(async () => {
         await repository.updateSettings({ preferredUnit: nextUnit });
-        if (writeId === settingsWriteIdRef.current) {
+        if (unitWriteId === unitWriteIdRef.current) {
           await refreshActiveSession({ resetDrafts: true });
+          if (writeId !== settingsWriteIdRef.current) {
+            updateLocalSettings(settingsRef.current);
+          }
         }
       })
       .catch(async (e) => {
@@ -533,21 +541,10 @@ export default function SettingsScreen() {
   }
 
   async function exportNativeBackupSnapshot() {
-    const rawSnapshot = await repository.exportBackup();
-    const exportedAt = new Date().toISOString();
-    const snapshot: Backup = {
-      ...rawSnapshot,
-      exportedAt,
-      settings: {
-        ...rawSnapshot.settings,
-        lastBackupAt: exportedAt,
-      },
-    };
-    await saveText(JSON.stringify(snapshot), 'json');
-    const next = await repository.updateSettings({
-      lastBackupAt: exportedAt,
-    });
+    const next = await exportNativeBackup(repository);
+    if (!next) return false;
     updateLocalSettings(next);
+    return true;
   }
 
   async function handleTestRestAlert() {
@@ -1045,7 +1042,12 @@ export default function SettingsScreen() {
             void run(async () => {
               const text = await pickText();
               if (text === undefined) return;
-              show({ text, plan: await repository.importCsv(text) });
+              const defaultUnit = settingsRef.current.preferredUnit;
+              show({
+                text,
+                defaultUnit,
+                plan: await repository.importCsv(text, false, defaultUnit),
+              });
             })
           }
         />
@@ -1237,8 +1239,8 @@ export default function SettingsScreen() {
         }}
         onExportCurrent={() =>
           void run(async () => {
-            await exportNativeBackupSnapshot();
-            setPreRestoreExported(true);
+            const exported = await exportNativeBackupSnapshot();
+            if (exported) setPreRestoreExported(true);
           })
         }
         onConfirmReplace={() => {
@@ -1322,11 +1324,27 @@ export default function SettingsScreen() {
         added={added}
         message={message}
         busy={busy}
+        onChangeUnit={(nextUnit) => {
+          if (!preview) return;
+          const currentText = preview.text;
+          void run(async () => {
+            const plan = await repository.importCsv(
+              currentText,
+              false,
+              nextUnit
+            );
+            show({ text: currentText, defaultUnit: nextUnit, plan });
+          });
+        }}
         onClosePreview={() => show(null)}
         onCommitImport={() => {
           if (!preview) return;
           void run(async () => {
-            const result = await repository.importCsv(preview.text, true);
+            const result = await repository.importCsv(
+              preview.text,
+              true,
+              preview.defaultUnit
+            );
             await refreshActiveSession();
             await loadAuxiliaryMeta();
             show(null);

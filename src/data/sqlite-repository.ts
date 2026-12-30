@@ -27,8 +27,10 @@ import {
   validateAddExerciseEntryInput,
   validateIsoTimestamp,
   validateReorderEntryIds,
+  validateReplaceExerciseEntryInput,
   validateSetState,
   validateSettingsUpdate,
+  validateWarmupSetInputs,
   validateWeightUnit,
 } from '../domain/sessions.ts';
 import {
@@ -42,12 +44,15 @@ import {
   type ExerciseEntry,
   type MeasurementUnit,
   type MuscleGroup,
+  type PrependWarmupSetsOptions,
+  type ReplaceExerciseEntryInput,
   type Session,
   type SessionSet,
   type SessionStatus,
   type SetCategory,
   type SetUpdatePatch,
   type StartSessionInput,
+  type WarmupSetInput,
   type WeightUnit,
 } from '../domain/types.ts';
 import { insertCustomExercise, runMigrations } from './migrations.ts';
@@ -409,7 +414,10 @@ async function insertBatch(
 
 async function insertData(
   txn: SqlQueryExecutor,
-  data: Omit<import('../domain/csv-import.ts').ImportPlan, 'duplicates'> & {
+  data: Omit<
+    import('../domain/csv-import.ts').ImportPlan,
+    'duplicates' | 'unitAssumed'
+  > & {
     routines?: Routine[];
   }
 ) {
@@ -698,10 +706,10 @@ export function createSqliteRepository(
         );
       });
     },
-    async importCsv(text, commit = false) {
+    async importCsv(text, commit = false, defaultUnit?: WeightUnit) {
       await ensureInit();
       return executor.withTransaction(async (txn) => {
-        const plan = planCsvImport(text, await importContext(txn));
+        const plan = planCsvImport(text, await importContext(txn), defaultUnit);
         if (commit) await insertData(txn, plan);
         return plan;
       });
@@ -1225,6 +1233,131 @@ export function createSqliteRepository(
           unit,
           entryOrder,
           sets,
+        };
+      });
+    },
+
+    async replaceExerciseEntry(
+      entryId: string,
+      input: ReplaceExerciseEntryInput
+    ) {
+      await ensureInit();
+      const { exerciseId, exerciseName } =
+        validateReplaceExerciseEntryInput(input);
+      return executor.withTransaction(async (txn) => {
+        const existing = await readActiveEntry(txn, entryId);
+        await txn.run('DELETE FROM rest_timer WHERE entry_id=?', [entryId]);
+
+        const savedNoteRow = await txn.getFirst<{ note: string }>(
+          'SELECT note FROM exercise_notes WHERE exercise_id = ?;',
+          [exerciseId]
+        );
+        const savedNote =
+          savedNoteRow && savedNoteRow.note.length > 0
+            ? savedNoteRow.note
+            : undefined;
+
+        await txn.run(
+          'UPDATE exercise_entries SET exercise_id = ?, exercise_name = ?, note = ? WHERE id = ?;',
+          [exerciseId, exerciseName, savedNote ?? null, entryId]
+        );
+
+        await txn.run('DELETE FROM session_sets WHERE exercise_entry_id = ?;', [
+          entryId,
+        ]);
+
+        const workingCount = existing.sets.filter(
+          (set) => set.category !== 'warmup'
+        ).length;
+        const setCount = Math.max(1, workingCount);
+        const sets: SessionSet[] = [];
+        for (let i = 1; i <= setCount; i += 1) {
+          const setId = nextId('set');
+          await txn.run(
+            `INSERT INTO session_sets (id, exercise_entry_id, set_order, weight, reps, category, completed)
+             VALUES (?, ?, ?, NULL, NULL, 'working', 0);`,
+            [setId, entryId, i]
+          );
+          sets.push({
+            id: setId,
+            exerciseEntryId: entryId,
+            setOrder: i,
+            weight: null,
+            reps: null,
+            category: 'working',
+            completed: false,
+          });
+        }
+
+        const { note: _prevNote, ...restEntry } = existing;
+        return {
+          ...restEntry,
+          exerciseId,
+          exerciseName,
+          ...(savedNote ? { note: savedNote } : {}),
+          sets,
+        };
+      });
+    },
+
+    async prependWarmupSets(
+      entryId: string,
+      warmups: readonly WarmupSetInput[],
+      options: PrependWarmupSetsOptions = {}
+    ) {
+      await ensureInit();
+      const validated = validateWarmupSetInputs(warmups);
+      return executor.withTransaction(async (txn) => {
+        const existing = await readActiveEntry(txn, entryId);
+        let survivingSets = existing.sets;
+        if (options.replaceExistingWarmups) {
+          const removableIds = existing.sets
+            .filter((s) => s.category === 'warmup' && !s.completed)
+            .map((s) => s.id);
+          if (removableIds.length > 0) {
+            await txn.run(
+              `DELETE FROM session_sets WHERE exercise_entry_id = ? AND category = 'warmup' AND completed = 0;`,
+              [entryId]
+            );
+            const removeSet = new Set(removableIds);
+            survivingSets = existing.sets.filter((s) => !removeSet.has(s.id));
+          }
+        }
+
+        const inserted: SessionSet[] = [];
+        for (let i = 0; i < validated.length; i += 1) {
+          const setId = nextId('set');
+          const setOrder = i + 1;
+          await txn.run(
+            `INSERT INTO session_sets (id, exercise_entry_id, set_order, weight, reps, category, completed)
+             VALUES (?, ?, ?, ?, ?, 'warmup', 0);`,
+            [setId, entryId, setOrder, validated[i].weight, validated[i].reps]
+          );
+          inserted.push({
+            id: setId,
+            exerciseEntryId: entryId,
+            setOrder,
+            weight: validated[i].weight,
+            reps: validated[i].reps,
+            category: 'warmup',
+            completed: false,
+          });
+        }
+
+        const renumberedExisting: SessionSet[] = [];
+        for (let i = 0; i < survivingSets.length; i += 1) {
+          const nextOrder = validated.length + i + 1;
+          const set = survivingSets[i];
+          await txn.run(
+            'UPDATE session_sets SET set_order = ? WHERE id = ?;',
+            [nextOrder, set.id]
+          );
+          renumberedExisting.push({ ...set, setOrder: nextOrder });
+        }
+
+        return {
+          ...existing,
+          sets: [...inserted, ...renumberedExisting],
         };
       });
     },

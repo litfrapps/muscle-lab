@@ -13,10 +13,13 @@ import type {
   CustomExerciseInput,
   Exercise,
   ExerciseEntry,
+  PrependWarmupSetsOptions,
+  ReplaceExerciseEntryInput,
   Session,
   SessionSet,
   SetUpdatePatch,
   StartSessionInput,
+  WarmupSetInput,
   WeightUnit,
 } from '../domain/types.ts';
 
@@ -44,7 +47,11 @@ export interface MuscleLabRepository {
   init(): Promise<void>;
   exportBackup(): Promise<Backup>;
   restoreBackup(raw: unknown): Promise<void>;
-  importCsv(text: string, commit?: boolean): Promise<ImportPlan>;
+  importCsv(
+    text: string,
+    commit?: boolean,
+    defaultUnit?: WeightUnit
+  ): Promise<ImportPlan>;
   getSettings(): Promise<AppSettings>;
   updateSettings(patch: Partial<AppSettings>): Promise<AppSettings>;
   listCustomExercises(
@@ -89,6 +96,15 @@ export interface MuscleLabRepository {
   addExerciseEntry(
     sessionId: string,
     input: AddExerciseEntryInput
+  ): Promise<ExerciseEntry>;
+  replaceExerciseEntry(
+    entryId: string,
+    input: ReplaceExerciseEntryInput
+  ): Promise<ExerciseEntry>;
+  prependWarmupSets(
+    entryId: string,
+    warmups: readonly WarmupSetInput[],
+    options?: PrependWarmupSetsOptions
   ): Promise<ExerciseEntry>;
   removeExerciseEntry(entryId: string): Promise<void>;
   reorderExerciseEntries(

@@ -213,9 +213,9 @@ function RoutineExerciseRow({
           translateY: reduced
             ? offset
             : withTiming(offset, {
-                duration: 180,
-                easing: MOTION_EASING.easeOut,
-              }),
+              duration: 180,
+              easing: MOTION_EASING.easeOut,
+            }),
         },
         { scale: 1 },
       ],
@@ -242,11 +242,11 @@ function RoutineExerciseRow({
                 : []),
               ...(index < itemCount - 1
                 ? [
-                    {
-                      name: 'moveDown',
-                      label: `Move ${item.exerciseName} down`,
-                    },
-                  ]
+                  {
+                    name: 'moveDown',
+                    label: `Move ${item.exerciseName} down`,
+                  },
+                ]
                 : []),
             ]}
             onAccessibilityAction={(e) => {
@@ -375,7 +375,7 @@ export function Routines({
   favoriteIds: string[];
   onCreateExercise?: (input: CustomExerciseInput) => Promise<Exercise>;
 }) {
-  const { repository } = useRepository();
+  const { repository, ready } = useRepository();
   const { setActiveSession, dismissLastCompleted, lastCompletedSession, settings } =
     useActiveSession();
   const reduced = useReducedMotion();
@@ -487,8 +487,9 @@ export function Routines({
   );
   useFocusEffect(
     useCallback(() => {
+      if (!ready) return;
       void reload().catch(() => setError('Unable to load Routines.'));
-    }, [reload])
+    }, [ready, reload])
   );
   async function run(fn: () => Promise<unknown>) {
     if (busyRef.current) return;
