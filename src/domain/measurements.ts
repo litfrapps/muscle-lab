@@ -3,10 +3,14 @@ import { convertWeight } from './progression.ts';
 import type { MeasurementUnit, WeightUnit } from './types.ts';
 
 export type LengthUnit = MeasurementUnit;
+export type MeasurementState = 'relaxed' | 'flexed';
+
 export const MEASUREMENT_SITE_KEYS = [
   'neck', 'shoulders', 'chest', 'waist', 'hips',
-  'bicepLeft', 'bicepRight', 'forearmLeft', 'forearmRight',
-  'thighLeft', 'thighRight', 'calfLeft', 'calfRight',
+  'bicepLeftRelaxed', 'bicepRightRelaxed', 'bicepLeft', 'bicepRight',
+  'forearmLeft', 'forearmRight', 'forearmLeftFlexed', 'forearmRightFlexed',
+  'thighLeft', 'thighRight', 'thighLeftFlexed', 'thighRightFlexed',
+  'calfLeft', 'calfRight', 'calfLeftFlexed', 'calfRightFlexed',
 ] as const;
 export type MeasurementSiteKey = (typeof MEASUREMENT_SITE_KEYS)[number];
 export type MeasurementMetricKey = 'bodyweight' | 'bodyFat' | MeasurementSiteKey;
@@ -16,6 +20,7 @@ export interface MeasurementSiteSpec {
   label: string;
   shortLabel: string;
   region: 'Upper' | 'Torso' | 'Arms' | 'Legs';
+  state?: MeasurementState;
   bilateralPair?: { side: 'L' | 'R'; counterpart: MeasurementSiteKey; pairLabel: string };
   guide: {
     view: 'front' | 'back';
@@ -26,6 +31,25 @@ export interface MeasurementSiteSpec {
   };
 }
 
+export type MeasurementLocationSpec =
+  | {
+      id: MeasurementSiteKey;
+      label: string;
+      shortLabel: string;
+      region: MeasurementSiteSpec['region'];
+      kind: 'single';
+      siteKey: MeasurementSiteKey;
+    }
+  | {
+      id: string;
+      label: string;
+      shortLabel: string;
+      region: MeasurementSiteSpec['region'];
+      kind: 'dual';
+      relaxedKey: MeasurementSiteKey;
+      flexedKey: MeasurementSiteKey;
+    };
+
 function guide(
   y: number, x1: number, x2: number, landmark: string, posture: string, tapeCue: string
 ): MeasurementSiteSpec['guide'] {
@@ -33,20 +57,35 @@ function guide(
 }
 
 function pair(
-  left: MeasurementSiteKey, right: MeasurementSiteKey, pairLabel: string,
-  region: 'Arms' | 'Legs', rightGuide: MeasurementSiteSpec['guide']
+  left: MeasurementSiteKey,
+  right: MeasurementSiteKey,
+  pairLabel: string,
+  region: 'Arms' | 'Legs',
+  state: MeasurementState,
+  rightGuide: MeasurementSiteSpec['guide']
 ): MeasurementSiteSpec[] {
   // The subject's left appears on the viewer's right in the 724-wide front view.
   const { line } = rightGuide;
+  const stateTag = state === 'relaxed' ? 'Relaxed' : 'Flexed';
+  const fullPairLabel = `${pairLabel} (${state})`;
   return [
     {
-      key: left, label: `Left ${pairLabel.toLowerCase()}`, shortLabel: `L ${pairLabel}`, region,
-      bilateralPair: { side: 'L', counterpart: right, pairLabel },
+      key: left,
+      label: `Left ${pairLabel.toLowerCase()} (${state})`,
+      shortLabel: `L ${pairLabel} · ${stateTag}`,
+      region,
+      state,
+      bilateralPair: { side: 'L', counterpart: right, pairLabel: fullPairLabel },
       guide: { ...rightGuide, line: { ...line, x1: 724 - line.x2, x2: 724 - line.x1 } },
     },
     {
-      key: right, label: `Right ${pairLabel.toLowerCase()}`, shortLabel: `R ${pairLabel}`, region,
-      bilateralPair: { side: 'R', counterpart: left, pairLabel }, guide: rightGuide,
+      key: right,
+      label: `Right ${pairLabel.toLowerCase()} (${state})`,
+      shortLabel: `R ${pairLabel} · ${stateTag}`,
+      region,
+      state,
+      bilateralPair: { side: 'R', counterpart: left, pairLabel: fullPairLabel },
+      guide: rightGuide,
     },
   ];
 }
@@ -77,18 +116,54 @@ export const MEASUREMENT_SITES: readonly MeasurementSiteSpec[] = [
     guide: guide(658, 260, 464, 'Fullest part of the buttocks.', 'Stand with feet together and glutes relaxed.',
       'Keep the tape parallel to the floor around both hips.'),
   },
-  ...pair('bicepLeft', 'bicepRight', 'Bicep', 'Arms',
-    guide(448, 172, 224, 'Peak of the flexed bicep.', 'Raise the upper arm to shoulder height and flex at 90°.',
+  ...pair('bicepLeftRelaxed', 'bicepRightRelaxed', 'Bicep', 'Arms', 'relaxed',
+    guide(448, 172, 224, 'Mid-upper arm, halfway between shoulder and elbow.',
+      'Stand tall with the arm hanging straight and relaxed at your side.',
       'Wrap perpendicular to the upper arm without compressing it.')),
-  ...pair('forearmLeft', 'forearmRight', 'Forearm', 'Arms',
-    guide(575, 134, 182, 'Widest part of the forearm below the elbow.', 'Extend the arm with palm up and hand relaxed.',
+  ...pair('bicepLeft', 'bicepRight', 'Bicep', 'Arms', 'flexed',
+    guide(448, 172, 224, 'Peak of the flexed bicep.',
+      'Raise the upper arm to shoulder height, bend at 90°, and flex hard.',
+      'Wrap perpendicular to the upper arm without compressing it.')),
+  ...pair('forearmLeft', 'forearmRight', 'Forearm', 'Arms', 'relaxed',
+    guide(575, 134, 182, 'Widest part of the forearm below the elbow.',
+      'Extend the arm with palm up and hand relaxed.',
       'Keep the tape perpendicular to the forearm.')),
-  ...pair('thighLeft', 'thighRight', 'Thigh', 'Legs',
+  ...pair('forearmLeftFlexed', 'forearmRightFlexed', 'Forearm', 'Arms', 'flexed',
+    guide(575, 134, 182, 'Widest part of the forearm below the elbow.',
+      'Bend the elbow slightly and clench your fist hard.',
+      'Keep the tape perpendicular around the fullest flexed belly.')),
+  ...pair('thighLeft', 'thighRight', 'Thigh', 'Legs', 'relaxed',
     guide(775, 240, 326, 'Mid-thigh, halfway from the groin crease to the top of the kneecap.',
-      'Stand with weight evenly distributed and thighs relaxed.', 'Wrap horizontally at the midpoint.')),
-  ...pair('calfLeft', 'calfRight', 'Calf', 'Legs',
-    guide(1085, 246, 320, 'Widest part of the calf.', 'Stand with heels down and weight evenly distributed.',
+      'Stand with weight evenly distributed and thighs relaxed.',
+      'Wrap horizontally at the midpoint.')),
+  ...pair('thighLeftFlexed', 'thighRightFlexed', 'Thigh', 'Legs', 'flexed',
+    guide(775, 240, 326, 'Mid-thigh or fullest point of the flexed quadriceps.',
+      'Stand tall, straighten the knee, and contract the thigh hard.',
+      'Keep the tape horizontal around the fullest flexed circumference.')),
+  ...pair('calfLeft', 'calfRight', 'Calf', 'Legs', 'relaxed',
+    guide(1085, 246, 320, 'Widest part of the calf.',
+      'Stand with heels down, weight evenly distributed, and calves relaxed.',
       'Move the level tape up and down to find the largest circumference.')),
+  ...pair('calfLeftFlexed', 'calfRightFlexed', 'Calf', 'Legs', 'flexed',
+    guide(1085, 246, 320, 'Widest part of the calf.',
+      'Rise slightly onto the ball of your foot and flex the calf hard.',
+      'Keep the tape level around the fullest flexed peak.')),
+];
+
+export const MEASUREMENT_LOCATIONS: readonly MeasurementLocationSpec[] = [
+  { id: 'neck', label: 'Neck', shortLabel: 'Neck', region: 'Upper', kind: 'single', siteKey: 'neck' },
+  { id: 'shoulders', label: 'Shoulders', shortLabel: 'Shoulders', region: 'Upper', kind: 'single', siteKey: 'shoulders' },
+  { id: 'chest', label: 'Chest', shortLabel: 'Chest', region: 'Torso', kind: 'single', siteKey: 'chest' },
+  { id: 'waist', label: 'Waist', shortLabel: 'Waist', region: 'Torso', kind: 'single', siteKey: 'waist' },
+  { id: 'hips', label: 'Hips', shortLabel: 'Hips', region: 'Torso', kind: 'single', siteKey: 'hips' },
+  { id: 'bicepLeft', label: 'Left bicep', shortLabel: 'L Bicep', region: 'Arms', kind: 'dual', relaxedKey: 'bicepLeftRelaxed', flexedKey: 'bicepLeft' },
+  { id: 'bicepRight', label: 'Right bicep', shortLabel: 'R Bicep', region: 'Arms', kind: 'dual', relaxedKey: 'bicepRightRelaxed', flexedKey: 'bicepRight' },
+  { id: 'forearmLeft', label: 'Left forearm', shortLabel: 'L Forearm', region: 'Arms', kind: 'dual', relaxedKey: 'forearmLeft', flexedKey: 'forearmLeftFlexed' },
+  { id: 'forearmRight', label: 'Right forearm', shortLabel: 'R Forearm', region: 'Arms', kind: 'dual', relaxedKey: 'forearmRight', flexedKey: 'forearmRightFlexed' },
+  { id: 'thighLeft', label: 'Left thigh', shortLabel: 'L Thigh', region: 'Legs', kind: 'dual', relaxedKey: 'thighLeft', flexedKey: 'thighLeftFlexed' },
+  { id: 'thighRight', label: 'Right thigh', shortLabel: 'R Thigh', region: 'Legs', kind: 'dual', relaxedKey: 'thighRight', flexedKey: 'thighRightFlexed' },
+  { id: 'calfLeft', label: 'Left calf', shortLabel: 'L Calf', region: 'Legs', kind: 'dual', relaxedKey: 'calfLeft', flexedKey: 'calfLeftFlexed' },
+  { id: 'calfRight', label: 'Right calf', shortLabel: 'R Calf', region: 'Legs', kind: 'dual', relaxedKey: 'calfRight', flexedKey: 'calfRightFlexed' },
 ];
 
 export type BodyMeasurementEntry = {

@@ -518,14 +518,22 @@ function buildBodyMeasurements(now: Date): BodyMeasurementEntry[] {
         chest: roundTenth(101.4 + 1.9 * t),
         waist: roundTenth(86.2 - 2.8 * t),
         hips: roundTenth(99.3 - 1.0 * t),
+        bicepLeftRelaxed: roundTenth(31.8 + 1.0 * t),
+        bicepRightRelaxed: roundTenth(32.3 + 0.8 * t), // right-leaning symmetry
         bicepLeft: roundTenth(34.6 + 1.2 * t),
         bicepRight: roundTenth(35.2 + 0.9 * t), // right-leaning symmetry
         forearmLeft: roundTenth(28.7 + 0.7 * t),
         forearmRight: roundTenth(29.1 + 0.5 * t), // right-leaning symmetry
+        forearmLeftFlexed: roundTenth(30.1 + 0.8 * t),
+        forearmRightFlexed: roundTenth(30.6 + 0.6 * t),
         thighLeft: roundTenth(56.8 + 1.4 * t), // left-leaning symmetry
         thighRight: roundTenth(56.3 + 1.6 * t),
+        thighLeftFlexed: roundTenth(58.6 + 1.6 * t), // left-leaning symmetry
+        thighRightFlexed: roundTenth(58.1 + 1.8 * t),
         calfLeft: roundTenth(37.3 + 0.7 * t),
         calfRight: isLast ? 38.0 : roundTenth(37.6 + 0.4 * t), // even symmetry on latest
+        calfLeftFlexed: roundTenth(38.6 + 0.8 * t),
+        calfRightFlexed: isLast ? 39.4 : roundTenth(38.9 + 0.5 * t), // even symmetry on latest
       },
       note: isFirst
         ? 'Baseline morning check-in before training block.'

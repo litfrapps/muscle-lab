@@ -29,6 +29,7 @@ import { ScreenShell, SurfaceCard } from '@/components/ScreenShell';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { useRepository } from '@/data/RepositoryProvider';
 import {
+  MEASUREMENT_LOCATIONS,
   MEASUREMENT_SITES,
   bilateralSymmetry,
   compareBodyMeasurements,
@@ -774,6 +775,7 @@ export default function BodyMeasurementsScreen() {
         visible={editorOpen}
         animationType="slide"
         onRequestClose={() => {
+          if (saving) return;
           if (formError) {
             setFormError(null);
             return;
@@ -794,10 +796,13 @@ export default function BodyMeasurementsScreen() {
                 </Text>
               </View>
               <Pressable
+                disabled={saving}
                 accessibilityRole="button"
                 accessibilityLabel="Close check-in editor"
-                onPress={() => setEditorOpen(false)}
-                style={styles.iconBtn}
+                onPress={() => {
+                  if (!saving) setEditorOpen(false);
+                }}
+                style={[styles.iconBtn, saving && ui.disabled]}
               >
                 <X size={20} color={colors.inkSecondary} />
               </Pressable>
@@ -851,29 +856,48 @@ export default function BodyMeasurementsScreen() {
               </View>
 
               {REGIONS.map((region) => {
-                const sites = MEASUREMENT_SITES.filter(
-                  (s) => s.region === region
+                const locations = MEASUREMENT_LOCATIONS.filter(
+                  (loc) => loc.region === region
                 );
+                const hasDual = locations.some((loc) => loc.kind === 'dual');
                 return (
                   <View key={region} style={styles.formSection}>
-                    <Text style={styles.subCaption}>
-                      {region.toUpperCase()} ({editorLengthUnit})
-                    </Text>
-                    {sites.map((site) => {
-                      const guideOpen = inlineGuideKey === site.key;
+                    {hasDual ? (
+                      <View style={styles.regionHeaderRow}>
+                        <Text style={[styles.subCaption, styles.regionHeaderTitle]}>
+                          {region.toUpperCase()} ({editorLengthUnit})
+                        </Text>
+                        <View style={styles.dualInputPair}>
+                          <Text style={[styles.subCaption, styles.dualColHeader]}>
+                            RELAXED
+                          </Text>
+                          <Text style={[styles.subCaption, styles.dualColHeader]}>
+                            FLEXED
+                          </Text>
+                        </View>
+                      </View>
+                    ) : (
+                      <Text style={styles.subCaption}>
+                        {region.toUpperCase()} ({editorLengthUnit})
+                      </Text>
+                    )}
+                    {locations.map((loc) => {
+                      const guideKey =
+                        loc.kind === 'single' ? loc.siteKey : loc.relaxedKey;
+                      const guideOpen = inlineGuideKey === guideKey;
                       return (
-                        <View key={site.key} style={styles.siteFieldWrap}>
+                        <View key={loc.id} style={styles.siteFieldWrap}>
                           <View style={styles.siteFieldRow}>
                             <Pressable
                               accessibilityRole="button"
-                              accessibilityLabel={`Toggle visual guide for ${site.label}`}
+                              accessibilityLabel={`Toggle visual guide for ${loc.label}`}
                               onPress={() =>
-                                setInlineGuideKey(guideOpen ? null : site.key)
+                                setInlineGuideKey(guideOpen ? null : guideKey)
                               }
                               style={styles.siteLabelBtn}
                             >
                               <Text style={styles.siteFieldLabel}>
-                                {site.label}
+                                {loc.label}
                               </Text>
                               <HelpCircle
                                 size={15}
@@ -884,23 +908,57 @@ export default function BodyMeasurementsScreen() {
                                 }
                               />
                             </Pressable>
-                            <TextInput
-                              style={[ui.input, styles.siteInput]}
-                              value={siteDrafts[site.key] ?? ''}
-                              onChangeText={(text) =>
-                                setSiteDrafts((prev) => ({
-                                  ...prev,
-                                  [site.key]: text,
-                                }))
-                              }
-                              keyboardType="decimal-pad"
-                              placeholder={editorLengthUnit}
-                              placeholderTextColor={colors.inkMuted}
-                            />
+                            {loc.kind === 'single' ? (
+                              <TextInput
+                                accessibilityLabel={`${loc.label} (${editorLengthUnit})`}
+                                style={[ui.input, styles.siteInput]}
+                                value={siteDrafts[loc.siteKey] ?? ''}
+                                onChangeText={(text) =>
+                                  setSiteDrafts((prev) => ({
+                                    ...prev,
+                                    [loc.siteKey]: text,
+                                  }))
+                                }
+                                keyboardType="decimal-pad"
+                                placeholder={editorLengthUnit}
+                                placeholderTextColor={colors.inkMuted}
+                              />
+                            ) : (
+                              <View style={styles.dualInputPair}>
+                                <TextInput
+                                  accessibilityLabel={`${loc.label} relaxed (${editorLengthUnit})`}
+                                  style={[ui.input, styles.dualSiteInput]}
+                                  value={siteDrafts[loc.relaxedKey] ?? ''}
+                                  onChangeText={(text) =>
+                                    setSiteDrafts((prev) => ({
+                                      ...prev,
+                                      [loc.relaxedKey]: text,
+                                    }))
+                                  }
+                                  keyboardType="decimal-pad"
+                                  placeholder={editorLengthUnit}
+                                  placeholderTextColor={colors.inkMuted}
+                                />
+                                <TextInput
+                                  accessibilityLabel={`${loc.label} flexed (${editorLengthUnit})`}
+                                  style={[ui.input, styles.dualSiteInput]}
+                                  value={siteDrafts[loc.flexedKey] ?? ''}
+                                  onChangeText={(text) =>
+                                    setSiteDrafts((prev) => ({
+                                      ...prev,
+                                      [loc.flexedKey]: text,
+                                    }))
+                                  }
+                                  keyboardType="decimal-pad"
+                                  placeholder={editorLengthUnit}
+                                  placeholderTextColor={colors.inkMuted}
+                                />
+                              </View>
+                            )}
                           </View>
                           {guideOpen && (
                             <BodyMeasurementGuide
-                              selectedSiteKey={site.key}
+                              selectedSiteKey={guideKey}
                               compact
                             />
                           )}
@@ -1253,8 +1311,31 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: colors.inkPrimary,
   },
+  regionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  regionHeaderTitle: {
+    flex: 1,
+  },
+  dualInputPair: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  dualColHeader: {
+    width: 78,
+    textAlign: 'right',
+  },
   siteInput: {
     width: 108,
+    textAlign: 'right',
+  },
+  dualSiteInput: {
+    width: 78,
+    paddingHorizontal: spacing.sm,
     textAlign: 'right',
   },
   noteInput: {

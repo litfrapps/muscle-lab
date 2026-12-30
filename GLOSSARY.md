@@ -102,7 +102,7 @@ _Avoid_: Weekly sets, total sets
 The percentage of qualifying **Sets** in the selected period that target a **Muscle Group** as the **Primary Muscle**. Each set contributes once. Secondary work appears separately in the breakdown.
 
 **Body Measurement**:
-A dated anthropometric check-in storing optional bodyweight (canonical `kg`), body fat percentage, and up to 13 circumference tape sites (canonical `cm`, displayed in `cm` or `in`) with anatomical landmark guides, bilateral symmetry deltas, and over-time comparisons.
+A dated anthropometric check-in storing optional bodyweight (canonical `kg`), body fat percentage, and up to 21 circumference tape readings across 13 anatomical sites (relaxed and flexed for biceps, forearms, thighs, and calves; canonical `cm`, displayed in `cm` or `in`) with anatomical landmark guides, bilateral symmetry deltas, and over-time comparisons.
 
 ### Data Portability
 

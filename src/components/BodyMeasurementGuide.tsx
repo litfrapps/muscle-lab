@@ -3,7 +3,9 @@ import Svg, { Circle, G, Line, Path } from 'react-native-svg';
 import { anatomy } from '@/components/anatomy';
 import { svgPressProps } from '@/components/svgPressProps';
 import {
+  MEASUREMENT_LOCATIONS,
   MEASUREMENT_SITES,
+  type MeasurementLocationSpec,
   type MeasurementSiteKey,
   type MeasurementSiteSpec,
 } from '@/domain/measurements';
@@ -15,16 +17,39 @@ import {
   typography,
 } from '@/theme/tokens';
 
+const SITE_BY_KEY = new Map<MeasurementSiteKey, MeasurementSiteSpec>(
+  MEASUREMENT_SITES.map((site) => [site.key, site])
+);
+
+function getSite(key: MeasurementSiteKey): MeasurementSiteSpec {
+  return SITE_BY_KEY.get(key) ?? MEASUREMENT_SITES[0];
+}
+
+function locationForSiteKey(key: MeasurementSiteKey): MeasurementLocationSpec {
+  return (
+    MEASUREMENT_LOCATIONS.find((loc) =>
+      loc.kind === 'single'
+        ? loc.siteKey === key
+        : loc.relaxedKey === key || loc.flexedKey === key
+    ) ?? MEASUREMENT_LOCATIONS[0]
+  );
+}
+
+function primaryKeyOf(loc: MeasurementLocationSpec): MeasurementSiteKey {
+  return loc.kind === 'single' ? loc.siteKey : loc.relaxedKey;
+}
+
 function SiteSvgDiagram({
-  activeSite,
+  activeLocation,
   height,
   onSelectSite,
 }: {
-  activeSite: MeasurementSiteSpec;
+  activeLocation: MeasurementLocationSpec;
   height: number;
   onSelectSite?: (key: MeasurementSiteKey) => void;
 }) {
   const frontPaths = anatomy[0];
+  const activeSite = getSite(primaryKeyOf(activeLocation));
   const { x1, y1, x2, y2 } = activeSite.guide.line;
   const tickHalf = 14;
 
@@ -45,12 +70,12 @@ function SiteSvgDiagram({
           />
         ))}
 
-        {MEASUREMENT_SITES.map((site) => {
-          const isActive = site.key === activeSite.key;
-          const l = site.guide.line;
-          if (isActive) return null;
+        {MEASUREMENT_LOCATIONS.map((loc) => {
+          if (loc.id === activeLocation.id) return null;
+          const siteKey = primaryKeyOf(loc);
+          const l = getSite(siteKey).guide.line;
           return (
-            <G key={site.key}>
+            <G key={loc.id}>
               <Line
                 x1={l.x1}
                 y1={l.y1}
@@ -60,7 +85,7 @@ function SiteSvgDiagram({
                 strokeWidth={4}
                 strokeDasharray="10 10"
                 opacity={0.45}
-                {...svgPressProps(onSelectSite ? () => onSelectSite(site.key) : undefined)}
+                {...svgPressProps(onSelectSite ? () => onSelectSite(siteKey) : undefined)}
               />
             </G>
           );
@@ -118,9 +143,13 @@ export function BodyMeasurementGuide({
   onSelectSite?: (key: MeasurementSiteKey) => void;
   compact?: boolean;
 }) {
-  const site =
-    MEASUREMENT_SITES.find((s) => s.key === selectedSiteKey) ??
-    MEASUREMENT_SITES[0];
+  const location = locationForSiteKey(selectedSiteKey);
+  const singleSite =
+    location.kind === 'single' ? getSite(location.siteKey) : null;
+  const relaxedSite =
+    location.kind === 'dual' ? getSite(location.relaxedKey) : null;
+  const flexedSite =
+    location.kind === 'dual' ? getSite(location.flexedKey) : null;
 
   return (
     <View style={styles.container}>
@@ -130,14 +159,14 @@ export function BodyMeasurementGuide({
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.chipRow}
         >
-          {MEASUREMENT_SITES.map((item) => {
-            const active = item.key === site.key;
+          {MEASUREMENT_LOCATIONS.map((item) => {
+            const active = item.id === location.id;
             return (
               <Pressable
-                key={item.key}
+                key={item.id}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: active }}
-                onPress={() => onSelectSite(item.key)}
+                onPress={() => onSelectSite(primaryKeyOf(item))}
                 style={[styles.chip, active && styles.chipActive]}
               >
                 <Text style={[styles.chipText, active && styles.chipTextActive]}>
@@ -151,31 +180,72 @@ export function BodyMeasurementGuide({
 
       <View style={[styles.bodyLayout, compact && styles.bodyLayoutCompact]}>
         <SiteSvgDiagram
-          activeSite={site}
+          activeLocation={location}
           height={compact ? 170 : 230}
           onSelectSite={onSelectSite}
         />
 
         <View style={styles.protocol}>
           <View style={styles.protocolHeader}>
-            <Text style={styles.siteTitle}>{site.label}</Text>
-            <Text style={styles.regionTag}>{site.region.toUpperCase()}</Text>
+            <Text style={styles.siteTitle}>{location.label}</Text>
+            <Text style={styles.regionTag}>{location.region.toUpperCase()}</Text>
           </View>
 
-          <View style={styles.cueBlock}>
-            <Text style={styles.cueLabel}>LANDMARK</Text>
-            <Text style={styles.cueText}>{site.guide.landmark}</Text>
-          </View>
+          {singleSite ? (
+            <>
+              <View style={styles.cueBlock}>
+                <Text style={styles.cueLabel}>LANDMARK</Text>
+                <Text style={styles.cueText}>{singleSite.guide.landmark}</Text>
+              </View>
 
-          <View style={styles.cueBlock}>
-            <Text style={styles.cueLabel}>POSTURE</Text>
-            <Text style={styles.cueText}>{site.guide.posture}</Text>
-          </View>
+              <View style={styles.cueBlock}>
+                <Text style={styles.cueLabel}>POSTURE</Text>
+                <Text style={styles.cueText}>{singleSite.guide.posture}</Text>
+              </View>
 
-          <View style={styles.cueBlock}>
-            <Text style={styles.cueLabel}>TAPE STANDARD</Text>
-            <Text style={styles.cueText}>{site.guide.tapeCue}</Text>
-          </View>
+              <View style={styles.cueBlock}>
+                <Text style={styles.cueLabel}>TAPE STANDARD</Text>
+                <Text style={styles.cueText}>{singleSite.guide.tapeCue}</Text>
+              </View>
+            </>
+          ) : (
+            relaxedSite &&
+            flexedSite && (
+              <>
+                <View style={styles.cueBlock}>
+                  <Text style={styles.cueLabel}>RELAXED</Text>
+                  <Text style={styles.cueText}>
+                    {relaxedSite.guide.landmark} {relaxedSite.guide.posture}
+                  </Text>
+                </View>
+
+                <View style={styles.cueBlock}>
+                  <Text style={styles.cueLabel}>FLEXED</Text>
+                  <Text style={styles.cueText}>
+                    {flexedSite.guide.landmark} {flexedSite.guide.posture}
+                  </Text>
+                </View>
+
+                <View style={styles.cueBlock}>
+                  <Text style={styles.cueLabel}>TAPE STANDARD</Text>
+                  {relaxedSite.guide.tapeCue === flexedSite.guide.tapeCue ? (
+                    <Text style={styles.cueText}>
+                      {relaxedSite.guide.tapeCue}
+                    </Text>
+                  ) : (
+                    <>
+                      <Text style={styles.cueText}>
+                        Relaxed: {relaxedSite.guide.tapeCue}
+                      </Text>
+                      <Text style={styles.cueText}>
+                        Flexed: {flexedSite.guide.tapeCue}
+                      </Text>
+                    </>
+                  )}
+                </View>
+              </>
+            )
+          )}
         </View>
       </View>
 

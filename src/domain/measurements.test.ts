@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   bilateralSymmetry, compareBodyMeasurements, convertLength, defaultLengthUnit,
-  MEASUREMENT_SITE_KEYS, MEASUREMENT_SITES, measurementSeries, parseDateInput,
+  MEASUREMENT_LOCATIONS, MEASUREMENT_SITE_KEYS, MEASUREMENT_SITES, measurementSeries, parseDateInput,
   parseOptionalNumber, toCm, toKg, toLocalDateInput, validateBodyMeasurement,
   type BodyMeasurementEntry, type MeasurementSiteKey,
 } from './measurements.ts';
@@ -115,50 +115,86 @@ test('comparisons include all metrics, signed changes, and no deltas across gaps
   assert.equal(metric.find(r => r.key === 'waist')?.delta, 9);
 });
 
-test('bilateral differences use the pair mean, preserve side and distinguish missing from equal', () => {
+test('bilateral differences separate relaxed and flexed pairs, preserve side and distinguish missing from equal', () => {
   const entry = { ...empty, measurementsCm: {
+    bicepLeftRelaxed: 34,
     bicepLeft: 42, bicepRight: 38, forearmRight: 30,
-    thighLeft: 55, thighRight: 55, calfLeft: 35, calfRight: 36,
+    thighLeft: 55, thighRight: 55, thighLeftFlexed: 58, thighRightFlexed: 57,
+    calfLeft: 35, calfRight: 36,
   } };
   const pairs = bilateralSymmetry(entry, 'cm');
-  assert.deepEqual(pairs.map(p => p.dominant), ['L', null, 'Even', 'R']);
-  assert.deepEqual(pairs.map(p => p.diff), [4, null, 0, 1]);
-  assert.deepEqual(pairs.map(p => p.diffPercent), [10, null, 0, 2.8]);
-  assert.equal(pairs[1].left, null);
-  assert.equal(pairs[1].right, 30);
+  assert.deepEqual(
+    pairs.map(p => p.pairLabel),
+    [
+      'Bicep (relaxed)', 'Bicep (flexed)',
+      'Forearm (relaxed)', 'Forearm (flexed)',
+      'Thigh (relaxed)', 'Thigh (flexed)',
+      'Calf (relaxed)', 'Calf (flexed)',
+    ]
+  );
+  assert.deepEqual(pairs.map(p => p.dominant), [null, 'L', null, null, 'Even', 'L', 'R', null]);
+  assert.deepEqual(pairs.map(p => p.diff), [null, 4, null, null, 0, 1, 1, null]);
+  assert.deepEqual(pairs.map(p => p.diffPercent), [null, 10, null, null, 0, 1.7, 2.8, null]);
+  // Relaxed left bicep never cross-compares against flexed right bicep.
+  assert.equal(pairs[0].left, 34);
+  assert.equal(pairs[0].right, null);
+  assert.equal(pairs[2].left, null);
+  assert.equal(pairs[2].right, 30);
   const inches = bilateralSymmetry(entry, 'in');
-  assert.deepEqual(inches[0], {
-    pairLabel: 'Bicep', left: 16.5, right: 15, dominant: 'L', diff: 1.6, diffPercent: 10,
+  assert.deepEqual(inches[1], {
+    pairLabel: 'Bicep (flexed)', left: 16.5, right: 15, dominant: 'L', diff: 1.6, diffPercent: 10,
   });
   assert.ok(bilateralSymmetry(empty, 'cm').every(p => p.dominant === null && p.diff === null));
 });
 
-test('all 13 front guides align with the anatomy and bilateral links are reciprocal', () => {
+test('all 21 front guides align with the anatomy, bilateral links are reciprocal, and 13 locations partition every site', () => {
   const lines: Record<MeasurementSiteKey, number[]> = {
     neck: [322, 402, 268], shoulders: [196, 528, 342], chest: [258, 466, 390],
     waist: [268, 456, 542], hips: [260, 464, 658],
+    bicepLeftRelaxed: [500, 552, 448], bicepRightRelaxed: [172, 224, 448],
     bicepLeft: [500, 552, 448], bicepRight: [172, 224, 448],
     forearmLeft: [542, 590, 575], forearmRight: [134, 182, 575],
+    forearmLeftFlexed: [542, 590, 575], forearmRightFlexed: [134, 182, 575],
     thighLeft: [398, 484, 775], thighRight: [240, 326, 775],
+    thighLeftFlexed: [398, 484, 775], thighRightFlexed: [240, 326, 775],
     calfLeft: [404, 478, 1085], calfRight: [246, 320, 1085],
+    calfLeftFlexed: [404, 478, 1085], calfRightFlexed: [246, 320, 1085],
   };
   assert.deepEqual(MEASUREMENT_SITE_KEYS, Object.keys(lines));
   assert.deepEqual(MEASUREMENT_SITES.map(site => site.key), MEASUREMENT_SITE_KEYS);
-  for (const { key, label, shortLabel, guide, bilateralPair } of MEASUREMENT_SITES) {
+  for (const { key, label, shortLabel, state, guide, bilateralPair } of MEASUREMENT_SITES) {
     const [x1, x2, y] = lines[key];
     assert.equal(guide.view, 'front');
     assert.deepEqual(guide.line, { x1, x2, y1: y, y2: y });
     assert.ok([label, shortLabel, guide.landmark, guide.posture, guide.tapeCue].every(s => s.trim()));
     if (!/Left|Right/.test(key)) {
       assert.equal(bilateralPair, undefined);
+      assert.equal(state, undefined);
       continue;
     }
+    assert.ok(state === 'relaxed' || state === 'flexed');
     assert.ok(bilateralPair);
-    assert.equal(bilateralPair.side, key.endsWith('Left') ? 'L' : 'R');
+    assert.equal(bilateralPair.side, key.includes('Left') ? 'L' : 'R');
     const other = MEASUREMENT_SITES.find(s => s.key === bilateralPair.counterpart)!;
     assert.equal(other.bilateralPair?.counterpart, key);
     assert.equal(other.bilateralPair?.pairLabel, bilateralPair.pairLabel);
+    assert.equal(other.state, state);
     assert.notEqual(other.bilateralPair?.side, bilateralPair.side);
+  }
+  assert.equal(MEASUREMENT_LOCATIONS.length, 13);
+  const coveredKeys = MEASUREMENT_LOCATIONS.flatMap((loc) =>
+    loc.kind === 'single' ? [loc.siteKey] : [loc.relaxedKey, loc.flexedKey]
+  );
+  assert.equal(coveredKeys.length, MEASUREMENT_SITE_KEYS.length);
+  assert.equal(new Set(coveredKeys).size, MEASUREMENT_SITE_KEYS.length);
+  for (const loc of MEASUREMENT_LOCATIONS) {
+    if (loc.kind === 'dual') {
+      const relaxed = MEASUREMENT_SITES.find(s => s.key === loc.relaxedKey)!;
+      const flexed = MEASUREMENT_SITES.find(s => s.key === loc.flexedKey)!;
+      assert.equal(relaxed.state, 'relaxed');
+      assert.equal(flexed.state, 'flexed');
+      assert.deepEqual(relaxed.guide.line, flexed.guide.line);
+    }
   }
 });
 
