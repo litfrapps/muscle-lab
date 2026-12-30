@@ -38,31 +38,80 @@ export function coverageSessions(history: Session[], period: CoveragePeriod, now
   );
 }
 
-export function weeklyStats(week: Session[]) {
-  const days = new Set<string>();
+export interface WeeklyExerciseVolume {
+  exerciseName: string;
+  workingSets: number;
+  volume: number;
+}
+
+export interface WeeklySessionVolume {
+  session: Session;
+  workingSets: number;
+  volume: number;
+  exercises: WeeklyExerciseVolume[];
+}
+
+export function weeklyStats(week: Session[], unit: WeightUnit = 'kg') {
   const byExercise = new Map<string, number>();
+  const sessions: WeeklySessionVolume[] = [];
   let workingSets = 0;
+  let totalVolume = 0;
   let totalDurationSeconds = 0;
   let timedSessions = 0;
   for (const session of week) {
-    days.add(new Date(session.startedAt).toDateString());
     if (session.durationSeconds !== null) {
       timedSessions += 1;
       if (session.durationSeconds > 0) {
         totalDurationSeconds += session.durationSeconds;
       }
     }
-    for (const { exerciseName, sets } of session.entries) {
-      const count = sets.filter(qualifies).length;
-      if (!count) continue;
+    let sessionWorkingSets = 0;
+    let sessionRawVolume = 0;
+    const sessionExercises = new Map<
+      string,
+      { workingSets: number; rawVolume: number }
+    >();
+    for (const entry of session.entries) {
+      const qualifying = entry.sets.filter(qualifies);
+      if (!qualifying.length) continue;
+      const count = qualifying.length;
+      const rawLoad = convertWeightExact(
+        qualifying.reduce((sum, s) => sum + s.weight * s.reps, 0),
+        entry.unit,
+        unit
+      );
       workingSets += count;
-      byExercise.set(exerciseName, (byExercise.get(exerciseName) ?? 0) + count);
+      sessionWorkingSets += count;
+      sessionRawVolume += rawLoad;
+      totalVolume += rawLoad;
+      byExercise.set(
+        entry.exerciseName,
+        (byExercise.get(entry.exerciseName) ?? 0) + count
+      );
+      const existing = sessionExercises.get(entry.exerciseName) ?? {
+        workingSets: 0,
+        rawVolume: 0,
+      };
+      existing.workingSets += count;
+      existing.rawVolume += rawLoad;
+      sessionExercises.set(entry.exerciseName, existing);
     }
+    sessions.push({
+      session,
+      workingSets: sessionWorkingSets,
+      volume: roundVolume(sessionRawVolume),
+      exercises: Array.from(sessionExercises, ([exerciseName, data]) => ({
+        exerciseName,
+        workingSets: data.workingSets,
+        volume: roundVolume(data.rawVolume),
+      })),
+    });
   }
   return {
-    days: days.size,
     workingSets,
+    totalVolume: roundVolume(totalVolume),
     byExercise,
+    sessions,
     totalDurationSeconds,
     timedSessions,
   };

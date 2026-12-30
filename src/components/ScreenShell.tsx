@@ -9,7 +9,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Polygon } from 'react-native-svg';
-import { useRepository } from '@/data/RepositoryProvider';
+import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { MOTION_EASING } from '@/theme/motion';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
 
@@ -28,12 +28,12 @@ export function ScreenShell({
   headerRight,
   children,
 }: ScreenShellProps) {
-  const { isSimulated } = useRepository();
+  const { hasTopBanner } = useActiveSession();
   const showHeader = Boolean(title || subtitle || headerLeft || headerRight);
   return (
     <SafeAreaView
       style={styles.safeArea}
-      edges={showHeader && !isSimulated ? ['top'] : []}
+      edges={showHeader && !hasTopBanner ? ['top'] : []}
     >
       <ScrollView
         style={styles.scroll}
@@ -49,12 +49,14 @@ export function ScreenShell({
             {headerLeft ? (
               <View style={styles.headerLeft}>{headerLeft}</View>
             ) : null}
-            <View style={styles.headerText}>
-              {title ? <Text style={styles.title}>{title}</Text> : null}
-              {subtitle ? (
-                <Text style={styles.subtitle}>{subtitle}</Text>
-              ) : null}
-            </View>
+            {title || subtitle ? (
+              <View style={styles.headerText}>
+                {title ? <Text style={styles.title}>{title}</Text> : null}
+                {subtitle ? (
+                  <Text style={styles.subtitle}>{subtitle}</Text>
+                ) : null}
+              </View>
+            ) : null}
             {headerRight ? (
               <View style={styles.headerRight}>{headerRight}</View>
             ) : null}
@@ -174,7 +176,7 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: spacing.screen,
-    paddingTop: spacing.card,
+    paddingTop: spacing.sm,
     paddingBottom: spacing.bottomSafe,
     gap: spacing.card,
     maxWidth: 720,
@@ -182,7 +184,7 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
   },
   contentCompactTop: {
-    paddingTop: spacing.md,
+    paddingTop: spacing.sm,
     gap: spacing.md,
   },
   header: {
@@ -190,10 +192,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.md,
+    marginBottom: -spacing.xs,
   },
   headerText: {
     flex: 1,
-    gap: spacing.xs,
+    gap: 2,
   },
   headerLeft: {
     flexShrink: 0,
@@ -203,6 +206,9 @@ const styles = StyleSheet.create({
   },
   title: {
     ...typography.displayHero,
+    fontSize: 26,
+    lineHeight: 28,
+    includeFontPadding: false,
     color: colors.inkPrimary,
   },
   subtitle: {

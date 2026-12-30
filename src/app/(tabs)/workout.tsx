@@ -36,11 +36,12 @@ const SUMMARY_EXIT = FadeOut.duration(160);
 
 export default function WorkoutScreen() {
   const reduced = useReducedMotion();
-  const { repository, ready, isSimulated } = useRepository();
+  const { repository, ready } = useRepository();
   const {
     activeSession,
     sessionRevision,
     lastCompletedSession,
+    hasTopBanner,
     startEmptySession,
     dismissLastCompleted,
   } = useActiveSession();
@@ -125,7 +126,7 @@ export default function WorkoutScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={isSimulated ? [] : ['top']}>
+    <SafeAreaView style={styles.safeArea} edges={hasTopBanner ? [] : ['top']}>
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.content}
@@ -242,7 +243,7 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: spacing.screen,
-    paddingTop: spacing.card,
+    paddingTop: spacing.sm,
     paddingBottom: spacing.bottomSafe,
     gap: spacing.card,
     maxWidth: 720,
@@ -250,10 +251,14 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
   },
   idleHeader: {
-    gap: spacing.xs,
+    gap: 2,
+    marginBottom: -spacing.xs,
   },
   displayTitle: {
     ...typography.displayHero,
+    fontSize: 26,
+    lineHeight: 28,
+    includeFontPadding: false,
     color: colors.inkPrimary,
   },
   subtitle: {

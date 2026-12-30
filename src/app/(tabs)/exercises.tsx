@@ -44,8 +44,8 @@ import {
 import { triggerWarningHaptic } from '@/utils/haptics';
 
 export default function ExercisesScreen() {
-  const { repository, ready, isSimulated } = useRepository();
-  const { settings } = useActiveSession();
+  const { repository, ready } = useRepository();
+  const { settings, hasTopBanner } = useActiveSession();
 
   const [customExercises, setCustomExercises] = useState<Exercise[]>([]);
   const [deletedBuiltinIds, setDeletedBuiltinIds] = useState<string[]>([]);
@@ -341,7 +341,7 @@ export default function ExercisesScreen() {
   );
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={isSimulated ? [] : ['top']}>
+    <SafeAreaView style={styles.safeArea} edges={hasTopBanner ? [] : ['top']}>
       <View style={styles.container}>
         <View style={styles.header}>
           <View style={styles.headerText}>
@@ -662,7 +662,7 @@ const styles = StyleSheet.create({
     width: '100%',
     alignSelf: 'center',
     paddingHorizontal: spacing.screen,
-    paddingTop: spacing.card,
+    paddingTop: spacing.sm,
     gap: spacing.md,
   },
   header: {
@@ -673,10 +673,13 @@ const styles = StyleSheet.create({
   },
   headerText: {
     flex: 1,
-    gap: spacing.xs,
+    gap: 2,
   },
   title: {
     ...typography.displayHero,
+    fontSize: 26,
+    lineHeight: 28,
+    includeFontPadding: false,
     color: colors.inkPrimary,
   },
   subtitle: {

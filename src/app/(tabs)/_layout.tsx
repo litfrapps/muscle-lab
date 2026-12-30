@@ -116,7 +116,7 @@ function CustomTabBar({
               }}
               style={styles.tabItem}
             >
-              <Icon color={tint} size={22} strokeWidth={2} />
+              <Icon color={tint} size={19} strokeWidth={2} />
               <Text style={[styles.tabLabel, { color: tint }]}>{label}</Text>
             </PressScale>
           );
@@ -129,7 +129,7 @@ function CustomTabBar({
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const bottomPadding = Math.max(insets.bottom, spacing.sm);
+  const bottomPadding = Math.max(insets.bottom, 2);
 
   return (
     <Tabs
@@ -167,11 +167,12 @@ const styles = StyleSheet.create({
   },
   tabItem: {
     flex: 1,
-    minHeight: touchTargets.primaryCta,
+    minHeight: touchTargets.minimum,
     paddingTop: spacing.xs,
+    paddingBottom: 2,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 2,
+    gap: 1,
   },
   activeIndicator: {
     position: 'absolute',
@@ -182,5 +183,7 @@ const styles = StyleSheet.create({
   },
   tabLabel: {
     ...typography.micro,
+    fontSize: 10,
+    lineHeight: 13,
   },
 });

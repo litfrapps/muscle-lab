@@ -35,16 +35,53 @@ test('Local Monday inclusive through Sunday 23:59:59.999, including secondary cr
   }));
   const week = weekSessions(history, new Date(2026, 11, 20, 21));
   assert.deepEqual(week, history.slice(1, 3));
-  const stats = weeklyStats([
-    { ...week[0], durationSeconds: 2700 },
-    { ...week[1], durationSeconds: null },
-    { ...week[0], durationSeconds: 1800 },
-  ]);
-  assert.equal(stats.days, 2);
+  const stats = weeklyStats(
+    [
+      { ...week[0], durationSeconds: 2700 },
+      { ...week[1], durationSeconds: null },
+      { ...week[0], durationSeconds: 1800 },
+    ],
+    'kg'
+  );
   assert.equal(stats.workingSets, 9);
+  assert.equal(stats.totalVolume, 5670);
   assert.equal(stats.byExercise.get(ex.name), 9);
   assert.equal(stats.totalDurationSeconds, 4500);
   assert.equal(stats.timedSessions, 2);
+  assert.equal(stats.sessions.length, 3);
+  assert.equal(stats.sessions[0].volume, 1890);
+  assert.deepEqual(stats.sessions[0].exercises, [
+    { exerciseName: ex.name, workingSets: 3, volume: 1890 },
+  ]);
+  const imperialStats = weeklyStats(
+    [
+      {
+        ...week[0],
+        entries: [
+          ...week[0].entries,
+          {
+            ...week[0].entries[0],
+            id: 'entry-lbs',
+            unit: 'lbs',
+            sets: [
+              {
+                ...week[0].entries[0].sets[3],
+                id: 'set-lbs',
+                weight: 100,
+                reps: 10,
+                completed: true,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    'kg'
+  );
+  assert.equal(imperialStats.totalVolume, 2343.59);
+  assert.deepEqual(imperialStats.sessions[0].exercises, [
+    { exerciseName: ex.name, workingSets: 4, volume: 2343.59 },
+  ]);
   const untimed = weeklyStats([{ ...week[0], durationSeconds: null }]);
   assert.equal(untimed.timedSessions, 0);
   assert.equal(untimed.totalDurationSeconds, 0);

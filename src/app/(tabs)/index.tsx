@@ -35,6 +35,7 @@ import { SessionDetail } from '@/components/SessionDetail';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { useRepository } from '@/data/RepositoryProvider';
 import { useCatalog } from '@/data/useCatalog';
+import { sessionVolume } from '@/domain/analytics';
 import { convertWeight } from '@/domain/progression';
 import type { Routine } from '@/domain/routines';
 import {
@@ -43,12 +44,18 @@ import {
   sessionDisplayTitle,
   summarizeCompletedSession,
 } from '@/domain/sessions';
-import { MUSCLE_GROUPS, type Exercise, type Session } from '@/domain/types';
+import {
+  MUSCLE_GROUPS,
+  type Exercise,
+  type Session,
+  type WeightUnit,
+} from '@/domain/types';
 import {
   weekSessions,
   weeklyStats,
   effectiveVolume,
   recentPRs,
+  roundVolume,
 } from '@/domain/volume';
 import {
   colors,
@@ -62,6 +69,20 @@ import { triggerLightHaptic, triggerWarningHaptic } from '@/utils/haptics';
 
 const logoMark = require('../../../assets/muscle_lab_logo_transparent.png');
 const RECENT_SESSIONS_LIMIT = 3;
+
+function formatVolume(value: number, unit: WeightUnit): string {
+  return `${value.toLocaleString(undefined, { maximumFractionDigits: 1 })} ${unit}`;
+}
+
+function formatWeeklyVolumeTile(value: number, unit: WeightUnit): string {
+  if (value >= 100000) {
+    return `${(value / 1000).toFixed(1).replace(/\.0$/, '')}k ${unit}`;
+  }
+  if (value >= 1000) {
+    return `${Math.round(value).toLocaleString()} ${unit}`;
+  }
+  return formatVolume(value, unit);
+}
 
 function formatShortMonthDay(iso: string): string {
   const date = new Date(iso);
@@ -93,7 +114,14 @@ function WeeklyStat({
         style={({ pressed }) => [styles.tile, pressed && styles.tilePressed]}
       >
         <View style={ui.line}>
-          <Text style={styles.metricValue}>{value}</Text>
+          <Text
+            style={styles.metricValue}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.75}
+          >
+            {value}
+          </Text>
           <ChevronRight size={16} color={colors.crimsonPrimary} />
         </View>
         <Text style={ui.meta}>{label}</Text>
@@ -191,15 +219,18 @@ function QuickActionRow({
 function WorkoutSummary({
   session,
   catalog,
+  unit,
   divided = true,
   onPress,
 }: {
   session: Session;
   catalog: ReadonlyMap<string, Exercise>;
+  unit: WeightUnit;
   divided?: boolean;
   onPress?: () => void;
 }) {
   const { completedSets } = summarizeCompletedSession(session);
+  const volume = roundVolume(sessionVolume(session.entries, unit).tonnage);
   const title = sessionDisplayTitle(session, catalog);
   const dateLabel = new Date(session.startedAt).toLocaleDateString(undefined, {
     weekday: 'short',
@@ -208,6 +239,7 @@ function WorkoutSummary({
     year: 'numeric',
   });
   const setCountLabel = `${completedSets} ${completedSets === 1 ? 'set' : 'sets'}`;
+  const volumeLabel = volume > 0 ? formatVolume(volume, unit) : null;
   const duration =
     session.durationSeconds === null
       ? null
@@ -226,14 +258,19 @@ function WorkoutSummary({
       </View>
       <View style={ui.line}>
         <Text style={ui.meta}>{dateLabel}</Text>
-        {duration && (
-          <View
-            style={styles.duration}
-            accessible
-            accessibilityLabel={`Duration, ${duration}`}
-          >
-            <Timer size={14} color={colors.crimsonPrimary} />
-            <Text style={ui.meta}>{duration}</Text>
+        {(volumeLabel || duration) && (
+          <View style={styles.sessionMetaRight}>
+            {volumeLabel && <Text style={ui.meta}>{volumeLabel}</Text>}
+            {duration && (
+              <View
+                style={styles.duration}
+                accessible
+                accessibilityLabel={`Duration, ${duration}`}
+              >
+                <Timer size={14} color={colors.crimsonPrimary} />
+                <Text style={ui.meta}>{duration}</Text>
+              </View>
+            )}
           </View>
         )}
       </View>
@@ -244,7 +281,7 @@ function WorkoutSummary({
     return (
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Open ${title}, ${dateLabel}, ${setCountLabel}`}
+        accessibilityLabel={`Open ${title}, ${dateLabel}, ${setCountLabel}${volumeLabel ? `, ${volumeLabel}` : ''}`}
         onPress={onPress}
         style={({ pressed }) => [
           styles.summary,
@@ -337,12 +374,23 @@ export default function HomeScreen() {
     }, [loadRoutines])
   );
 
+  const unit = settings.preferredUnit;
   const week = useMemo(
     () => weekSessions(completedSessions, now),
     [completedSessions, now]
   );
-  const { days, workingSets, byExercise, totalDurationSeconds, timedSessions } =
-    useMemo(() => weeklyStats(week), [week]);
+  const {
+    workingSets,
+    totalVolume,
+    byExercise,
+    sessions: weeklySessions,
+    totalDurationSeconds,
+    timedSessions,
+  } = useMemo(() => weeklyStats(week, unit), [week, unit]);
+  const weeklyVolumeValue = formatWeeklyVolumeTile(totalVolume, unit);
+  const weeklyVolumeHeading = week.length
+    ? `${formatVolume(totalVolume, unit)} across ${week.length} ${week.length === 1 ? 'session' : 'sessions'}`
+    : `${formatVolume(0, unit)} this week`;
   const timeTrainedValue =
     week.length > 0 && timedSessions === 0
       ? '—'
@@ -509,14 +557,20 @@ export default function HomeScreen() {
 
   return (
     <ScreenShell
-      title="MUSCLE LAB"
       headerLeft={
-        <Image
-          source={logoMark}
-          style={styles.brandMark}
-          resizeMode="contain"
-          accessibilityIgnoresInvertColors
-        />
+        <View style={styles.brandLockup}>
+          <View style={styles.brandMarkFrame}>
+            <Image
+              source={logoMark}
+              style={styles.brandMark}
+              resizeMode="contain"
+              accessibilityIgnoresInvertColors
+            />
+          </View>
+          <Text accessibilityRole="header" style={styles.brandTitle}>
+            MUSCLE LAB
+          </Text>
+        </View>
       }
       headerRight={
         <PressScale
@@ -524,12 +578,18 @@ export default function HomeScreen() {
           accessibilityRole="button"
           accessibilityLabel="Open menu and settings"
           onPress={() => router.push('/settings')}
-          style={({ pressed }) => [
-            styles.iconButton,
-            pressed && styles.iconButtonPressed,
-          ]}
+          style={styles.iconButtonTouch}
         >
-          <Menu color={colors.inkPrimary} size={20} strokeWidth={2} />
+          {({ pressed }) => (
+            <View
+              style={[
+                styles.iconButton,
+                pressed && styles.iconButtonPressed,
+              ]}
+            >
+              <Menu color={colors.inkPrimary} size={18} strokeWidth={2} />
+            </View>
+          )}
         </PressScale>
       }
     >
@@ -571,20 +631,70 @@ export default function HomeScreen() {
       <SectionRail title="This week · Mon–Sun" />
       <View style={styles.statGrid}>
         <View style={styles.statRow}>
-          <WeeklyStat label="Training days" value={days + ' / 7'}>
-            <Text style={ui.label}>
-              {week.length} {week.length === 1 ? 'workout' : 'workouts'} this
-              week
-            </Text>
-            {week.length ? (
-              week.map((s) => (
-                <WorkoutSummary key={s.id} session={s} catalog={catalog} />
-              ))
+          <WeeklyStat label="Weekly volume" value={weeklyVolumeValue}>
+            <Text style={ui.label}>{weeklyVolumeHeading}</Text>
+            {weeklySessions.length ? (
+              weeklySessions.map((item) => {
+                const title = sessionDisplayTitle(item.session, catalog);
+                const dateLabel = new Date(
+                  item.session.startedAt
+                ).toLocaleDateString(undefined, {
+                  weekday: 'short',
+                  month: 'short',
+                  day: 'numeric',
+                });
+                return (
+                  <View
+                    key={item.session.id}
+                    style={styles.volumeSessionBlock}
+                  >
+                    <View style={[ui.line, styles.sessionHeading]}>
+                      <View style={styles.breakdownName}>
+                        <Text style={ui.label} numberOfLines={2}>
+                          {title}
+                        </Text>
+                        <Text style={ui.meta}>{dateLabel}</Text>
+                      </View>
+                      <Text style={ui.label}>
+                        {formatVolume(item.volume, unit)}
+                      </Text>
+                    </View>
+                    {item.exercises.length ? (
+                      <View style={styles.volumeExerciseList}>
+                        {item.exercises.map((ex) => (
+                          <View
+                            key={ex.exerciseName}
+                            style={[ui.line, styles.volumeExerciseRow]}
+                          >
+                            <Text
+                              style={[ui.meta, styles.volumeExerciseName]}
+                              numberOfLines={2}
+                            >
+                              {ex.exerciseName}
+                            </Text>
+                            <Text style={ui.meta}>
+                              {ex.volume > 0
+                                ? `${ex.workingSets} ${ex.workingSets === 1 ? 'set' : 'sets'} · ${formatVolume(ex.volume, unit)}`
+                                : `${ex.workingSets} ${ex.workingSets === 1 ? 'set' : 'sets'}`}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    ) : (
+                      <Text style={ui.meta}>Warmup sets only</Text>
+                    )}
+                  </View>
+                );
+              })
             ) : (
               <Text style={ui.meta}>
                 No workouts logged Monday through Sunday yet.
               </Text>
             )}
+            <Text style={ui.meta}>
+              Weight × reps across working, failure, and drop sets. Excludes
+              warmups.
+            </Text>
           </WeeklyStat>
           <WeeklyStat
             label="Muscle coverage"
@@ -729,6 +839,7 @@ export default function HomeScreen() {
                 key={s.id}
                 session={s}
                 catalog={catalog}
+                unit={unit}
                 divided={i > 0}
                 onPress={() => setSelectedSessionId(s.id)}
               />
@@ -865,14 +976,45 @@ export default function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
-  brandMark: {
-    width: 36,
-    height: 36,
+  brandLockup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
   },
-  iconButton: {
+  // Crops transparent adaptive-icon padding in logoMark so the red M (~17.3px) matches brandTitle's 25px cap height (~17.5px).
+  brandMarkFrame: {
+    width: 32,
+    height: 18,
+    overflow: 'hidden',
+    position: 'relative',
+    marginTop: 1,
+  },
+  brandMark: {
+    position: 'absolute',
+    width: 52,
+    height: 52,
+    left: -10,
+    top: -17,
+  },
+  brandTitle: {
+    fontFamily: fonts.displayBold,
+    fontSize: 25,
+    lineHeight: 25,
+    letterSpacing: 0.5,
+    includeFontPadding: false,
+    color: colors.inkPrimary,
+  },
+  iconButtonTouch: {
     width: touchTargets.minimum,
     height: touchTargets.minimum,
-    borderRadius: radii.control,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: -4,
+  },
+  iconButton: {
+    width: 36,
+    height: 36,
+    borderRadius: radii.input,
     backgroundColor: colors.surfaceCard,
     borderWidth: 1,
     borderColor: colors.borderSubtle,
@@ -1030,6 +1172,29 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 2,
   },
+  volumeSessionBlock: {
+    paddingTop: spacing.md,
+    borderTopWidth: 1,
+    borderColor: colors.borderSubtle,
+    gap: spacing.sm,
+  },
+  volumeExerciseList: {
+    backgroundColor: colors.surfaceRecessed,
+    borderRadius: radii.input,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    gap: spacing.xs + 2,
+  },
+  volumeExerciseRow: {
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+  },
+  volumeExerciseName: {
+    flex: 1,
+    color: colors.inkPrimary,
+  },
   divider: {
     paddingTop: spacing.md,
     borderTopWidth: 1,
@@ -1058,10 +1223,15 @@ const styles = StyleSheet.create({
   sessionTitle: {
     flex: 1,
   },
-  duration: {
+  sessionMetaRight: {
     flexDirection: 'row',
     alignItems: 'center',
     marginLeft: 'auto',
+    gap: spacing.sm,
+  },
+  duration: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: spacing.xs,
   },
   viewAllRow: {
