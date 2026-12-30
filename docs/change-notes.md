@@ -1,5 +1,13 @@
 # Muscle Lab change notes
 
+## 2026-12-31 — Ignore local promo video folders in Git, ESLint, and TypeScript
+
+**User request.** Ignore all local promo folders so they stay untracked and excluded from checks.
+
+**Implemented.** Updated `.gitignore` to ignore `/promo/`, `/fusion-promo/`, `/fusion-promo-2d/`, and `/lift-film/` in full (replacing the narrower `out/` and `assets/` rules), and added the same folders to `eslint.config.js` and `tsconfig.json`.
+
+**Verified.** `git status -sb` shows a clean working tree, and `npm run type-check`, `npm run lint`, and `npm test` passed.
+
 ## 2026-12-31 — Bump app version to v1.8.2 and add user-friendly update log
 
 **User request.** Update Muscle Lab's version label from `1.0.0` to `1.8.2` to reflect the real milestones built since the initial core logger, and create a user-friendly update log in the repo covering all new features and updates without technical or minor bug-fix details.

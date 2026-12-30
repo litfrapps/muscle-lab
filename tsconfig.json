@@ -19,6 +19,9 @@
     "expo-env.d.ts"
   ],
   "exclude": [
-    "promo"
+    "promo",
+    "fusion-promo",
+    "fusion-promo-2d",
+    "lift-film"
   ]
 }
