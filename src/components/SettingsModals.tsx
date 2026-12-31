@@ -1,6 +1,5 @@
 import {
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -26,8 +25,6 @@ import {
   touchTargets,
   typography,
 } from '@/theme/tokens';
-
-const IS_ANDROID = Platform.OS === 'android';
 
 export function formatShortDate(iso: string, includeTime = false): string {
   const d = new Date(iso);
@@ -252,12 +249,8 @@ export function RestoreBackupModal({
               <Download color={colors.inkPrimary} size={15} strokeWidth={2} />
               <Text style={styles.backupFirstLabel}>
                 {preRestoreExported
-                  ? IS_ANDROID
-                    ? 'Share sheet opened · Tap to retry'
-                    : 'Current backup downloaded'
-                  : IS_ANDROID
-                    ? 'Share current backup first'
-                    : 'Export current data first'}
+                  ? 'Current backup downloaded'
+                  : 'Export current data first'}
               </Text>
             </Pressable>
           </ScrollView>

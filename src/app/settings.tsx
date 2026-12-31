@@ -15,6 +15,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  ToastAndroid,
   View,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -97,7 +98,13 @@ import {
   downloadAndInstallUpdate,
   getInstalledVersion,
 } from '@/utils/appUpdate';
-import { exportNativeBackup, pickText, saveText } from '@/utils/files';
+import {
+  exportNativeBackup,
+  formatSaveSuccessMessage,
+  pickText,
+  saveText,
+  type SaveTextResult,
+} from '@/utils/files';
 import {
   triggerLightHaptic,
   triggerWarningHaptic,
@@ -540,10 +547,20 @@ export default function SettingsScreen() {
     update({ defaultRestSeconds: clamped });
   }
 
+  function notifyExportSaved(result: SaveTextResult) {
+    if (!result.saved) return;
+    const msg = formatSaveSuccessMessage(result);
+    report(msg);
+    if (IS_ANDROID) {
+      ToastAndroid.show(msg, ToastAndroid.SHORT);
+    }
+  }
+
   async function exportNativeBackupSnapshot() {
-    const next = await exportNativeBackup(repository);
-    if (!next) return false;
-    updateLocalSettings(next);
+    const exported = await exportNativeBackup(repository);
+    if (!exported) return false;
+    updateLocalSettings(exported.settings);
+    notifyExportSaved(exported.result);
     return true;
   }
 
@@ -974,7 +991,7 @@ export default function SettingsScreen() {
             isSimulated
               ? 'Unavailable while exploring simulated data'
               : settings.lastBackupAt
-                ? `${IS_ANDROID ? 'Last shared' : 'Last exported'} ${formatShortDate(settings.lastBackupAt)}`
+                ? `Last exported ${formatShortDate(settings.lastBackupAt)}`
                 : 'Not exported yet · Full JSON snapshot'
           }
           disabled={busy || isSimulated}
@@ -997,7 +1014,11 @@ export default function SettingsScreen() {
           }
           disabled={busy || isSimulated}
           onPress={() =>
-            void run(() => saveText(csvExport(completedSessions), 'csv'))
+            void run(async () => {
+              notifyExportSaved(
+                await saveText(csvExport(completedSessions), 'csv')
+              );
+            })
           }
         />
 
@@ -1013,17 +1034,19 @@ export default function SettingsScreen() {
           }
           disabled={busy || isSimulated}
           onPress={() =>
-            void run(() =>
-              saveText(
-                measurementsCsvExport(
-                  bodyMeasurements,
-                  settings.preferredUnit,
-                  settings.measurementUnit
-                ),
-                'csv',
-                'muscle-lab-measurements'
-              )
-            )
+            void run(async () => {
+              notifyExportSaved(
+                await saveText(
+                  measurementsCsvExport(
+                    bodyMeasurements,
+                    settings.preferredUnit,
+                    settings.measurementUnit
+                  ),
+                  'csv',
+                  'muscle-lab-measurements'
+                )
+              );
+            })
           }
         />
 

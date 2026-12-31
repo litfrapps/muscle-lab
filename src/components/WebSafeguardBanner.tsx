@@ -251,9 +251,9 @@ export function WebSafeguardBanner() {
     setExporting(true);
     setExportError(null);
     try {
-      const next = await exportNativeBackup(repository);
-      if (next) {
-        updateLocalSettings(next);
+      const exported = await exportNativeBackup(repository);
+      if (exported) {
+        updateLocalSettings(exported.settings);
       }
     } catch (err) {
       setExportError(
