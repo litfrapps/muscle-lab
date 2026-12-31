@@ -1,5 +1,83 @@
 # Muscle Lab change notes
 
+## 2026-12-31 — Unaudited-block Ponytail + Codex audit fixes (backup confirmation, hold-to-confirm, PR perf, and recap consistency)
+
+**User request.** Run a combined Codex and Ponytail audit strictly on code blocks not yet audited since `fdec115`, then fix all 9 findings (Must-Fix, Should-Fix, and Nice-to-Have), split into clean commits, and push.
+
+**Implemented.**
+- **Backup confirmation & honest Android filename reporting (`src/domain/backup-export.ts`, `src/domain/backup-export.test.ts`, `src/utils/files.ts`, `src/app/settings.tsx`, `src/components/SettingsModals.tsx`, `src/components/WebSafeguardBanner.tsx`, `modules/download-saver/android/src/main/java/com/litfrapps/musclelab/downloadsaver/DownloadSaverModule.kt`):**
+  - Split `SaveTextResult` into confirmed saves (`downloads`, `folder`, `share`) vs. unconfirmed handoffs (`download`, `share-sheet`) so blocked browser downloads and canceled native iOS share sheets never silently bump `lastBackupAt` or falsely claim `"Current backup downloaded"`.
+  - Added user confirmation prompts (`Settings` dialog, `WebSafeguardBanner` `"Retry"` / `"Saved"` follow-up buttons that auto-invalidate if newer data arrives, and dynamic screen-reader labels on `RestoreBackupModal`) for unconfirmed backup handoffs, and ensured late `lastBackupAt` updates in `web-storage-repository.ts` preserve newer `last-data-change` markers.
+  - Updated Android SAF fallback and `DownloadSaverModule.kt` so opaque document IDs or unreadable MediaStore `DISPLAY_NAME` values fall back to generic `"Saved export to selected folder."` / `"Saved export to Downloads."` messages instead of displaying guessed names or numeric IDs.
+- **Web `HoldToConfirmButton` drag-out cancellation, iOS Body Lab inset, & strict viewport test (`src/domain/web-safeguards.ts`, `src/components/Motion.tsx`, `src/components/ScreenShell.tsx`, `src/app/settings.tsx`, `src/app/measurements.tsx`, `src/domain/web-safeguards.test.ts`):**
+  - Added `isPointWithinHoldBounds`, zero web `delayPressIn`, and active-hold window `pointermove`/`touchmove`/`pointercancel`/`touchcancel`/`blur` listeners on web so dragging beyond the 16 px retention boundary immediately cancels the 1.1 s destructive hold timer.
+  - Added an explicit `bottomSafeArea` prop on `ScreenShell` (enabled on both `Settings` and `Body Measurements`) so pushed stack screens clear the iPhone Home Indicator even when rendering a custom header.
+  - Hardened the `public/index.html` regression test to strip HTML/CSS comments and verify `viewport-fit=cover` specifically inside the `<meta name="viewport">` `content` attribute.
+- **PR scan memoization, muscle-share accuracy, bodyweight PR fallback, and button accessibility (`src/domain/volume.ts`, `src/domain/volume.test.ts`, `src/components/SessionDetail.tsx`, `src/app/(tabs)/index.tsx`, `src/components/Controls.tsx`):**
+  - Exported `sessionPRsByHistory` and accepted an optional precomputed `prIndex` in `recentPRs`, `lastWorkoutRecap`, and `sessionDetailSummary` so Home scans history once (independent of unit toggles) and `SessionDetail` skips summary/PR work completely while editing.
+  - Used `isBodyweightExercise` fallback inside `sessionPRsByHistory` so bodyweight Rep PR detection matches `sessionDetailSummary` even with a partial catalog.
+  - Preserved `Unmapped` direct sets in `sessionDetailSummary` muscle shares, aligned bar/legend colors to `focusLevel(share)` (`DESIGN.md` thresholds), reused `muscleCoverage`'s `workingSets` and `tonnage` directly in both `lastWorkoutRecap` and `sessionDetailSummary`, raised `Detailed / Compact` buttons to `44 px` (`touchTargets.minimum`), and removed global `numberOfLines={1}` on shared `Action` buttons so recovery labels wrap cleanly.
+
+**Verified.** `npm run type-check`, `npm run lint` (0 errors, 0 warnings), `npm test` (`250/250`), `npm run build:web`, and a pre-push Codex diff review (with all 7 P1/P2/P3 comments addressed) passed. Physical iPhone/Android testing remains manual.
+
+## 2026-12-31 — Redesign Completed Session detail sheet with Recap Hero + Focus View
+
+**User request.** Redesign the `Completed Session` detail sheet (`SessionDetail.tsx`) using Impeccable design craft and present 3 directions to choose from; after reviewing the 3 interactive previews, the user selected **Option C · Recap Hero + Focus View**.
+
+**User preferences.**
+- Use **Recap Hero + Focus View**: elevated hero tonnage summary card with proportional direct muscle-share bar, `Detailed / Compact` focus mode switcher, collapsible per-exercise modules showing `Top Set` + working set counts, and a 2-column `Save Routine` / `Delete Session` row beneath the primary `Edit Session` button.
+
+**Implemented.**
+- **Pure session detail summary helper & tests (`src/domain/volume.ts`, `src/domain/volume.test.ts`):** Added `sessionDetailSummary(session, history, catalog, unit)` and `formatSessionSetValue(set, unit, isBodyweight)` to compute mixed-unit converted working volume, working/warmup counts, direct muscle shares, per-exercise top sets, and session-scoped PR lookups (reusing `sessionPRsByHistory` and `muscleCoverage`), with unit tests covering weighted, bodyweight, weighted-bodyweight, and missing-value sets.
+- **Reusable sheet header & button props (`src/components/Controls.tsx`, `src/components/Routines.tsx`):** Added optional `header` override on `Sheet` (preserving existing `title` + `Close` header for all other callers and Edit mode), optional `danger` label styling (neutral surface + `colors.danger` ink per `DESIGN.md`) and `style` on `Action`, and optional `label` + `style` on `SaveRoutine`.
+- **Recap Hero + Focus View UI (`src/components/SessionDetail.tsx`):** Replaced the flat plain-text set list in view mode with a custom workout-title header (`displayTitle` + inline rename pencil + formatted date/time/compact duration + `44×44` `X` close button), an elevated Hero Recap Card (total working volume with clean bodyweight/empty fallbacks, working set & exercise counts, gold PR badge when earned, and proportional direct muscle-share bar + legend), a `Detailed / Compact` segmented switch, collapsible exercise modules (`Top <set> · N working`, PR trophy icon, inset note callout, `W`/`F`/`D`/working numbered set rows with a subtle hairline separating warmups from working sets), and a bottom `Edit Session` + 2-column `Save Routine` / `Delete Session` footer while keeping Edit mode unchanged.
+
+**Implementation choices.** Defaulted all exercise modules to expanded (`Detailed`) so sets remain immediately readable on open, kept chronological set order while inserting the warmup/working hairline at transitions, and reused Muscle Lab's `DESIGN.md` palette tokens with zero gradients or tinted borders.
+
+**Verified.** `npm run type-check`, `npm run lint` (0 errors, 0 warnings), and `npm test` (`242/242`) passed. Visual inspection on `npm run web` and physical Android/iOS devices remains manual.
+
+## 2026-12-31 — Move Start Workout to raised center nav button and replace Home welcome with Last Workout Recap
+
+**User request.** Move the Start Workout button from the top of Home down to a circular button in the middle of the bottom navigation bar for easier one-handed reach, and replace the top Welcome section on Home with something useful.
+
+**User preferences.**
+- Place a raised circular Start/Resume button centered in the bottom nav bar (`Home · Workout · (+) · Exercises · Analytics`) so users can start or resume a workout from any tab.
+- Show a `+` icon inside the circle when idle and switch to a `Play` icon while a session is active.
+- Replace the top Welcome card on Home with a **Last Workout Recap** showing the latest session's title, volume, working sets, and PRs at a glance.
+
+**Implemented.**
+- **Raised center nav action (`src/app/(tabs)/_layout.tsx`):** Rebuilt `CustomTabBar` as a symmetrical 5-slot footer (`Home`, `Workout`, raised `54×54` crimson circular FAB, `Exercises`, `Analytics`) with the sliding top indicator skipping the center slot. Positioned the recessed tab surface `10px` below the outer dock top so the raised circle stays 100% inside parent layout bounds (avoiding Android touch clipping) and blends its `3px` cutout ring cleanly with both `obsidianGround` and `MiniActiveSessionBar`. Tapping `+` starts an empty session with double-tap guard, haptic feedback, and error dialog; tapping `Play` resumes `/workout`.
+- **Last Workout Recap domain helper & tests (`src/domain/volume.ts`, `src/domain/volume.test.ts`):** Extracted `sessionPRsByHistory` so `recentPRs` and new `lastWorkoutRecap(history, catalog, unit)` share a single chronological PR pass, returning the latest completed session's title, mixed-unit converted volume, qualifying working sets, exercise count, duration, and session-scoped PRs, plus `formatRelativeWorkoutDay(iso, now)` with unit tests.
+- **Home top card replacement (`src/app/(tabs)/index.tsx`, `DESIGN.md`):** Replaced the top Welcome CTA card with a tappable **Last Workout Recap** card (opening `SessionDetail` on press) displaying relative day + duration, session title, a 3-column recessed strip (`Volume` or `Exercises` for bodyweight-only sessions, `Working sets`, and `PRs`), and a lead PR highlight row when PRs were earned. Falls back to an Active Session card or the `"Your first workout"` onboarding card (pointing to `+` below) when no completed sessions exist, removing the duplicate bottom onboarding block.
+
+**Implementation choices.** Kept `MiniActiveSessionBar` intact alongside the center `Play` state so live elapsed time and rest countdown stay visible across tabs; kept `Recent Completed Sessions` at the bottom of Home for quick access to the last 3 workouts.
+
+**Verified.** `npm run type-check`, `npm run lint` (0 errors), and `npm test` (`241/241`) passed. Visual inspection on `npm run web` and physical Android/iOS testing remain manual.
+
+## 2026-12-31 — Fill iOS PWA screen edge-to-edge without affecting native Android
+
+**User request.** Adjust the UI for iOS devices where the app did not fill the screen, while confirming whether the changes affect native Android usage.
+
+**Implemented.**
+- **iOS viewport & standalone PWA full-height reset (`public/index.html`, `src/domain/web-safeguards.test.ts`):** Reset `margin: 0`, `padding: 0`, `width: 100%`, `overflow: hidden`, and `overscroll-behavior: none` on `html, body`, switched browser viewport sizing to `height: 100dvh` (for Safari's collapsing URL bar), and added `@media (display-mode: standalone), (display-mode: fullscreen)` forcing `height: 100vh; min-height: 100vh` to fix WebKit's standalone `viewport-fit=cover` + `black-translucent` bottom gap so the tab bar fills to the physical bottom edge and `react-native-safe-area-context` preserves real top/bottom safe-area insets.
+- **Web/iOS-only safe-area clearance (`src/components/ScreenShell.tsx`, `src/components/ExercisePickerModal.tsx`, `src/components/CustomExerciseModal.tsx`):** Added `Platform.OS === 'web'` safe-area inset handling so pushed stack screens (`Settings`, `Body Measurements`) scroll clear of the iPhone Home Indicator, and full-screen sheet modals (`ExercisePickerModal`, `CustomExerciseModal`) clear the Dynamic Island / notch at the top and Home Indicator at the bottom without changing a single pixel on native Android.
+
+**Implementation choices.** Scoped all React Native layout adjustments behind `Platform.OS === 'web'` and kept viewport fixes in `public/index.html` (unused by Expo Android native builds) so the native Android APK stays 100% unchanged.
+
+**Verified.** `npm run type-check`, `npm run lint`, `npm test`, and `npm run build:web` passed. Physical iPhone Home Screen PWA and Safari testing remain manual.
+
+## 2026-12-31 — Prevent iOS PWA text highlighting and hold-to-confirm interruptions
+
+**User request.** Fix the hold-to-delete / hold-to-confirm interaction and similar press-and-hold gestures bugging out on iOS PWAs where holding on text highlights it for copy/paste.
+
+**Implemented.**
+- **Global web/PWA touch-selection reset (`public/index.html`, `src/domain/web-safeguards.test.ts`):** Disabled `-webkit-user-select`, `user-select`, `-webkit-touch-callout`, and `-webkit-tap-highlight-color` on `html, body` (covering both `#root` and `react-native-web` `ModalPortal` nodes mounted on `document.body`) while explicitly restoring text selection and callouts on `input`, `textarea`, and `[contenteditable='true']` so all form inputs and clipboard fallbacks remain editable.
+- **Hold-to-confirm & sheet drag hardening (`src/components/Motion.tsx`):** Updated `HoldToConfirmButton` to pass `onLongPress` (preventing `react-native-web`'s `PressResponder` from terminating the 1.1 s hold on touch `contextmenu` and suppressing the native browser menu), `pressRetentionOffset={16}`, `selectable={false}` + web `pointerEvents: 'none'` on the button label so iOS hit-testing never targets a text node, and web `touchAction: 'none'` / non-selectable styles on the button itself. Added web `touchAction: 'none'` to `DraggableSheetContainer`'s drag header zone.
+
+**Implementation choices.** Applied the non-selectable reset on `html, body` rather than `*` so any future `<Text selectable>` opt-in overrides it naturally, and kept `SetRow`'s horizontal swipe container free of `touchAction: 'none'` so vertical scrolling inside active workouts is unaffected.
+
+**Verified.** `npm run type-check`, `npm run lint`, `npm test`, and `npm run build:web` passed. Physical iPhone Safari / Home Screen PWA testing remains manual.
+
 ## 2026-12-31 — Direct Downloads export on Android and web instead of social share sheet
 
 **User request.** Fix `Export Native Backup` so it downloads the backup file directly instead of opening a share sheet for social media apps.
