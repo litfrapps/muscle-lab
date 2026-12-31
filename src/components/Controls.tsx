@@ -9,6 +9,8 @@ import {
   Text,
   TextInput,
   View,
+  type StyleProp,
+  type ViewStyle,
 } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -177,14 +179,18 @@ export function Action({
   label,
   onPress,
   primary,
+  danger,
   disabled,
   hint,
+  style,
 }: {
   label: string;
   onPress: () => void;
   primary?: boolean;
+  danger?: boolean;
   disabled?: boolean;
   hint?: string;
+  style?: StyleProp<ViewStyle>;
 }) {
   return (
     <PressScale
@@ -194,12 +200,23 @@ export function Action({
       onPress={onPress}
       style={({ pressed }) => [
         ui.button,
-        primary && { backgroundColor: colors.crimsonPrimary },
+        primary && {
+          backgroundColor: colors.crimsonPrimary,
+          borderColor: colors.crimsonPrimary,
+        },
         pressed && { borderColor: colors.inkPrimary },
         disabled && { opacity: 0.5 },
+        style,
       ]}
     >
-      <Text style={[ui.label, primary && { color: colors.obsidianGround }]}>
+      <Text
+        style={[
+          ui.label,
+          { textAlign: 'center' },
+          primary && { color: colors.obsidianGround },
+          !primary && danger && { color: colors.danger },
+        ]}
+      >
         {label}
       </Text>
     </PressScale>
@@ -208,11 +225,13 @@ export function Action({
 
 export function Sheet({
   title,
+  header,
   close,
   overlay,
   children,
 }: {
   title: string;
+  header?: ReactNode;
   close: () => void;
   overlay?: ReactNode;
   children: ReactNode;
@@ -232,10 +251,12 @@ export function Sheet({
           ]}
           panelStyle={ui.panel}
           header={
-            <View style={ui.line}>
-              <Text style={[ui.title, { flex: 1 }]}>{title}</Text>
-              <Action label="Close" onPress={close} />
-            </View>
+            header ?? (
+              <View style={ui.line}>
+                <Text style={[ui.title, { flex: 1 }]}>{title}</Text>
+                <Action label="Close" onPress={close} />
+              </View>
+            )
           }
         >
           <ScrollView

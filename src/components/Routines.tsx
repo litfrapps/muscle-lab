@@ -18,6 +18,8 @@ import {
   Text,
   TextInput,
   View,
+  type StyleProp,
+  type ViewStyle,
 } from 'react-native';
 import Animated, {
   useAnimatedStyle,
@@ -331,9 +333,13 @@ function RoutineExerciseRow({
 export function SaveRoutine({
   session,
   onSaved,
+  label = 'Save as Routine',
+  style,
 }: {
   session: Session;
   onSaved?: () => void;
+  label?: string;
+  style?: StyleProp<ViewStyle>;
 }) {
   const { repository } = useRepository();
   const [message, setMessage] = useState('');
@@ -342,8 +348,9 @@ export function SaveRoutine({
   if (!session.entries.length) return null;
   return (
     <Action
-      label={saving ? 'Saving Routine...' : message || 'Save as Routine'}
+      label={saving ? 'Saving Routine...' : message || label}
       disabled={saving || message === 'Routine saved'}
+      style={style}
       onPress={() => {
         if (savingRef.current || message === 'Routine saved') return;
         savingRef.current = true;
