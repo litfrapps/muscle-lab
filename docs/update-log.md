@@ -4,11 +4,13 @@ A plain-English look at the features and major improvements added to Muscle Lab 
 
 ---
 
-## v1.8.2 — Weekly Volume on Home & Polish
+## v1.8.2 — Redesigned Home, Session Recap & Direct Downloads
 
-- **Weekly Volume & Session Breakdown on Home:** Replaced the Home `Training days` tile with **Weekly volume** — tap it to see your total tonnage for the week along with every session's volume and exercise breakdown, plus session volume shown directly on Recent Completed Sessions.
-- Improved workout safety when switching apps or locking your screen on iPhone/web so active sessions and exercise notes stay intact.
-- Smarter CSV imports that let you confirm weight units for unitless Strong exports and keep multi-entry notes clean.
+- **Raised Center Start Workout Button:** Moved Start/Resume Workout to a raised circular `+` / `Play` button centered in the bottom navigation bar so you can jump into a workout from any tab with one hand.
+- **Last Workout Recap & Weekly Volume on Home:** Replaced the Home welcome card with a tappable **Last Workout Recap** (volume, working sets, and PRs) and replaced `Training days` with **Weekly volume** — tap it to see total tonnage alongside every session's volume and exercise breakdown.
+- **Redesigned Completed Session Sheet:** View past workouts with a Hero Recap card, proportional direct muscle-share bar, `Detailed / Compact` switcher, and collapsible per-exercise modules showing your top set.
+- **Direct Android Downloads Export:** Native backups and CSV exports now save straight to your Android `Downloads` folder instead of opening a social share sheet.
+- **iOS PWA & Reliability Polish:** Full edge-to-edge standalone layout on iPhone, smoother hold-to-confirm gestures without text-selection popups, safer active-session/note persistence across app switches, and smarter unitless Strong CSV imports.
 
 ---
 

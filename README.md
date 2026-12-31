@@ -1,7 +1,7 @@
 # Muscle Lab
 
-[![Download Muscle Lab v1.0.0 for Android (ZIP)](https://img.shields.io/badge/Download_Android_APK-v1.0.0-C91D35?style=for-the-badge&logo=android&logoColor=white)](https://github.com/litfrapps/muscle-lab/actions/runs/50551708290/artifacts/17335463187)
+[![Download Muscle Lab for Android](https://img.shields.io/github/v/release/litfrapps/muscle-lab?label=Download%20Android%20APK&color=C91D35&style=for-the-badge&logo=android&logoColor=white)](https://github.com/litfrapps/muscle-lab/releases/latest/download/muscle-lab.apk)
 
-**Private test build for Android (arm64).** Sign in to GitHub with access to this repo, tap the button, then extract the ZIP and open `muscle-lab.apk` on your phone.
+**Android (arm64):** Tap the button above to download the latest signed `muscle-lab.apk` directly, or browse [all releases](https://github.com/litfrapps/muscle-lab/releases) for release notes.
 
-This download expires on March 19, 2027 at 23:06 UTC.
+**iPhone / Web (PWA):** Open [muscle-lab-khaki.vercel.app](https://muscle-lab-khaki.vercel.app) in Safari and tap **Share → Add to Home Screen**.

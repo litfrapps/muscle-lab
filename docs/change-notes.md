@@ -1,5 +1,16 @@
 # Muscle Lab change notes
 
+## 2026-12-31 — Auto-updating README download button and v1.8.2 signed APK release
+
+**User request.** Update `CHANGELOG.md` and `README.md` so the repo download button stays current automatically, then publish the `v1.8.2` signed Android APK release.
+
+**Implemented.**
+- **Auto-updating download button (`README.md`):** Replaced the hardcoded Dec 19 private GitHub Actions ZIP artifact link (`v1.0.0`, run `50551708290`) with a dynamic shields.io latest-release badge pointing to `https://github.com/litfrapps/muscle-lab/releases/latest/download/muscle-lab.apk` (plus a releases link and the live Vercel iPhone PWA URL), so future GitHub Releases update both the badge version and direct APK download with zero README edits.
+- **Release notes refresh (`CHANGELOG.md`, `docs/update-log.md`):** Updated the `v1.8.2` notes to include the raised center `+`/`Play` Start Workout button, Home Last Workout Recap, redesigned Completed Session Recap Hero sheet, direct Android `Downloads` export, and iOS PWA edge-to-edge / hold-to-confirm fixes before cutting the `v1.8.2` release.
+- **GitHub Release (`release-apk.yml`):** Pushed to `main` and dispatched `Signed Android APK` (`version=v1.8.2`, `publish=true`).
+
+**Implementation choices.** Dispatched `release-apk.yml` with `publish=true` (letting the workflow build, verify, and create the `v1.8.2` tag + GitHub Release with `muscle-lab.apk` and `version.json`) rather than pushing an unverified manual tag first.
+
 ## 2026-12-31 — Unaudited-block Ponytail + Codex audit fixes (backup confirmation, hold-to-confirm, PR perf, and recap consistency)
 
 **User request.** Run a combined Codex and Ponytail audit strictly on code blocks not yet audited since `fdec115`, then fix all 9 findings (Must-Fix, Should-Fix, and Nice-to-Have), split into clean commits, and push.
