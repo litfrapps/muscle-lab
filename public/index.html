@@ -24,19 +24,41 @@
     />
     <!-- The `react-native-web` recommended style reset: https://necolas.github.io/react-native-web/docs/setup/#root-element -->
     <style id="expo-reset">
-      /* These styles make the body full-height */
+      /* Fill the live viewport (100dvh in Safari) and match native app touch selection behavior on iOS PWAs */
       html,
       body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
         height: 100%;
-        background-color: #08080a;
-      }
-      /* These styles disable body scrolling if you are using <ScrollView> */
-      body {
+        height: 100dvh;
         overflow: hidden;
+        overscroll-behavior: none;
+        background-color: #08080a;
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+        -webkit-tap-highlight-color: transparent;
       }
-      /* These styles make the root element full-height */
+      /* WebKit standalone iOS PWA fix: 100%/100dvh stops short above the Home Indicator with viewport-fit=cover */
+      @media (display-mode: standalone), (display-mode: fullscreen) {
+        html,
+        body {
+          height: 100vh;
+          min-height: 100vh;
+        }
+      }
+      input,
+      textarea,
+      [contenteditable='true'] {
+        -webkit-user-select: text;
+        user-select: text;
+        -webkit-touch-callout: default;
+      }
+      /* These styles make the root element fill the full viewport */
       #root {
         display: flex;
+        width: 100%;
         height: 100%;
         flex: 1;
       }

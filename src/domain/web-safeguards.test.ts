@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 import type { Session } from './types.ts';
 import {
@@ -6,6 +7,7 @@ import {
   getWebBackupNudge,
   isAppleTouchBrowser,
   isIosNonStandaloneBrowser,
+  isPointWithinHoldBounds,
   readWebLastDataChange,
   recordWebDataChange,
 } from './web-safeguards.ts';
@@ -291,6 +293,54 @@ describe('getWebBackupNudge', () => {
         nowMs,
       }),
       { reason: 'stale_backup', unsavedCount: 5, daysSinceBackup: 5 }
+    );
+  });
+});
+
+describe('isPointWithinHoldBounds', () => {
+  const bounds = { left: 100, right: 220, top: 300, bottom: 344 };
+
+  test('allows stationary points and slight finger drift up to retention offset', () => {
+    assert.equal(isPointWithinHoldBounds({ x: 160, y: 320 }, bounds, 16), true);
+    assert.equal(isPointWithinHoldBounds({ x: 84, y: 284 }, bounds, 16), true);
+    assert.equal(isPointWithinHoldBounds({ x: 236, y: 360 }, bounds, 16), true);
+  });
+
+  test('rejects points dragged beyond the retention boundary', () => {
+    assert.equal(isPointWithinHoldBounds({ x: 83, y: 320 }, bounds, 16), false);
+    assert.equal(isPointWithinHoldBounds({ x: 237, y: 320 }, bounds, 16), false);
+    assert.equal(isPointWithinHoldBounds({ x: 160, y: 283 }, bounds, 16), false);
+    assert.equal(isPointWithinHoldBounds({ x: 160, y: 594 }, bounds, 16), false);
+  });
+});
+
+function stripHtmlAndCssComments(source: string): string {
+  return source
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '');
+}
+
+describe('PWA shell touch selection and iOS full-screen viewport', () => {
+  test('disables iOS text selection and callouts globally while keeping inputs editable', () => {
+    const html = stripHtmlAndCssComments(
+      readFileSync(new URL('../../public/index.html', import.meta.url), 'utf8')
+    );
+    assert.match(html, /html,\s*body\s*\{[^}]*-webkit-user-select:\s*none/s);
+    assert.match(html, /html,\s*body\s*\{[^}]*-webkit-touch-callout:\s*none/s);
+    assert.match(html, /input,\s*textarea,[^}]*-webkit-user-select:\s*text/s);
+  });
+
+  test('fills Safari dynamic viewport and overrides standalone iOS PWAs to 100vh', () => {
+    const html = stripHtmlAndCssComments(
+      readFileSync(new URL('../../public/index.html', import.meta.url), 'utf8')
+    );
+    const viewportMeta = html.match(/<meta\b[^>]*name=["']viewport["'][^>]*>/i);
+    assert.ok(viewportMeta, 'Expected a <meta name="viewport"> tag');
+    assert.match(viewportMeta[0], /content=["'][^"']*viewport-fit=cover[^"']*["']/i);
+    assert.match(html, /html,\s*body\s*\{[^}]*height:\s*100dvh/s);
+    assert.match(
+      html,
+      /@media\s*\(display-mode:\s*standalone\)[^}]*html,\s*body\s*\{[^}]*height:\s*100vh/s
     );
   });
 });

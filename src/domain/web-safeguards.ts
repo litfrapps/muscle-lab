@@ -131,3 +131,23 @@ export function getWebBackupNudge(input: {
   }
   return null;
 }
+
+export interface HoldBounds {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+export function isPointWithinHoldBounds(
+  point: { x: number; y: number },
+  bounds: HoldBounds,
+  retentionPx = 16
+): boolean {
+  return (
+    point.x >= bounds.left - retentionPx &&
+    point.x <= bounds.right + retentionPx &&
+    point.y >= bounds.top - retentionPx &&
+    point.y <= bounds.bottom + retentionPx
+  );
+}

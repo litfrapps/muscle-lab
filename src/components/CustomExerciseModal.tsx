@@ -12,6 +12,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AlertDialog, ConfirmDialog, ui } from './Controls';
 import { Trash2, X } from 'lucide-react-native';
 import { MUSCLE_GROUPS } from '@/domain/exercises';
@@ -90,6 +91,13 @@ export function CustomExerciseForm({
   onSave,
   onArchive,
 }: CustomExerciseFormProps) {
+  const insets = useSafeAreaInsets();
+  const webTopMargin =
+    Platform.OS === 'web'
+      ? Math.max(spacing.section, insets.top + spacing.sm)
+      : spacing.section;
+  const webBottomPadding =
+    Platform.OS === 'web' ? spacing.bottomSafe + insets.bottom : spacing.bottomSafe;
   const [name, setName] = useState(editingExercise?.name ?? initialName);
   const [primaryMuscle, setPrimaryMuscle] = useState<MuscleGroup>(
     editingExercise?.primaryMuscle ?? initialPrimaryMuscle ?? 'Chest'
@@ -194,7 +202,7 @@ export function CustomExerciseForm({
       style={styles.backdrop}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-        <View style={styles.sheet}>
+        <View style={[styles.sheet, { marginTop: webTopMargin }]}>
           <View style={styles.sheetHeader}>
             <Text style={styles.sheetTitle}>
               {editingExercise ? 'EDIT CUSTOM EXERCISE' : 'NEW CUSTOM EXERCISE'}
@@ -214,7 +222,10 @@ export function CustomExerciseForm({
 
           <ScrollView
             style={styles.scroll}
-            contentContainerStyle={styles.scrollContent}
+            contentContainerStyle={[
+              styles.scrollContent,
+              { paddingBottom: webBottomPadding },
+            ]}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >

@@ -394,6 +394,7 @@ export default function BodyMeasurementsScreen() {
 
   return (
     <ScreenShell
+      bottomSafeArea
       title="BODY LAB"
       subtitle="Anthropometrics, visual tape guides & comparisons"
       headerRight={

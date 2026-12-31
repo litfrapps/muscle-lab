@@ -18,6 +18,7 @@ import {
   View,
 } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ui } from './Controls';
 import { CustomExerciseForm } from './CustomExerciseModal';
 import { DraggableSheetContainer, PressScale } from './Motion';
@@ -107,6 +108,13 @@ function ExercisePickerContent({
   onCreateExercise,
 }: PickerContentProps) {
   const { settings } = useActiveSession();
+  const insets = useSafeAreaInsets();
+  const webTopMargin =
+    Platform.OS === 'web'
+      ? Math.max(spacing.section + spacing.md, insets.top + spacing.sm)
+      : spacing.section + spacing.md;
+  const webBottomPadding =
+    Platform.OS === 'web' ? spacing.bottomSafe + insets.bottom : spacing.bottomSafe;
   const [creating, setCreating] = useState(false);
   const formBackRef = useRef<(() => boolean) | null>(null);
   const [query, setQuery] = useState('');
@@ -211,7 +219,7 @@ function ExercisePickerContent({
         onClose={onClose}
         onSnapBack={() => triggerLightHaptic(settings.hapticsEnabled)}
         containerStyle={styles.sheetContainer}
-        panelStyle={styles.sheet}
+        panelStyle={[styles.sheet, { marginTop: webTopMargin }]}
         header={
           <View style={styles.header}>
             <View style={styles.headerTitleBlock}>
@@ -381,7 +389,10 @@ function ExercisePickerContent({
           data={filtered}
           keyExtractor={(item) => item.id}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: webBottomPadding },
+          ]}
           initialNumToRender={20}
           maxToRenderPerBatch={20}
           windowSize={9}

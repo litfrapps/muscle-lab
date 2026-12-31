@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -27,6 +28,10 @@ import Animated, {
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { scheduleOnRN } from 'react-native-worklets';
 import {
+  isPointWithinHoldBounds,
+  type HoldBounds,
+} from '@/domain/web-safeguards';
+import {
   MOTION_DURATION,
   MOTION_EASING,
   MOTION_SPRING,
@@ -36,6 +41,8 @@ import {
 import { colors, radii, spacing } from '@/theme/tokens';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+const NOOP = () => {};
+const HOLD_RETENTION_PX = 16;
 
 export interface PressScaleProps extends Omit<PressableProps, 'style'> {
   /** Scale factor while pressed (default 0.97 per Emil Kowalski press feedback) */
@@ -491,6 +498,11 @@ const styles = StyleSheet.create({
   },
   dragZone: {
     gap: spacing.xs,
+    ...(Platform.OS === 'web'
+      ? ({
+          touchAction: 'none',
+        } as ViewStyle)
+      : null),
   },
   grabberRow: {
     alignItems: 'center',
@@ -721,14 +733,23 @@ export function HoldToConfirmButton({
   const progress = useSharedValue(0);
   const pressScale = useSharedValue(1);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const webListenersCleanupRef = useRef<(() => void) | null>(null);
   const committedRef = useRef(false);
+
+  const clearWebListeners = useCallback(() => {
+    if (webListenersCleanupRef.current !== null) {
+      webListenersCleanupRef.current();
+      webListenersCleanupRef.current = null;
+    }
+  }, []);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
     }
-  }, []);
+    clearWebListeners();
+  }, [clearWebListeners]);
 
   useEffect(() => clearTimer, [clearTimer]);
 
@@ -744,56 +765,6 @@ export function HoldToConfirmButton({
     progress.set(0);
     pressScale.set(1);
   }, [clearTimer, disabled, pressScale, progress]);
-
-  const handlePressIn = useCallback(() => {
-    if (disabled) return;
-    committedRef.current = false;
-    setHolding(true);
-    onHoldStart?.();
-    if (!reduced) {
-      pressScale.set(
-        withTiming(0.97, {
-          duration: MOTION_DURATION.press,
-          easing: MOTION_EASING.easeOut,
-        })
-      );
-    }
-    cancelAnimation(progress);
-    progress.set(
-      withTiming(1, {
-        duration: holdDurationMs,
-        easing: Easing.linear,
-      })
-    );
-    clearTimer();
-    timerRef.current = setTimeout(() => {
-      committedRef.current = true;
-      timerRef.current = null;
-      setHolding(false);
-      pressScale.set(
-        withTiming(1, {
-          duration: MOTION_DURATION.press,
-          easing: MOTION_EASING.easeOut,
-        })
-      );
-      onConfirm();
-      progress.set(
-        withTiming(0, {
-          duration: 180,
-          easing: MOTION_EASING.easeOut,
-        })
-      );
-    }, holdDurationMs);
-  }, [
-    clearTimer,
-    disabled,
-    holdDurationMs,
-    onConfirm,
-    onHoldStart,
-    pressScale,
-    progress,
-    reduced,
-  ]);
 
   const handlePressOut = useCallback(() => {
     clearTimer();
@@ -814,6 +785,105 @@ export function HoldToConfirmButton({
       );
     }
   }, [clearTimer, pressScale, progress]);
+
+  const handlePressIn = useCallback(
+    (e: GestureResponderEvent) => {
+      if (disabled) return;
+      committedRef.current = false;
+      setHolding(true);
+      onHoldStart?.();
+      if (!reduced) {
+        pressScale.set(
+          withTiming(0.97, {
+            duration: MOTION_DURATION.press,
+            easing: MOTION_EASING.easeOut,
+          })
+        );
+      }
+      cancelAnimation(progress);
+      progress.set(
+        withTiming(1, {
+          duration: holdDurationMs,
+          easing: Easing.linear,
+        })
+      );
+      clearTimer();
+
+      // RNW does not enforce pressRetentionOffset during touch/pointer drags, so cancel
+      // the hold timer if the pointer drifts outside the button or is canceled by the browser.
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        const targetEl = e.currentTarget as unknown as {
+          getBoundingClientRect?: () => HoldBounds;
+        } | null;
+        const initialBounds = targetEl?.getBoundingClientRect?.() ?? null;
+        const readBounds = () =>
+          targetEl?.getBoundingClientRect?.() ?? initialBounds;
+        const checkPoint = (x: number, y: number) => {
+          const bounds = readBounds();
+          if (
+            bounds &&
+            !isPointWithinHoldBounds({ x, y }, bounds, HOLD_RETENTION_PX)
+          ) {
+            handlePressOut();
+          }
+        };
+        const onPointerMove = (ev: PointerEvent) => {
+          checkPoint(ev.clientX, ev.clientY);
+        };
+        const onTouchMove = (ev: TouchEvent) => {
+          const touch = ev.touches[0];
+          if (touch) checkPoint(touch.clientX, touch.clientY);
+        };
+        const onCancel = () => {
+          handlePressOut();
+        };
+        window.addEventListener('pointermove', onPointerMove);
+        window.addEventListener('touchmove', onTouchMove, { passive: true });
+        window.addEventListener('pointercancel', onCancel);
+        window.addEventListener('touchcancel', onCancel);
+        window.addEventListener('blur', onCancel);
+        webListenersCleanupRef.current = () => {
+          window.removeEventListener('pointermove', onPointerMove);
+          window.removeEventListener('touchmove', onTouchMove);
+          window.removeEventListener('pointercancel', onCancel);
+          window.removeEventListener('touchcancel', onCancel);
+          window.removeEventListener('blur', onCancel);
+        };
+      }
+
+      timerRef.current = setTimeout(() => {
+        committedRef.current = true;
+        timerRef.current = null;
+        clearWebListeners();
+        setHolding(false);
+        pressScale.set(
+          withTiming(1, {
+            duration: MOTION_DURATION.press,
+            easing: MOTION_EASING.easeOut,
+          })
+        );
+        onConfirm();
+        progress.set(
+          withTiming(0, {
+            duration: 180,
+            easing: MOTION_EASING.easeOut,
+          })
+        );
+      }, holdDurationMs);
+    },
+    [
+      clearTimer,
+      clearWebListeners,
+      disabled,
+      handlePressOut,
+      holdDurationMs,
+      onConfirm,
+      onHoldStart,
+      pressScale,
+      progress,
+      reduced,
+    ]
+  );
 
   const buttonStyle = useAnimatedStyle(() => ({
     transform: [{ scale: pressScale.get() }],
@@ -836,6 +906,12 @@ export function HoldToConfirmButton({
         }
       }}
       disabled={disabled}
+      pressRetentionOffset={HOLD_RETENTION_PX}
+      // Keeps RNW PressResponder from delaying pressIn (50ms) or terminating on touch contextmenu.
+      {...(Platform.OS === 'web'
+        ? ({ delayPressIn: 0 } as Partial<PressableProps>)
+        : null)}
+      onLongPress={NOOP}
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
       style={[holdStyles.base, style, buttonStyle]}
@@ -850,9 +926,11 @@ export function HoldToConfirmButton({
         ]}
       />
       <Text
+        selectable={false}
         style={[
           labelStyle,
           holding && holdStyles.holdingLabel,
+          holdStyles.label,
         ]}
       >
         {holding ? (holdingLabel ?? 'Hold…') : label}
@@ -865,10 +943,27 @@ const holdStyles = StyleSheet.create({
   base: {
     overflow: 'hidden',
     position: 'relative',
+    ...(Platform.OS === 'web'
+      ? ({
+          touchAction: 'none',
+          userSelect: 'none',
+          WebkitUserSelect: 'none',
+          WebkitTouchCallout: 'none',
+        } as ViewStyle)
+      : null),
   },
   fill: {
     transformOrigin: 'left',
   },
+  label:
+    Platform.OS === 'web'
+      ? ({
+          pointerEvents: 'none',
+          userSelect: 'none',
+          WebkitUserSelect: 'none',
+          WebkitTouchCallout: 'none',
+        } as TextStyle)
+      : {},
   holdingLabel: {
     color: colors.inkPrimary,
   },

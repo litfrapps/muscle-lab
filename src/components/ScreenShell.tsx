@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
@@ -7,7 +7,7 @@ import Animated, {
   withDelay,
   withTiming,
 } from 'react-native-reanimated';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Polygon } from 'react-native-svg';
 import { useActiveSession } from '@/data/ActiveSessionProvider';
 import { MOTION_EASING } from '@/theme/motion';
@@ -18,6 +18,7 @@ interface ScreenShellProps {
   subtitle?: string;
   headerLeft?: ReactNode;
   headerRight?: ReactNode;
+  bottomSafeArea?: boolean;
   children: ReactNode;
 }
 
@@ -26,10 +27,14 @@ export function ScreenShell({
   subtitle,
   headerLeft,
   headerRight,
+  bottomSafeArea = false,
   children,
 }: ScreenShellProps) {
   const { hasTopBanner } = useActiveSession();
+  const insets = useSafeAreaInsets();
   const showHeader = Boolean(title || subtitle || headerLeft || headerRight);
+  const webStackBottomInset =
+    Platform.OS === 'web' && bottomSafeArea ? insets.bottom : 0;
   return (
     <SafeAreaView
       style={styles.safeArea}
@@ -40,6 +45,9 @@ export function ScreenShell({
         contentContainerStyle={[
           styles.content,
           !showHeader && styles.contentCompactTop,
+          webStackBottomInset > 0 && {
+            paddingBottom: spacing.bottomSafe + webStackBottomInset,
+          },
         ]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
