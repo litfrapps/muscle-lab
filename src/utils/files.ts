@@ -4,9 +4,25 @@ import { Directory, File as NativeFile, Paths } from 'expo-file-system';
 import { shareAsync } from 'expo-sharing';
 import { getDocumentAsync } from 'expo-document-picker';
 import type { MuscleLabRepository } from '@/data/types';
-import type { Backup } from '@/domain/backup';
-import type { AppSettings } from '@/domain/types';
+import {
+  confirmNativeBackupExport,
+  exportNativeBackupWithSaver,
+  formatSaveSuccessMessage,
+  type NativeBackupExportOutcome,
+  type SavedTextResult,
+  type SaveDestination,
+  type SaveTextResult,
+} from '@/domain/backup-export';
 import { isAppleTouchBrowser } from '@/domain/web-safeguards';
+
+export {
+  confirmNativeBackupExport,
+  formatSaveSuccessMessage,
+  type NativeBackupExportOutcome,
+  type SavedTextResult,
+  type SaveDestination,
+  type SaveTextResult,
+};
 
 type DownloadSaverNativeModule = {
   saveToDownloads(
@@ -22,31 +38,6 @@ const downloadSaver =
         'MuscleLabDownloadSaver'
       )
     : null;
-
-export type SaveTextResult =
-  | { saved: false }
-  | {
-      saved: true;
-      filename: string;
-      destination: 'downloads' | 'folder' | 'download' | 'share' | 'share-sheet';
-    };
-
-export function formatSaveSuccessMessage(
-  result: Extract<SaveTextResult, { saved: true }>
-): string {
-  switch (result.destination) {
-    case 'downloads':
-      return `Saved ${result.filename} to Downloads.`;
-    case 'folder':
-      return `Saved ${result.filename}.`;
-    case 'download':
-      return `Download started for ${result.filename}.`;
-    case 'share':
-      return `Exported ${result.filename}.`;
-    case 'share-sheet':
-      return `Share sheet opened for ${result.filename}.`;
-  }
-}
 
 function isPickerCancelledError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
@@ -101,7 +92,12 @@ export async function saveText(
       if (navigator.canShare({ files: [shareFile] })) {
         try {
           await navigator.share({ files: [shareFile], title: name });
-          return { saved: true, filename: name, destination: 'share' };
+          return {
+            saved: true,
+            confirmed: true,
+            filename: name,
+            destination: 'share',
+          };
         } catch (err) {
           if (err instanceof Error && err.name === 'AbortError') {
             return { saved: false };
@@ -116,7 +112,12 @@ export async function saveText(
     link.download = name;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-    return { saved: true, filename: name, destination: 'download' };
+    return {
+      saved: true,
+      confirmed: false,
+      filename: name,
+      destination: 'download',
+    };
   }
 
   if (Platform.OS === 'android') {
@@ -126,10 +127,11 @@ export async function saveText(
         content,
         mimeType
       );
-      if (savedName) {
+      if (savedName !== null) {
         return {
           saved: true,
-          filename: savedName,
+          confirmed: true,
+          filename: savedName || null,
           destination: 'downloads',
         };
       }
@@ -160,7 +162,8 @@ export async function saveText(
     }
     return {
       saved: true,
-      filename: target.name || name,
+      confirmed: true,
+      filename: null,
       destination: 'folder',
     };
   }
@@ -169,29 +172,16 @@ export async function saveText(
   file.create({ overwrite: true });
   await file.write(content);
   await shareAsync(file.uri, { mimeType });
-  return { saved: true, filename: name, destination: 'share-sheet' };
+  return {
+    saved: true,
+    confirmed: false,
+    filename: name,
+    destination: 'share-sheet',
+  };
 }
 
 export async function exportNativeBackup(
   repository: MuscleLabRepository
-): Promise<{
-  settings: AppSettings;
-  result: Extract<SaveTextResult, { saved: true }>;
-} | null> {
-  const rawSnapshot = await repository.exportBackup();
-  const exportedAt = new Date().toISOString();
-  const snapshot: Backup = {
-    ...rawSnapshot,
-    exportedAt,
-    settings: {
-      ...rawSnapshot.settings,
-      lastBackupAt: exportedAt,
-    },
-  };
-  const result = await saveText(JSON.stringify(snapshot), 'json');
-  if (!result.saved) return null;
-  const settings = await repository.updateSettings({
-    lastBackupAt: exportedAt,
-  });
-  return { settings, result };
+): Promise<NativeBackupExportOutcome | null> {
+  return exportNativeBackupWithSaver(repository, saveText);
 }

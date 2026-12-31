@@ -159,7 +159,7 @@ export function UpdateAvailableModal({
 export function RestoreBackupModal({
   backup,
   busy,
-  preRestoreExported,
+  preRestoreExportState,
   currentTotalSessions,
   routineCount,
   measurementCount,
@@ -169,7 +169,7 @@ export function RestoreBackupModal({
 }: {
   backup: Backup | null;
   busy: boolean;
-  preRestoreExported: boolean;
+  preRestoreExportState: 'none' | 'confirmed' | 'unconfirmed';
   currentTotalSessions: number;
   routineCount: number | null;
   measurementCount: number;
@@ -237,7 +237,13 @@ export function RestoreBackupModal({
 
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Export current device backup before replacing"
+              accessibilityLabel={
+                preRestoreExportState === 'confirmed'
+                  ? 'Current backup saved. Tap to export again.'
+                  : preRestoreExportState === 'unconfirmed'
+                    ? 'Export started. Verify file before replacing data. Tap to export again.'
+                    : 'Export current device backup before replacing'
+              }
               disabled={busy}
               onPress={onExportCurrent}
               style={({ pressed }) => [
@@ -248,9 +254,11 @@ export function RestoreBackupModal({
             >
               <Download color={colors.inkPrimary} size={15} strokeWidth={2} />
               <Text style={styles.backupFirstLabel}>
-                {preRestoreExported
-                  ? 'Current backup downloaded'
-                  : 'Export current data first'}
+                {preRestoreExportState === 'confirmed'
+                  ? 'Current backup saved'
+                  : preRestoreExportState === 'unconfirmed'
+                    ? 'Export started · Verify file before replacing'
+                    : 'Export current data first'}
               </Text>
             </Pressable>
           </ScrollView>

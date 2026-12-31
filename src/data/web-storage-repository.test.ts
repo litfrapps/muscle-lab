@@ -457,4 +457,50 @@ describe('web storage repository', () => {
     await reloaded.init();
     assert.equal((await reloaded.listCompletedSessions()).length, 1);
   });
+
+  test('confirming an older backup does not erase newer web data-change markers', async () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const storageMap = new Map<string, string>();
+    (globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (key: string) => storageMap.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          storageMap.set(key, value);
+        },
+        removeItem: (key: string) => {
+          storageMap.delete(key);
+        },
+      },
+    };
+    try {
+      const fake = createFakeStore();
+      const repo = createWebStorageRepository(fake.store);
+      await repo.init();
+
+      const exportedAt = '2026-12-30T10:00:00.000Z';
+      // Import historical workout after the unconfirmed export started.
+      const csv = [
+        'Date,Session,Exercise,Set,Weight,Unit,Reps,Category',
+        '2026-12-01T09:00:00Z,Legacy,Flat Barbell Bench Press,1,80,kg,8,working',
+      ].join('\n');
+      await repo.importCsv(csv, true);
+
+      const changeAfterImport = storageMap.get('muscle-lab:last-data-change');
+      assert.ok(changeAfterImport);
+      assert.ok(Date.parse(changeAfterImport) > Date.parse(exportedAt));
+
+      // Late confirmation of the older export must preserve the newer data-change marker.
+      await repo.updateSettings({ lastBackupAt: exportedAt });
+      assert.equal(
+        storageMap.get('muscle-lab:last-data-change'),
+        changeAfterImport
+      );
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+    }
+  });
 });

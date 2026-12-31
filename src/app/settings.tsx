@@ -99,10 +99,12 @@ import {
   getInstalledVersion,
 } from '@/utils/appUpdate';
 import {
+  confirmNativeBackupExport,
   exportNativeBackup,
   formatSaveSuccessMessage,
   pickText,
   saveText,
+  type NativeBackupExportOutcome,
   type SaveTextResult,
 } from '@/utils/files';
 import {
@@ -311,7 +313,13 @@ export default function SettingsScreen() {
   const [busy, setBusy] = useState(false);
   const [confirmExitSim, setConfirmExitSim] = useState(false);
   const [backup, restore] = useState<Backup | null>(null);
-  const [preRestoreExported, setPreRestoreExported] = useState(false);
+  const [preRestoreExportState, setPreRestoreExportState] = useState<
+    'none' | 'confirmed' | 'unconfirmed'
+  >('none');
+  const [pendingBackupConfirm, setPendingBackupConfirm] = useState<Extract<
+    NativeBackupExportOutcome,
+    { status: 'unconfirmed' }
+  > | null>(null);
   const [added, setAdded] = useState<Exercise[]>([]);
   const [preview, show] = useState<{
     text: string;
@@ -556,12 +564,21 @@ export default function SettingsScreen() {
     }
   }
 
-  async function exportNativeBackupSnapshot() {
+  async function exportNativeBackupSnapshot(options?: {
+    promptConfirm?: boolean;
+  }): Promise<'none' | 'confirmed' | 'unconfirmed'> {
     const exported = await exportNativeBackup(repository);
-    if (!exported) return false;
-    updateLocalSettings(exported.settings);
+    if (!exported) return 'none';
+    if (exported.status === 'confirmed') {
+      updateLocalSettings(exported.settings);
+      notifyExportSaved(exported.result);
+      return 'confirmed';
+    }
     notifyExportSaved(exported.result);
-    return true;
+    if (options?.promptConfirm) {
+      setPendingBackupConfirm(exported);
+    }
+    return 'unconfirmed';
   }
 
   async function handleTestRestAlert() {
@@ -637,7 +654,7 @@ export default function SettingsScreen() {
           : 'Unavailable';
 
   return (
-    <ScreenShell>
+    <ScreenShell bottomSafeArea>
       {busy ? (
         <View accessibilityLiveRegion="polite" style={styles.statusBanner}>
           <ActivityIndicator size="small" color={colors.crimsonPrimary} />
@@ -995,7 +1012,9 @@ export default function SettingsScreen() {
                 : 'Not exported yet · Full JSON snapshot'
           }
           disabled={busy || isSimulated}
-          onPress={() => void run(exportNativeBackupSnapshot)}
+          onPress={() =>
+            void run(() => exportNativeBackupSnapshot({ promptConfirm: true }))
+          }
         />
 
         <ActionRow
@@ -1169,7 +1188,7 @@ export default function SettingsScreen() {
               const text = await pickText();
               if (text === undefined) return;
               const parsed = validateBackup(JSON.parse(text));
-              setPreRestoreExported(false);
+              setPreRestoreExportState('none');
               restore(parsed);
               triggerWarningHaptic(settings.hapticsEnabled);
             })
@@ -1252,18 +1271,18 @@ export default function SettingsScreen() {
       <RestoreBackupModal
         backup={backup}
         busy={busy}
-        preRestoreExported={preRestoreExported}
+        preRestoreExportState={preRestoreExportState}
         currentTotalSessions={currentTotalSessions}
         routineCount={routineCount}
         measurementCount={bodyMeasurements.length}
         onClose={() => {
           restore(null);
-          setPreRestoreExported(false);
+          setPreRestoreExportState('none');
         }}
         onExportCurrent={() =>
           void run(async () => {
-            const exported = await exportNativeBackupSnapshot();
-            if (exported) setPreRestoreExported(true);
+            const status = await exportNativeBackupSnapshot();
+            if (status !== 'none') setPreRestoreExportState(status);
           })
         }
         onConfirmReplace={() => {
@@ -1276,7 +1295,7 @@ export default function SettingsScreen() {
             await repository.restoreBackup(backup);
             invalidateAfterRestore();
             restore(null);
-            setPreRestoreExported(false);
+            setPreRestoreExportState('none');
             try {
               await rest.change({ type: 'skip' });
               await rest.reload();
@@ -1378,6 +1397,37 @@ export default function SettingsScreen() {
           });
         }}
         onCloseAdded={() => setAdded([])}
+      />
+
+      <ConfirmDialog
+        visible={pendingBackupConfirm !== null}
+        title={
+          pendingBackupConfirm?.result.destination === 'share-sheet'
+            ? 'Did you save the backup?'
+            : 'Did the backup download?'
+        }
+        message={
+          pendingBackupConfirm?.result.filename
+            ? `Confirm once ${pendingBackupConfirm.result.filename} is safely stored so Muscle Lab can update your last backup date.`
+            : 'Confirm once the backup file is safely stored so Muscle Lab can update your last backup date.'
+        }
+        cancelLabel="Not yet"
+        confirmLabel="Yes, saved"
+        disabled={busy}
+        onCancel={() => setPendingBackupConfirm(null)}
+        onConfirm={() => {
+          const target = pendingBackupConfirm;
+          if (!target) return;
+          void run(async () => {
+            const nextSettings = await confirmNativeBackupExport(
+              repository,
+              target.exportedAt
+            );
+            updateLocalSettings(nextSettings);
+            setPendingBackupConfirm(null);
+            report('Backup confirmed.');
+          });
+        }}
       />
 
       <ConfirmDialog

@@ -66,7 +66,7 @@ class DownloadSaverModule : Module() {
           throw err
         }
 
-        queryDisplayName(resolver, uri) ?: safeName
+        queryDisplayName(resolver, uri)?.takeIf { it.isNotBlank() } ?: ""
       }
     }
   }

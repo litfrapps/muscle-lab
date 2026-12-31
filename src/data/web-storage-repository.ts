@@ -3,7 +3,10 @@ import { validateRest, type RestTimer } from '../domain/rest.ts';
 import { createMemoryRepository } from './memory-repository.ts';
 import type { MuscleLabRepository } from './types.ts';
 import type { Session } from '../domain/types.ts';
-import { recordWebDataChange } from '../domain/web-safeguards.ts';
+import {
+  readWebLastDataChange,
+  recordWebDataChange,
+} from '../domain/web-safeguards.ts';
 
 export interface WebSnapshot {
   revision: number;
@@ -360,9 +363,24 @@ export function createWebStorageRepository(
           lastPatch = null;
           const before = base.backup.settings.lastBackupAt;
           const after = snapshot.backup.settings.lastBackupAt;
-          if (kind === 'data') recordWebDataChange();
-          else if (kind === 'restore' || (after && (!before || Date.parse(after) > Date.parse(before)))) {
+          if (kind === 'data') {
+            recordWebDataChange();
+          } else if (kind === 'restore') {
             recordWebDataChange(after);
+          } else if (
+            after &&
+            (!before || Date.parse(after) > Date.parse(before))
+          ) {
+            const currentChange = readWebLastDataChange();
+            const currentChangeMs = currentChange
+              ? Date.parse(currentChange)
+              : Number.NaN;
+            if (
+              !Number.isFinite(currentChangeMs) ||
+              currentChangeMs <= Date.parse(after)
+            ) {
+              recordWebDataChange(after);
+            }
           }
         }
       } catch (error) {

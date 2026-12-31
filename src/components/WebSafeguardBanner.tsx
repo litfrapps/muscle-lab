@@ -11,7 +11,7 @@ import {
   type IosInstallPromptKind,
 } from '@/domain/web-safeguards';
 import { colors, radii, spacing, typography } from '@/theme/tokens';
-import { exportNativeBackup } from '@/utils/files';
+import { confirmNativeBackupExport, exportNativeBackup } from '@/utils/files';
 
 const INSTALL_DISMISS_KEY = 'muscle-lab-dismiss-ios-install';
 const BACKUP_DISMISS_KEY = 'muscle-lab-dismiss-web-backup';
@@ -101,6 +101,7 @@ export function WebSafeguardBanner() {
   const [copiedLink, setCopiedLink] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [pendingBackupAt, setPendingBackupAt] = useState<string | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(
@@ -246,18 +247,56 @@ export function WebSafeguardBanner() {
 
   if (!backupNudge) return null;
 
-  async function handleBackup() {
+  const hasNewerDataAfterPending = Boolean(
+    pendingBackupAt &&
+      ((lastChangeAt &&
+        Date.parse(lastChangeAt) > Date.parse(pendingBackupAt)) ||
+        completedSessions.some(
+          (s) =>
+            Date.parse(s.completedAt ?? s.startedAt) >
+            Date.parse(pendingBackupAt)
+        ))
+  );
+  const activePendingBackupAt = hasNewerDataAfterPending
+    ? null
+    : pendingBackupAt;
+
+  async function handleExportBackup() {
     if (exporting) return;
     setExporting(true);
     setExportError(null);
     try {
       const exported = await exportNativeBackup(repository);
-      if (exported) {
+      if (!exported) return;
+      if (exported.status === 'confirmed') {
         updateLocalSettings(exported.settings);
+        setPendingBackupAt(null);
+      } else {
+        setPendingBackupAt(exported.exportedAt);
       }
     } catch (err) {
       setExportError(
         err instanceof Error ? err.message : 'Unable to export backup.'
+      );
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function handleConfirmPendingBackup() {
+    if (exporting || !activePendingBackupAt) return;
+    setExporting(true);
+    setExportError(null);
+    try {
+      const nextSettings = await confirmNativeBackupExport(
+        repository,
+        activePendingBackupAt
+      );
+      updateLocalSettings(nextSettings);
+      setPendingBackupAt(null);
+    } catch (err) {
+      setExportError(
+        err instanceof Error ? err.message : 'Unable to confirm backup.'
       );
     } finally {
       setExporting(false);
@@ -291,28 +330,65 @@ export function WebSafeguardBanner() {
             <Text style={styles.subtitle}>
               {exportError
                 ? exportError
-                : `${countLabel} · Save to Files / iCloud`}
+                : activePendingBackupAt
+                  ? 'Download started · Tap Saved once stored, or Retry'
+                  : `${countLabel} · Save to Files / iCloud`}
             </Text>
           </View>
         </View>
 
         <View style={styles.actions}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Export workout backup"
-            disabled={exporting}
-            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-            onPress={() => void handleBackup()}
-            style={({ pressed }) => [
-              styles.actionButton,
-              pressed && !exporting && styles.actionButtonPressed,
-              exporting && styles.disabled,
-            ]}
-          >
-            <Text style={styles.actionLabel}>
-              {exporting ? 'Saving…' : 'Back up'}
-            </Text>
-          </Pressable>
+          {activePendingBackupAt ? (
+            <>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Retry workout backup download"
+                disabled={exporting}
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                onPress={() => void handleExportBackup()}
+                style={({ pressed }) => [
+                  styles.actionButton,
+                  pressed && !exporting && styles.actionButtonPressed,
+                  exporting && styles.disabled,
+                ]}
+              >
+                <Text style={styles.actionLabel}>Retry</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Confirm workout backup saved"
+                disabled={exporting}
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                onPress={() => void handleConfirmPendingBackup()}
+                style={({ pressed }) => [
+                  styles.actionButton,
+                  pressed && !exporting && styles.actionButtonPressed,
+                  exporting && styles.disabled,
+                ]}
+              >
+                <Text style={styles.actionLabel}>
+                  {exporting ? 'Saving…' : 'Saved'}
+                </Text>
+              </Pressable>
+            </>
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Export workout backup"
+              disabled={exporting}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              onPress={() => void handleExportBackup()}
+              style={({ pressed }) => [
+                styles.actionButton,
+                pressed && !exporting && styles.actionButtonPressed,
+                exporting && styles.disabled,
+              ]}
+            >
+              <Text style={styles.actionLabel}>
+                {exporting ? 'Saving…' : 'Back up'}
+              </Text>
+            </Pressable>
+          )}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Dismiss backup reminder"
