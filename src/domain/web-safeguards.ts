@@ -43,12 +43,18 @@ export interface WebBackupNudge {
 const IOS_OPEN_IN_SAFARI_UA =
   /FBAN|FBAV|FB_IAB|Instagram|WhatsApp|Line\/|Twitter|Snapchat|Discord|Telegram|LinkedInApp|MicroMessenger|TikTok|BytedanceWebview|CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo|YaBrowser|GSA\//i;
 
-export function isIosNonStandaloneBrowser(env: BrowserEnvironment): boolean {
-  if (env.isStandalone) return false;
+export function isAppleTouchBrowser(
+  env: Pick<BrowserEnvironment, 'userAgent' | 'maxTouchPoints'>
+): boolean {
   const ua = env.userAgent || '';
   const isClassicIos = /iPhone|iPad|iPod/i.test(ua);
   const isIpadDesktopUa = /Macintosh/i.test(ua) && env.maxTouchPoints > 1;
   return isClassicIos || isIpadDesktopUa;
+}
+
+export function isIosNonStandaloneBrowser(env: BrowserEnvironment): boolean {
+  if (env.isStandalone) return false;
+  return isAppleTouchBrowser(env);
 }
 
 export function getIosInstallPromptKind(
