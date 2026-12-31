@@ -1,5 +1,32 @@
 # Muscle Lab change notes
 
+## 2026-12-31 — Direct Downloads export on Android and web instead of social share sheet
+
+**User request.** Fix `Export Native Backup` so it downloads the backup file directly instead of opening a share sheet for social media apps.
+
+**Implemented.**
+- **Local Android Downloads saver module (`modules/download-saver/`):** Added a minimal autolinked Android Expo module (`MuscleLabDownloadSaver`) that writes exported files directly to the public `Downloads` folder via `MediaStore.Downloads` (`IS_PENDING = 1` → UTF-8 write → `IS_PENDING = 0`, deleting the entry on failure and querying back the deduplicated `DISPLAY_NAME`) on Android 10+ (API 29+) with zero storage permissions and zero share-sheet dialogs.
+- **Direct export routing (`src/utils/files.ts`, `src/domain/web-safeguards.ts`, `src/domain/web-safeguards.test.ts`):**
+  - On **Android APK**, `saveText()` now saves directly to `Downloads` via `MuscleLabDownloadSaver` (falling back to `expo-file-system`'s `Directory.pickDirectoryAsync()` folder picker on Android 9 or Expo Go without the local module, with clean cancel handling so `lastBackupAt` is not bumped).
+  - On **Web**, restricted `navigator.share({ files })` to iOS/iPadOS browsers (`isAppleTouchBrowser`) where Home Screen PWAs need the native Share Sheet ("Save to Files"), so Android Chrome and desktop browsers trigger a direct `<a download>` instead of opening a social share sheet.
+  - Fixed a missing `await` on `file.write(content)` in the native iOS fallback branch.
+- **Settings copy & save feedback (`src/app/settings.tsx`, `src/components/SettingsModals.tsx`, `src/components/WebSafeguardBanner.tsx`):** Updated Android export copy (`Last exported`, `Export current data first` / `Current backup downloaded`) and added status banner + Android toast confirmation (`Saved <filename> to Downloads.`) across Native Backup, Sessions CSV, and Measurements CSV exports.
+
+**Implementation choices.** Kept the Android `MediaStore.Downloads` module local in `modules/download-saver/` (autolinked by `expo prebuild`) rather than adding a third-party native package or relying on `Directory.pickDirectoryAsync()` as primary (Android 11+ blocks selecting the root `Downloads` folder in `ACTION_OPEN_DOCUMENT_TREE`). Applied the fix inside shared `saveText()` so CSV exports also download directly.
+
+**Verified.** `npx expo-modules-autolinking resolve -p android --json` resolved `download-saver` (`com.litfrapps.musclelab.downloadsaver.DownloadSaverModule`); `npm run type-check`, `npm run lint`, `npm test` (`237/237`), `npm run build:web`, and a Codex diff review (hardening `MediaStore` publish row-count verification, SAF failed-write document cleanup, and unconfirmed browser/iOS share-sheet messaging) passed. Building the signed Android APK via GitHub Actions and verifying the saved file in `Downloads` on a physical Android phone remain manual.
+
+## 2026-12-31 — Create Vercel project and deploy iOS PWA to production
+
+**User request.** Create a new Vercel project to host the Muscle Lab PWA now for iOS users.
+
+**Implemented.**
+- Created Vercel project `muscle-lab` (`prj_yB4GP7Tg7ZTj9dDOFmVbmIMHIbvE`) under team `Kael` (`ekeekeke00`), linked to `litfrapps/muscle-lab` (`main` production branch for automatic deployments on push).
+- Configured build settings (`npm run build:web`, output directory `dist`) and changed Deployment Protection from the team default (`all_except_custom_domains`, which would block `.vercel.app` behind a Vercel login wall) to Standard Protection (`prod_deployment_urls_and_all_previews`) so iOS users can open the production PWA URL publicly while preview deployments remain protected.
+- Deployed commit `4a1bcd5` (`dpl_7YhGzeE6Mkrq3zbrdWLVaA4jCCGd`) to production at `https://muscle-lab-khaki.vercel.app` (also aliased at `https://muscle-lab-ekeekeke00.vercel.app`).
+
+**Verified.** Confirmed public HTTP 200 responses (no Vercel login wall) on `/`, SPA route `/workout`, `/manifest.json` (`Cache-Control: no-cache`), `/sw.js` (`Cache-Control: no-cache`, precache `muscle-lab-pwa-81bebdac4055`), `/apple-touch-icon.png`, `/icon-192.png`, and `/icon-512.png`. Live iPhone Safari Add-to-Home-Screen install and offline launch testing remain manual.
+
 ## 2026-12-31 — Ignore local promo video folders in Git, ESLint, and TypeScript
 
 **User request.** Ignore all local promo folders so they stay untracked and excluded from checks.
