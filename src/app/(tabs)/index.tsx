@@ -16,7 +16,6 @@ import {
   ChevronRight,
   ListChecks,
   Menu,
-  Play,
   Ruler,
   Timer,
   Trophy,
@@ -55,6 +54,9 @@ import {
   weeklyStats,
   effectiveVolume,
   recentPRs,
+  lastWorkoutRecap,
+  sessionPRsByHistory,
+  formatRelativeWorkoutDay,
   roundVolume,
 } from '@/domain/volume';
 import {
@@ -309,7 +311,6 @@ export default function HomeScreen() {
     settings,
     isSimulated,
     loadSimulatedData,
-    startEmptySession,
     setActiveSession,
     dismissLastCompleted,
   } = useActiveSession();
@@ -324,7 +325,6 @@ export default function HomeScreen() {
   const [startingRoutineId, setStartingRoutineId] = useState<string | null>(
     null
   );
-  const [startingEmpty, setStartingEmpty] = useState(false);
   const [loadingSimulated, setLoadingSimulated] = useState(false);
   const [actionAlert, setActionAlert] = useState<{
     title: string;
@@ -405,15 +405,35 @@ export default function HomeScreen() {
     () => effectiveVolume(week, catalog),
     [week, catalog]
   );
-  const workoutLabel = activeSession ? 'Resume Workout' : 'Start Workout';
-  const todayLabel = now.toLocaleDateString(undefined, {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-  });
-  const prs = useMemo(
-    () => recentPRs(completedSessions, catalog),
+  const prIndex = useMemo(
+    () => sessionPRsByHistory(completedSessions, catalog),
     [completedSessions, catalog]
+  );
+  const prs = useMemo(
+    () => recentPRs(completedSessions, catalog, prIndex),
+    [completedSessions, catalog, prIndex]
+  );
+  const recap = useMemo(
+    () => lastWorkoutRecap(completedSessions, catalog, unit, prIndex),
+    [completedSessions, catalog, unit, prIndex]
+  );
+  const recapWhen = recap
+    ? formatRelativeWorkoutDay(recap.session.startedAt, now)
+    : '';
+  const recapDuration =
+    recap && recap.durationSeconds !== null
+      ? formatCompactDuration(recap.durationSeconds)
+      : null;
+  const activeCompletedSets = useMemo(
+    () =>
+      activeSession
+        ? activeSession.entries.reduce(
+            (sum, entry) =>
+              sum + entry.sets.filter((set) => set.completed).length,
+            0
+          )
+        : 0,
+    [activeSession]
   );
 
   const lastRoutineName = useMemo(() => {
@@ -469,28 +489,6 @@ export default function HomeScreen() {
     () => completedSessions.slice(0, RECENT_SESSIONS_LIMIT),
     [completedSessions]
   );
-
-  async function handlePrimaryAction() {
-    if (startingEmpty) return;
-    if (activeSession) {
-      router.push('/workout');
-      return;
-    }
-    setStartingEmpty(true);
-    try {
-      await startEmptySession();
-      router.push('/workout');
-    } catch (err) {
-      triggerWarningHaptic(settings.hapticsEnabled);
-      setActionAlert({
-        title: 'Unable to Start Workout',
-        message:
-          err instanceof Error ? err.message : 'Unable to start Active Session.',
-      });
-    } finally {
-      setStartingEmpty(false);
-    }
-  }
 
   async function handleLoadSimulatedData() {
     if (loadingSimulated || isSimulated) return;
@@ -593,40 +591,158 @@ export default function HomeScreen() {
         </PressScale>
       }
     >
-      <SurfaceCard>
-        <View style={styles.welcomeCopy}>
-          <Text style={styles.welcomeHeading}>TRAIN SMARTER. BUILD MORE.</Text>
-          <Text style={styles.welcomeDate}>{todayLabel}</Text>
-        </View>
+      {recap ? (
         <PressScale
-          scaleDown={0.98}
+          scaleDown={0.985}
           accessibilityRole="button"
-          accessibilityLabel={workoutLabel}
-          accessibilityState={{ disabled: startingEmpty, busy: startingEmpty }}
-          disabled={startingEmpty}
-          onPress={() => void handlePrimaryAction()}
+          accessibilityLabel={`Last workout, ${recap.title}, ${recapWhen}, ${recap.volume > 0 ? `${formatWeeklyVolumeTile(recap.volume, unit)} volume, ` : `${recap.exerciseCount} exercises, `}${recap.workingSets} working sets, ${recap.prs.length} ${recap.prs.length === 1 ? 'PR' : 'PRs'}`}
+          onPress={() => setSelectedSessionId(recap.session.id)}
           style={({ pressed }) => [
-            styles.primaryCta,
-            pressed && styles.primaryCtaPressed,
-            startingEmpty && ui.disabled,
+            styles.recapCard,
+            pressed && styles.tilePressed,
           ]}
         >
-          <View style={styles.primaryCtaLeft}>
-            <Play
-              color={colors.obsidianGround}
-              fill={colors.obsidianGround}
+          <View style={styles.recapHeader}>
+            <View style={styles.recapHeadingCopy}>
+              <Text style={styles.recapKicker} numberOfLines={1}>
+                LAST WORKOUT · {recapWhen}
+                {recapDuration ? ` · ${recapDuration}` : ''}
+              </Text>
+              <Text style={styles.recapTitle} numberOfLines={2}>
+                {recap.title}
+              </Text>
+            </View>
+            <ChevronRight
+              color={colors.crimsonPrimary}
               size={18}
-              strokeWidth={2}
+              strokeWidth={2.2}
             />
-            <Text style={styles.primaryCtaText}>{workoutLabel}</Text>
           </View>
-          <ChevronRight
-            color={colors.obsidianGround}
-            size={20}
-            strokeWidth={2.4}
-          />
+
+          <View style={styles.recapMetrics}>
+            <View style={styles.recapMetricCell}>
+              <Text
+                style={styles.recapMetricValue}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.75}
+              >
+                {recap.volume > 0
+                  ? formatWeeklyVolumeTile(recap.volume, unit)
+                  : String(recap.exerciseCount)}
+              </Text>
+              <Text style={styles.recapMetricLabel} numberOfLines={1}>
+                {recap.volume > 0
+                  ? 'Volume'
+                  : recap.exerciseCount === 1
+                    ? 'Exercise'
+                    : 'Exercises'}
+              </Text>
+            </View>
+            <View style={styles.recapMetricDivider} />
+            <View style={styles.recapMetricCell}>
+              <Text
+                style={styles.recapMetricValue}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.75}
+              >
+                {recap.workingSets}
+              </Text>
+              <Text style={styles.recapMetricLabel} numberOfLines={1}>
+                {recap.workingSets === 1 ? 'Working set' : 'Working sets'}
+              </Text>
+            </View>
+            <View style={styles.recapMetricDivider} />
+            <View style={styles.recapMetricCell}>
+              <Text
+                style={[
+                  styles.recapMetricValue,
+                  recap.prs.length > 0
+                    ? styles.recapMetricGold
+                    : styles.recapMetricMuted,
+                ]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.75}
+              >
+                {recap.prs.length}
+              </Text>
+              <Text style={styles.recapMetricLabel} numberOfLines={1}>
+                {recap.prs.length === 1 ? 'PR' : 'PRs'}
+              </Text>
+            </View>
+          </View>
+
+          {recap.prs.length > 0 ? (
+            <View style={styles.recapPrRow}>
+              <Trophy color={colors.prGold} size={14} strokeWidth={2.2} />
+              <Text style={styles.recapPrText} numberOfLines={1}>
+                {recap.prs[0].exerciseName} · {recap.prs[0].value}
+              </Text>
+              {recap.prs.length > 1 ? (
+                <Text style={styles.recapPrMore}>
+                  +{recap.prs.length - 1}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
         </PressScale>
-      </SurfaceCard>
+      ) : activeSession ? (
+        <PressScale
+          scaleDown={0.985}
+          accessibilityRole="button"
+          accessibilityLabel="Resume Active Session"
+          onPress={() => router.push('/workout')}
+          style={({ pressed }) => [
+            styles.recapCard,
+            pressed && styles.tilePressed,
+          ]}
+        >
+          <View style={styles.recapHeader}>
+            <View style={styles.recapHeadingCopy}>
+              <Text style={styles.recapKicker}>ACTIVE SESSION</Text>
+              <Text style={styles.recapTitle} numberOfLines={2}>
+                {sessionDisplayTitle(activeSession, catalog)}
+              </Text>
+              <Text style={ui.meta}>
+                {activeSession.entries.length}{' '}
+                {activeSession.entries.length === 1 ? 'exercise' : 'exercises'}{' '}
+                · {activeCompletedSets}{' '}
+                {activeCompletedSets === 1 ? 'set' : 'sets'} done · Tap to
+                resume
+              </Text>
+            </View>
+            <ChevronRight
+              color={colors.crimsonPrimary}
+              size={18}
+              strokeWidth={2.2}
+            />
+          </View>
+        </PressScale>
+      ) : (
+        <SurfaceCard label="Your first workout">
+          <Text style={ui.body}>
+            Tap + below to start logging, bring your history over through CSV
+            Import, or preview the app with 12 weeks of simulated data.
+          </Text>
+          {!isSimulated ? (
+            <Action
+              label={
+                loadingSimulated
+                  ? 'Loading Simulated Data…'
+                  : 'Load Simulated Data'
+              }
+              disabled={loadingSimulated}
+              onPress={() => void handleLoadSimulatedData()}
+            />
+          ) : null}
+          <Action
+            label="Open Settings for CSV Import"
+            onPress={() => router.push('/settings')}
+          />
+        </SurfaceCard>
+      )}
 
       <SectionRail title="This week · Mon–Sun" />
       <View style={styles.statGrid}>
@@ -805,32 +921,7 @@ export default function HomeScreen() {
         />
       </View>
 
-      {!completedSessions.length ? (
-        <>
-          <SectionRail title="Your first workout" />
-          <SurfaceCard>
-            <Text style={ui.body}>
-              {workoutLabel} above, bring your history over through CSV Import,
-              or preview the app with 12 weeks of simulated data.
-            </Text>
-            {!isSimulated ? (
-              <Action
-                label={
-                  loadingSimulated
-                    ? 'Loading Simulated Data…'
-                    : 'Load Simulated Data'
-                }
-                disabled={loadingSimulated}
-                onPress={() => void handleLoadSimulatedData()}
-              />
-            ) : null}
-            <Action
-              label="Open Settings for CSV Import"
-              onPress={() => router.push('/settings')}
-            />
-          </SurfaceCard>
-        </>
-      ) : (
+      {completedSessions.length > 0 ? (
         <>
           <SectionRail title="Recent Completed Sessions" />
           <SurfaceCard>
@@ -866,7 +957,7 @@ export default function HomeScreen() {
             </Pressable>
           </SurfaceCard>
         </>
-      )}
+      ) : null}
 
       <RoutineLauncherModal
         visible={routineModalOpen}
@@ -1024,42 +1115,101 @@ const styles = StyleSheet.create({
   iconButtonPressed: {
     backgroundColor: colors.surfaceInteractive,
   },
-  welcomeCopy: {
-    gap: spacing.xs,
+  recapCard: {
+    backgroundColor: colors.surfaceCard,
+    borderColor: colors.borderSubtle,
+    borderWidth: 1,
+    borderRadius: radii.card,
+    padding: spacing.card,
+    gap: spacing.md,
   },
-  welcomeHeading: {
-    fontFamily: fonts.displayBold,
-    fontSize: 26,
-    lineHeight: 28,
-    letterSpacing: 0.52,
-    textTransform: 'uppercase',
-    color: colors.inkPrimary,
-  },
-  welcomeDate: {
-    ...typography.meta,
-    color: colors.inkMuted,
-  },
-  primaryCta: {
-    minHeight: touchTargets.primaryCta,
-    borderRadius: radii.control,
-    backgroundColor: colors.crimsonPrimary,
-    paddingHorizontal: spacing.card,
+  recapHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
-  primaryCtaPressed: {
-    backgroundColor: colors.crimsonPressed,
+  recapHeadingCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
   },
-  primaryCtaLeft: {
+  recapKicker: {
+    ...typography.micro,
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
+    color: colors.inkSecondary,
+    fontVariant: ['tabular-nums'],
+  },
+  recapTitle: {
+    fontFamily: fonts.displayBold,
+    fontSize: 24,
+    lineHeight: 27,
+    letterSpacing: 0.48,
+    textTransform: 'uppercase',
+    color: colors.inkPrimary,
+  },
+  recapMetrics: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    backgroundColor: colors.surfaceRecessed,
+    borderColor: colors.borderSubtle,
+    borderWidth: 1,
+    borderRadius: radii.input,
+    paddingVertical: spacing.sm + 2,
+  },
+  recapMetricCell: {
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: spacing.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  recapMetricDivider: {
+    width: 1,
+    backgroundColor: colors.borderSubtle,
+    marginVertical: 2,
+  },
+  recapMetricValue: {
+    fontFamily: fonts.displayBold,
+    fontSize: 22,
+    lineHeight: 25,
+    letterSpacing: 0.22,
+    fontVariant: ['tabular-nums'],
+    color: colors.inkPrimary,
+  },
+  recapMetricGold: {
+    color: colors.prGold,
+  },
+  recapMetricMuted: {
+    color: colors.inkMuted,
+  },
+  recapMetricLabel: {
+    ...typography.meta,
+    fontSize: 11,
+    lineHeight: 14,
+    color: colors.inkSecondary,
+  },
+  recapPrRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
+    paddingTop: spacing.xs,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderSubtle,
   },
-  primaryCtaText: {
-    ...typography.ctaLabel,
-    color: colors.obsidianGround,
+  recapPrText: {
+    flex: 1,
+    minWidth: 0,
+    ...typography.meta,
+    color: colors.inkPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  recapPrMore: {
+    ...typography.micro,
+    color: colors.prGold,
+    fontVariant: ['tabular-nums'],
   },
   statGrid: {
     gap: spacing.sm,
